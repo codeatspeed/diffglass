@@ -1,11 +1,12 @@
 // node --test npm/test.mjs : what `npx diffglass --web` reads and who it answers. Needs git.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { diffOf, serve } from './browser.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'diffglass-test-')), was = process.cwd()
@@ -72,4 +73,16 @@ test('a diff that breaks off does not look complete', async () => {
   await assert.rejects(async () => (await fetch(address.split('?')[0] + 'changes.diff')).text())
   server.close()
   server.closeAllConnections()
+})
+
+const native = process.platform === 'darwin' && process.arch === 'arm64' && existsSync(new URL('./bin/diffglass', import.meta.url))
+test('the window gets its arguments and gives its exit status', { skip: !native }, () => {
+  const cli = fileURLToPath(new URL('./cli.js', import.meta.url))
+  // With and without the way in which Node.js makes room for it.
+  for (const before of [[], ['--import', 'data:text/javascript,process.execve = undefined']]) {
+    const r = spawnSync(process.execPath, [...before, cli, 'not here.patch'], { encoding: 'utf8' })
+    assert.equal(r.status, 1)
+    assert.match(r.stderr, /cannot read not here\.patch/)
+    assert.doesNotMatch(r.stderr, /Warning/)
+  }
 })
