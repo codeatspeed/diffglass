@@ -47,7 +47,7 @@ const parts = sections(await html(about, 'bench'))
     <Fragment set:html={await html(localTable, 'bench/results')} />
   </Results>
   <Results id="pull-requests" title="Pull requests" cases={web} metrics={[first, got, smooth]}>
-    <Fragment slot="say">From opening the link to the first changes. For this test, Diffglass's page came from the same computer, with a simulated network delay.</Fragment>
+    <Fragment slot="say">From opening the link to the first changes. This is the installed Diffglass, whose page comes from your own computer. The first visit to our website is slower: 1.6 to 2.4 s.</Fragment>
     <Fragment set:html={await html(webTable, 'bench/results')} />
   </Results>
   <Results id="size" title="On your disk" cases={size} metrics={[{ ...memory, note: 'After npm install, with everything it brings along.' }]}>

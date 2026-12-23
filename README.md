@@ -128,7 +128,7 @@ uses 267 MB.
 | GitHub | 868 ms (670–1,483) | 1,207 ms (619–2,405) | 1,345 ms (1,091–2,468) |
 | DiffsHub | 1,290 ms (1,138–2,579) | 2,292 ms (1,800–2,587) | 1,873 ms (1,454–2,438) |
 
-Diffglass's page came from the same computer for this test, with a simulated network delay.
+This is the installed Diffglass, whose page comes from your own computer. The first visit to our website is slower: [1.6 to 2.4 s](bench/results/hosted.md).
 All three scroll about equally smoothly.
 
 **Size after `npm install`:**

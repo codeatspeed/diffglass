@@ -1,0 +1,296 @@
+{
+ "[vitejs/vite#15000](https://github.com/vitejs/vite/pull/15000): 10 files, +61 −3": {
+  "Diffglass": [
+   {
+    "first": 2750,
+    "mb": 0.81,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1399,
+    "mb": 0.81,
+    "late": 1,
+    "longest": 33
+   },
+   {
+    "first": 1257,
+    "mb": 0.81,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1593,
+    "mb": 0.81,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1980,
+    "mb": 0.81,
+    "late": 0,
+    "longest": 17
+   }
+  ],
+  "GitHub": [
+   {
+    "first": 1242,
+    "mb": 1.51,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 2924,
+    "mb": 1.51,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 573,
+    "mb": 1.51,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 923,
+    "mb": 1.51,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 699,
+    "mb": 1.51,
+    "late": 0,
+    "longest": 17
+   }
+  ],
+  "DiffsHub": [
+   {
+    "first": 2172,
+    "mb": 1.69,
+    "late": 1,
+    "longest": 33
+   },
+   {
+    "first": 1154,
+    "mb": 1.69,
+    "late": 1,
+    "longest": 33
+   },
+   {
+    "first": 1225,
+    "mb": 1.69,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1436,
+    "mb": 1.69,
+    "late": 2,
+    "longest": 33
+   },
+   {
+    "first": 1112,
+    "mb": 1.69,
+    "late": 2,
+    "longest": 33
+   }
+  ]
+ },
+ "[vitejs/vite#3588](https://github.com/vitejs/vite/pull/3588): 33 files, +2,993 −2,114": {
+  "Diffglass": [
+   {
+    "first": 1247,
+    "mb": 1.41,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 640,
+    "mb": 1.41,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 2106,
+    "mb": 1.41,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 2475,
+    "mb": 1.41,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1741,
+    "mb": 1.41,
+    "late": 0,
+    "longest": 17
+   }
+  ],
+  "GitHub": [
+   {
+    "first": 1588,
+    "mb": 1.62,
+    "late": 1,
+    "longest": 50
+   },
+   {
+    "first": 615,
+    "mb": 1.62,
+    "late": 1,
+    "longest": 50
+   },
+   {
+    "first": 742,
+    "mb": 1.62,
+    "late": 1,
+    "longest": 50
+   },
+   {
+    "first": 849,
+    "mb": 1.62,
+    "late": 1,
+    "longest": 50
+   },
+   {
+    "first": 963,
+    "mb": 1.62,
+    "late": 1,
+    "longest": 50
+   }
+  ],
+  "DiffsHub": [
+   {
+    "first": 1987,
+    "mb": 1.87,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 2103,
+    "mb": 1.87,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1755,
+    "mb": 1.87,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 2117,
+    "mb": 1.87,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1718,
+    "mb": 1.87,
+    "late": 0,
+    "longest": 17
+   }
+  ]
+ },
+ "[denoland/deno#12369](https://github.com/denoland/deno/pull/12369): 78 files, +2,972 −5,118": {
+  "Diffglass": [
+   {
+    "first": 2734,
+    "mb": 1.25,
+    "late": 1,
+    "longest": 33
+   },
+   {
+    "first": 1926,
+    "mb": 1.25,
+    "late": 1,
+    "longest": 33
+   },
+   {
+    "first": 3078,
+    "mb": 1.25,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1524,
+    "mb": 1.25,
+    "late": 1,
+    "longest": 33
+   },
+   {
+    "first": 2383,
+    "mb": 1.25,
+    "late": 1,
+    "longest": 33
+   }
+  ],
+  "GitHub": [
+   {
+    "first": 2138,
+    "mb": 1.53,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 862,
+    "mb": 1.75,
+    "late": 1,
+    "longest": 100
+   },
+   {
+    "first": 934,
+    "mb": 1.75,
+    "late": 1,
+    "longest": 117
+   },
+   {
+    "first": 1686,
+    "mb": 1.74,
+    "late": 1,
+    "longest": 100
+   },
+   {
+    "first": 385,
+    "mb": 1.75,
+    "late": 1,
+    "longest": 100
+   }
+  ],
+  "DiffsHub": [
+   {
+    "first": 1998,
+    "mb": 1.77,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1723,
+    "mb": 1.77,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1914,
+    "mb": 1.77,
+    "late": 1,
+    "longest": 33
+   },
+   {
+    "first": null,
+    "mb": 1.69,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 2157,
+    "mb": 1.77,
+    "late": 1,
+    "longest": 33
+   }
+  ]
+ }
+}

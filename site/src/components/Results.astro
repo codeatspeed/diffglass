@@ -50,9 +50,11 @@ const { id, title, cases, metrics, start = 0 } = Astro.props
   }
 </style>
 <script>
-  type Row = { name: string, note: string, runs: Record<string, number[]> }
+  type Row = { name: string, note: string, runs: Record<string, (number | null)[]> }
   type Metric = { id: string, label: string, unit: 'ms' | 'MB', words: [string, string], note: string }
-  const middle = (v: number[]) => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2 }
+  // A run that saw nothing in time has no number: it is the slowest one, and has no dot.
+  const seen = (v: (number | null)[]) => v.filter(x => x !== null)
+  const middle = (v: (number | null)[]) => { const s = v.map(x => x ?? Infinity).sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2 }
   const say = (v: number, unit: string) => unit === 'MB' ? `${v < 10 && v % 1 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US')} MB` : v < 1000 ? `${Math.round(v)} ms` : `${(v / 1000).toFixed(2)} s`
   const el = (kind: string, name: string, text = '') => { const e = document.createElement(kind); e.className = name; e.textContent = text; return e }
 
@@ -65,7 +67,7 @@ const { id, title, cases, metrics, start = 0 } = Astro.props
       cancelAnimationFrame(frame)
       box.classList.remove('playing')
       const m = metrics[kind], rows = cases[at].rows.map(r => ({ ...r, v: middle(r.runs[m.id]) })).sort((a, b) => a.v - b.v)
-      const ours = rows.find(r => r.name.startsWith('Diffglass'))!.v, all = Math.max(...rows.flatMap(r => r.runs[m.id])) * 1.01
+      const ours = rows.find(r => r.name.startsWith('Diffglass'))!.v, all = Math.max(...rows.flatMap(r => seen(r.runs[m.id]))) * 1.01
       lanes = []
       box.replaceChildren(...rows.map(r => {
         const mine = r.name.startsWith('Diffglass'), by = r.v / ours, near = by > .87 && by < 1.15
@@ -75,7 +77,7 @@ const { id, title, cases, metrics, start = 0 } = Astro.props
         if (r.note) name.append(el('small', '', r.note))
         const out = new Text(say(r.v, m.unit)), factor = by >= 1 ? by : 1 / by
         value.append(out, el('small', '', mine ? '' : near ? 'about the same' : `${factor < 9.5 ? factor.toFixed(1) : Math.round(factor)}× ${by > 1 ? m.words[0] : m.words[1]}`))
-        lane.append(bar, name, value, ...(r.runs[m.id].length > 1 ? r.runs[m.id] : []).map(v => { const dot = el('i', 'run'); dot.style.left = `${v / all * 100}%`; return dot }))
+        lane.append(bar, name, value, ...(r.runs[m.id].length > 1 ? seen(r.runs[m.id]) : []).map(v => { const dot = el('i', 'run'); dot.style.left = `${v / all * 100}%`; return dot }))
         lanes.push({ v: r.v, bar, out })
         return lane
       }))

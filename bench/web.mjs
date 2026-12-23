@@ -56,8 +56,9 @@ for (let round = 0; round < ROUNDS; round++) for (const [pull, size] of Object.e
 const out = tables(rows, LIMIT, true)
 console.log(out)
 if (ROUNDS >= 5) {
-  writeFileSync(new URL('results/web.md', import.meta.url), out)
-  writeFileSync(new URL('results/web.json', import.meta.url), JSON.stringify(rows, null, 1) + '\n')
+  const name = process.argv[3] ? 'hosted' : 'web'
+  writeFileSync(new URL(`results/${name}.md`, import.meta.url), out)
+  writeFileSync(new URL(`results/${name}.json`, import.meta.url), JSON.stringify(rows, null, 1) + '\n')
 }
 await browser.close()
 server.close()
