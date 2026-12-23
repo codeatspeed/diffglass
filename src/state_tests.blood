@@ -730,3 +730,46 @@ test "choices and viewed files come back, but not for other changes" {
     send(mut s, .ToggleViewed)
     assert s.outbox[3].name == s.outbox[2].name && s.outbox[3].text == ""
 }
+
+test "a note stands under its lines, comes back, and goes away" {
+    let s = loaded(400, 4)
+    send(mut s, .NoteOpen)
+    assert s.draft is .None
+    let before = s.line_count()
+    send(mut s, .NextChange)
+    let last = s.change.to - 1
+    send(mut s, .NoteOpen)
+    assert s.draft is .Some(_)
+    send(mut s, .NoteText { text: "look here" })
+    send(mut s, .NoteSave)
+    assert s.draft is .None && s.notes.len() == 1 && s.line_count() == before + 1
+    let at = row_line(s, last) + 1
+    assert s.side_text(.Both, at) == "look here"
+    send(mut s, .NotesCopy)
+    assert s.clip.contains("look here") && s.notes_copied
+
+    let t = State.new(.Web)
+    t.split = false
+    t.wrap = false
+    t.known = [diffglass.saved.key_of(s.outbox[0].name) ?? 0]
+    t.load(diffglass.stress.synth_diff(400, 4))
+    let _ = t.asked()
+    t.recall(s.outbox)
+    assert t.notes.len() == 1 && t.line_count() == before + 1 && t.side_text(.Both, at) == "look here"
+
+    let y = (at.to_f64() * ROW_H - s.scroll_y()).to_f32() + 5.0
+    send(mut s, .SelectDown { side: .Both, col: 3.0, y, end: 300.0, clicks: 1, extend: false })
+    assert s.draft is .Some(_)
+    send(mut s, .NoteDelete)
+    assert s.notes.len() == 0 && s.line_count() == before && s.outbox[1].text == ""
+}
+
+test "a note on a selection keeps its side and its file" {
+    let s = State.new(.Web)
+    s.wrap = false
+    s.load("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n same\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n")
+    send(mut s, .SelectAll)
+    send(mut s, .NoteOpen)
+    let .Some(d) = s.draft else { assert false; return }
+    assert d.note.file == 0 && d.note.rows.len() == 2 && d.note.from == 1 && d.note.to == 2 && !d.note.old
+}

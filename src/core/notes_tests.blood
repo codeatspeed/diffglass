@@ -1,0 +1,51 @@
+namespace diffglass.notes
+
+priv const TWO: str = "--- a/x.rs\n+++ b/x.rs\n@@ -4,3 +4,3 @@\n same\n-old\n+new\n end\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-```\n+z\n"
+
+priv fn doc() -> diffglass.parser.DiffDoc { diffglass.parser.parse_diff(TWO.clone()) }
+
+test "a note names its lines, on the old side when they are gone" {
+    let d = doc()
+    let n = on_rows(d, [2u32, 4, 5], false)
+    assert n.place(d) == "x.rs:L4-L6" && n.anchor(d) == 5
+    let gone = on_rows(d, [3u32], false)
+    assert gone.place(d) == "x.rs:L5 (before the change)"
+}
+
+test "the prompt goes in the order of the diff and quotes the code" {
+    let d = doc()
+    let a = on_rows(d, [8u32], false)
+    a.text = "why?"
+    let b = on_rows(d, [3u32, 4], false)
+    b.text = "rename it"
+    let t = prompt(d, [move a, move b])
+    assert t == "Address these review notes on the current changes.\n\n1. x.rs:L5\n```diff\n-old\n+new\n```\nrename it\n\n2. y:L1 (before the change)\n````diff\n-```\n````\nwhy?\n"
+}
+
+test "notes are saved and read back" {
+    let d = doc()
+    let n = on_rows(d, [2u32, 3, 5], false)
+    n.text = "a \"b\"\tc"
+    let line = n.saved(d)
+    assert line == "note new 4 6 2-3,5-5 a \"b\" c\n"
+    let back = read(d, 0, "viewed\n${line}note junk\nnote new 1 1 90-99 far\n")
+    assert back.len() == 2
+    assert back[0].rows.len() == 3 && back[0].rows[2] == 5 && back[0].text == "a \"b\" c" && back[0].from == 4 && back[0].to == 6
+    // Rows that do not exist leave a note on the whole file.
+    assert back[1].rows.len() == 0 && back[1].anchor(d) == 0
+}
+
+test "a note takes lines of its own under its row, on its side" {
+    let d = doc()
+    d.texts.push("hello")
+    d.rows.push(diffglass.parser.DiffRow { kind: .Note, file_idx: 0, start: 0, len: 5, src: 1 })
+    let at = d.base.to_u32()
+    d.inserts.push(diffglass.parser.Insert { after: 4, row: at, n: 1, old: false })
+    let s = diffglass.split.lay_out(d, diffglass.split.Layout {}, [], [])
+    assert s.lines[3].left == 3 && s.lines[3].right == 4
+    assert s.lines[4] == diffglass.split.Line { left: diffglass.split.NONE, right: at }
+    let u = diffglass.split.lay_out(d, diffglass.split.Layout { split: false, cols: 3 }, [], [])
+    assert u.lines[6].left == at && u.lines[6].right == at && u.lines[7].left_at == 3
+    assert d.row_text(at.to_u64()) == "hello"
+    assert diffglass.split.lay_out(d, diffglass.split.Layout {}, [true, true], []).lines.len() == 2
+}

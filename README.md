@@ -26,6 +26,8 @@ a pull request: any that your [`gh`](https://cli.github.com) can read, or any pu
 | `S` | one column, or side by side as at the start |
 | `W` | wrap long lines, or let them run on |
 | `I` | ignore changes that are only white space |
+| `M` | write a note on the selected lines, or on the change `N` went to |
+| `Y` | copy all notes as one prompt for a coding agent |
 | `Cmd+C` | copy the selection, without the diff markers |
 
 Drag over code to select it, or over the line numbers to select whole lines.
@@ -39,8 +41,10 @@ moves the diff directly.
 Click a file's heading to close or open it, or its "Viewed" box when you are done with it. Lock files,
 minified code and other generated files start closed; a search opens them when it finds something inside.
 
-Your choices of layout, wrapping, white space and theme are remembered, and so are viewed files until
-their changes are different ones. Both stay on your computer: in `~/Library/Application Support/Diffglass`
+Click a note to change or delete it. The prompt names the file and lines of every note and quotes the code.
+
+Your choices of layout, wrapping, white space and theme are remembered, and so are viewed files and
+notes until the file's changes are different ones. Both stay on your computer: in `~/Library/Application Support/Diffglass`
 (or the folder in `DIFFGLASS_DATA`), or in the browser's storage for the page.
 
 Changed PNG, JPEG, GIF, WebP, BMP and SVG images are shown old and new: side by side, with a swipe, or

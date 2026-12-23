@@ -8,7 +8,7 @@ import { openStore } from './store.js'
 import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
-const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128
+const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128, TO_COPY = 256
 // The key codes AppKit sends, which `pkg/ui` uses on every host.
 const CODES = {
   Enter: 13, Escape: 27, ' ': 32,
@@ -17,7 +17,7 @@ const CODES = {
 const HAS_DOC_KEYS = new Set(['f', 'a'])
 const PALETTE_KEYS = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown'])
 const FIND_KEYS = new Set([...PALETTE_KEYS, 'PageUp', 'PageDown'])
-const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 't', 'f', 'n', 'p', '/', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 't', 'f', 'm', 'y', 'n', 'p', '/', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')
@@ -51,6 +51,9 @@ WebAssembly.instantiate = async (bytes, imports) => {
       const status = wasm.diffglass_status(handle)
       document.documentElement.classList.toggle('light', !!(status & LIGHT))
       if (status & TO_SAVE) store.save(take(wasm.diffglass_saves(handle)))
+      if (status & TO_COPY) {
+        navigator.clipboard?.writeText(take(wasm.diffglass_clip(handle))).catch(() => fail(Error('The browser did not allow copying.')))
+      }
       icons.step(wasm, handle)
       pictures.step(wasm, handle, !!(status & HAS_PICTURES))
       if (!loading && status & WANTS_STRESS) {

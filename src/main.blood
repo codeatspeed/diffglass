@@ -84,6 +84,10 @@ priv fn window_loop(mut s: diffglass.state.State, dir: str, jobs: std.sync.Chann
             let copied = s.selected_text()
             if copied.len() > 0 { let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.clipboard_write(copied) } }
         }
+        if s.clip != "" {
+            let text = std.mem.take(mut s.clip)
+            let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.clipboard_write(text) }
+        }
         for e in s.outbox { let _ = diffglass.store.save(dir, e) }
         s.outbox.clear()
         while s.take_wanted() is .Some(want) {

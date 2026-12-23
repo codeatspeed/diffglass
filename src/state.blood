@@ -126,6 +126,16 @@ pub enum Msg {
     SelectNone
     SelectAll
     Copy
+    /// Starts a note on the selected lines, or on the change `n` or `p` went to.
+    NoteOpen
+    NoteEdit { at: u64 }
+    NoteText { text: str }
+    /// Keeps the note; one without text goes away.
+    NoteSave
+    NoteCancel
+    NoteDelete
+    /// Copies all notes as a prompt.
+    NotesCopy
     /// A press at a point of preview `at`, and the drag after it.
     PictureDown { at: u64, x: f32, y: f32 }
     PictureMove { x: f32 }
@@ -148,6 +158,9 @@ pub struct Palette {
     pub hits: Vec<Hit> = []
     pub sel: u64 = 0
 }
+
+/// A note that is being written; `at` is its place in `notes` when it is there already.
+pub struct Draft { pub at: Option<u64> = .None, pub note: diffglass.notes.Note }
 
 pub struct Filter {
     pub open: bool = false
@@ -236,6 +249,16 @@ pub struct State {
     pub released: Vec<u32> = []
     /// The host can fetch file contents, so images get previews.
     pub fetchable: bool = false
+    pub notes: Vec<diffglass.notes.Note> = []
+    /// The note being written.
+    pub draft: Option<Draft> = .None
+    /// The notes were copied as they are now.
+    pub notes_copied: bool = false
+    /// Text the host should put on the clipboard.
+    pub clip: str = ""
+    /// Rows and texts of the document before the ones notes add.
+    priv body: u64 = 0
+    priv body_texts: u64 = 0
     /// Copy was asked for; the host takes `selected_text` to the clipboard.
     pub copy_wanted: bool = false
     /// Advance of one monospace cell in points, measured by the host; 0 means `draw` measures it.
@@ -351,6 +374,11 @@ pub fn State.load(mut s: State, move text: str) {
     }
     s.picture_held = .None
     s.doc = if s.fetchable { diffglass.parser.parse_pictures(move text) } else { diffglass.parser.parse_diff(move text) }
+    s.body = s.doc.rows.len()
+    s.body_texts = s.doc.texts.len()
+    s.notes = []
+    s.draft = .None
+    s.notes_copied = false
     s.closed = []
     s.viewed = []
     s.keys = []
@@ -588,14 +616,14 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .FindQuery { text } => {
             s.find_at = .None
-            s.find.start(move text, s.doc.rows.len())
+            s.find.start(move text, s.doc.base)
             search_on(mut s)
         }
         .FindNext => find_step(mut s, true)
         .FindPrev => find_step(mut s, false)
         .NextChange => step_change(mut s, true)
         .PrevChange => step_change(mut s, false)
-        .SelectDown { side, col, y, end, clicks, extend } => { if extend || !press_header(mut s, side, y, end) { select_down(mut s, side, col, y, clicks, extend) } }
+        .SelectDown { side, col, y, end, clicks, extend } => { if note_at(s, side, y) is .Some(at) { open_note(mut s, at, mut cmds) } else if extend || !press_header(mut s, side, y, end) { select_down(mut s, side, col, y, clicks, extend) } }
         .SelectMove { col, y } => { if s.selecting { select_to(mut s, col, y) } }
         .SelectUp => { s.selecting = false; s.pull = 0.0 }
         .SelectNone => s.clear_selection()
@@ -605,6 +633,39 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let side: Side = match s.selection { .Some(x) => x.side, .None => if s.split { .New } else { .Both } }
                 s.selection = .Some(Selection { side, anchor: Spot { line: 0, byte: 0 }, head: Spot { line: n - 1, byte: 0 }, lines: true })
             }
+        }
+        .NoteOpen => {
+            if marked_lines(s) is .Some(note) {
+                s.draft = .Some(Draft { note: move note })
+                cmds.focus(note_field())
+            }
+        }
+        .NoteEdit { at } => open_note(mut s, at, mut cmds)
+        .NoteText { text } => {
+            if std.mem.replace(mut s.draft, .None) is .Some(d) {
+                let note = move d.note
+                note.text = move text
+                s.draft = .Some(Draft { at: d.at, note: move note })
+            }
+        }
+        .NoteSave => {
+            if std.mem.replace(mut s.draft, .None) is .Some(d) {
+                let empty = d.note.text.trim().is_empty()
+                keep_note(mut s, d.at, if empty { .None } else { .Some(move d.note) })
+            }
+            cmds.focus(ui.Id.none())
+        }
+        .NoteCancel => { s.draft = .None; cmds.focus(ui.Id.none()) }
+        .NoteDelete => {
+            if std.mem.replace(mut s.draft, .None) is .Some(d) { keep_note(mut s, d.at, .None) }
+            cmds.focus(ui.Id.none())
+        }
+        .NotesCopy => {
+            if s.notes.len() > 0 {
+                s.clip = diffglass.notes.prompt(s.doc, s.notes)
+                s.notes_copied = true
+            }
+            cmds.focus(ui.Id.none())
         }
         .Copy => s.copy_wanted = s.selection is .Some(_)
         .PictureDown { at, x, y } => {
@@ -651,6 +712,22 @@ pub fn find_field() -> ui.Id {
     ui.key("root").child("find").child("find_panel").child("find_query")
 }
 
+/// The id of the field a note is written in.
+pub fn note_field() -> ui.Id {
+    ui.key("root").child("note").child("note_panel").child("note_line").child("note_text")
+}
+
+/// The row of the diff that `row` stands under, or `row` itself.
+priv fn base_row(s: State, row: u64) -> u64 {
+    let at = row
+    while at >= s.doc.base {
+        let up: u64 = 0
+        for x in s.doc.inserts { if at >= x.row.to_u64() && at < (x.row + x.n).to_u64() { up = x.after.to_u64() } }
+        at = up
+    }
+    at
+}
+
 /// The id of the filter's text field.
 pub fn filter_field() -> ui.Id {
     ui.key("root").child("app").child("side").child("filter_bar").child("filter_query")
@@ -658,7 +735,7 @@ pub fn filter_field() -> ui.Id {
 
 priv fn top_row(s: State) -> u64 {
     let (first, _) = s.window()
-    if first < s.line_count() { s.line_row(first) } else { 0u64 }
+    if first < s.line_count() { base_row(s, s.line_row(first)) } else { 0u64 }
 }
 
 /// The line that shows `row`, or the header of the closed file it is in.
@@ -916,8 +993,7 @@ pub fn State.side_text(s: State, side: Side, line: u64) -> view str {
     let r = s.doc.rows[row.to_u64()]
     if r.kind == .FileHeader { return s.doc.files[r.file_idx.to_u64()].path }
     let (from, to) = s.part(side, line)
-    let start = r.start.to_u64()
-    s.doc.text[start + from..start + to]
+    s.doc.row_text(row.to_u64())[from..to]
 }
 
 priv fn spot_at(s: State, side: Side, col: f32, y: f32) -> Spot {
@@ -978,7 +1054,7 @@ pub fn State.selected_text(s: State) -> str {
     let (a, b) = x.span()
     for line in a.line..std.num.min(b.line + 1, s.line_count()) {
         let row = s.pane_row(x.side, line)
-        if row == diffglass.split.NONE || s.doc.rows[row.to_u64()].kind == .Preview { continue }
+        if row == diffglass.split.NONE || s.doc.rows[row.to_u64()].kind == .Preview || s.doc.rows[row.to_u64()].kind == .Note { continue }
         if s.selected(x.side, line) is .Some(part) {
             let (from, to, more) = part
             out.push_str(s.side_text(x.side, line)[from..to])
@@ -1007,10 +1083,22 @@ priv fn rewrap(mut s: State) { if s.has_doc() && s.layout().cols != s.cols { lay
 /// Lines the document up again and keeps the row at the top of the viewport where it is.
 priv fn lay_out(mut s: State) {
     if !s.has_doc() { return }
+    let at = pin(s)
+    lay_out_at(mut s, at)
+}
+
+/// The row at the top of the viewport, one of those that stay, and how far into its line the top is.
+priv fn pin(s: State) -> (u64, f64) {
+    if s.line_count() == 0 { return (0, 0.0) }
     let y = s.scroll_y()
     let at = std.num.min((y / ROW_H).to_u64(), s.line_count() - 1)
     let into = y - at.to_f64() * ROW_H
     let row = s.line_row(at)
+    (if row >= s.body { base_row(s, row) } else { row }, into)
+}
+
+priv fn lay_out_at(mut s: State, at: (u64, f64)) {
+    let (row, into) = at
     s.lines = diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.mates)
     s.cols = s.layout().cols
     // Lines mean something else now.
@@ -1033,6 +1121,89 @@ priv fn set_viewed(mut s: State, f: u64, viewed: bool) {
     save_file(mut s, f)
 }
 
+// ── Notes ─────────────────────────────────────────────────────────────────────────────────────
+
+/// A new note on the selected lines of one file, or on the change stepped to.
+priv fn marked_lines(s: State) -> Option<diffglass.notes.Note> {
+    let rows: Vec<u32> = []
+    let old = false
+    if s.selection is .Some(x) {
+        old = x.side == .Old
+        let (a, b) = x.span()
+        for line in a.line..std.num.min(b.line + 1, s.line_count()) {
+            let row = s.pane_row(x.side, line)
+            if row == diffglass.split.NONE { continue }
+            let r = s.doc.rows[row.to_u64()]
+            if r.kind != .Added && r.kind != .Removed && r.kind != .Context { continue }
+            if rows.len() > 0 && (rows[rows.len() - 1] == row || s.doc.rows[rows[0].to_u64()].file_idx != r.file_idx) { continue }
+            rows.push(row)
+        }
+    } else { for row in s.change.from..s.change.to { rows.push(row.to_u32()) } }
+    if rows.len() == 0 { .None } else { .Some(diffglass.notes.on_rows(s.doc, move rows, old)) }
+}
+
+/// The note shown `y` points down the viewport on `side`.
+priv fn note_at(s: State, side: Side, y: f32) -> Option<u64> {
+    let line = (std.num.max(y.to_f64() + s.scroll_y(), 0.0) / ROW_H).to_u64()
+    if line >= s.line_count() { return .None }
+    let row = s.pane_row(side, line)
+    if row == diffglass.split.NONE || s.doc.rows[row.to_u64()].kind != .Note { return .None }
+    .Some(row.to_u64() - s.body)
+}
+
+priv fn open_note(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) {
+    if at >= s.notes.len() { return }
+    s.draft = .Some(Draft { at: .Some(at), note: s.notes[at].clone() })
+    cmds.focus(note_field())
+}
+
+/// Puts `note` in the place of note `at`, adds it, or with neither text nor note removes it.
+priv fn keep_note(mut s: State, at: Option<u64>, move note: Option<diffglass.notes.Note>) {
+    let file: u64 = 0
+    if move note is .Some(n) {
+        file = n.file
+        if at is .Some(i) { s.notes[i] = move n } else { s.notes.push(move n) }
+    } else if at is .Some(i) {
+        file = s.notes[i].file
+        let rest: Vec<diffglass.notes.Note> = []
+        for j in 0..s.notes.len() { if j != i { rest.push(s.notes[j].clone()) } }
+        s.notes = move rest
+    } else { return }
+    s.notes_copied = false
+    stand_notes(mut s)
+    save_file(mut s, file)
+}
+
+/// Gives every note its row in the document and lays the lines out again.
+priv fn stand_notes(mut s: State) {
+    let at = pin(s)
+    s.doc.rows.truncate(s.body)
+    s.doc.texts.truncate(s.body_texts)
+    s.doc.inserts.clear()
+    for n in s.notes {
+        s.doc.texts.push(n.text.clone())
+        let row = s.doc.rows.len().to_u32()
+        s.doc.rows.push(diffglass.parser.DiffRow { kind: .Note, file_idx: n.file.to_u32(), start: 0, len: n.text.len().to_u32(), src: s.doc.texts.len().to_u16() })
+        insert(mut s.doc.inserts, diffglass.parser.Insert { after: n.anchor(s.doc), row, n: 1, old: n.old })
+    }
+    s.cache.reset()
+    lay_out_at(mut s, at)
+}
+
+/// Keeps `list` ordered by row, and what came first above what came later.
+priv fn insert(mut list: Vec<diffglass.parser.Insert>, x: diffglass.parser.Insert) {
+    let at = list.len()
+    while at > 0 && list[at - 1].after > x.after { at -= 1 }
+    try { list.insert(at, x)? } catch { _ => () }
+}
+
+/// The top of the line under the draft's lines, in points from the top of the viewport.
+pub fn State.draft_y(s: State) -> f32 {
+    let .Some(d) = s.draft else { return 0.0 }
+    let line = row_line(s, d.note.anchor(s.doc).to_u64())
+    std.num.clamp(((line + 1).to_f64() * ROW_H - s.scroll_y()).to_f32(), 0.0, std.num.max(s.view_h() - 110.0, 0.0))
+}
+
 // ── What is kept between runs ─────────────────────────────────────────────────────────────────
 
 priv fn save_settings(mut s: State) {
@@ -1050,8 +1221,11 @@ priv fn need_keys(mut s: State) {
 
 priv fn save_file(mut s: State, f: u64) {
     need_keys(mut s)
-    s.outbox.push(diffglass.saved.Entry { name: diffglass.saved.name(s.keys[f]), text: if s.viewed[f] { "viewed\n" } else { "" } })
+    let text = if s.viewed[f] { "viewed\n" } else { "" }
+    for n in s.notes { if n.file == f { text = "$text${n.saved(s.doc)}" } }
+    s.outbox.push(diffglass.saved.Entry { name: diffglass.saved.name(s.keys[f]), text: move text })
 }
+
 
 /// The names of the entries to read for the document that was just loaded.
 pub fn State.asked(mut s: State) -> Vec<str> {
@@ -1075,13 +1249,15 @@ pub fn State.recall(mut s: State, entries: [diffglass.saved.Entry]) {
         }
         let .Some(key) = diffglass.saved.key_of(e.name) else { continue }
         for f in 0..s.keys.len() {
-            if s.keys[f] != key || !e.text.starts_with("viewed") { continue }
+            if s.keys[f] != key { continue }
+            changed = true
+            for n in diffglass.notes.read(s.doc, f, e.text) { s.notes.push(n.clone()) }
+            if !e.text.starts_with("viewed") { continue }
             s.viewed[f] = true
             s.closed[f] = true
-            changed = true
         }
     }
-    if changed { lay_out(mut s) }
+    if changed { stand_notes(mut s) }
     s.refresh()
 }
 

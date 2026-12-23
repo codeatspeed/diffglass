@@ -41,7 +41,7 @@ priv fn is_marker(r: diffglass.parser.DiffRow) -> bool {
 /// `mates` comes from `space.mates`, or is empty: rows that are mates stand on one line.
 pub fn lay_out(doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates: [u32]) -> Lines {
     let out = Lines {}
-    let n = doc.rows.len()
+    let n = doc.base
     out.lines.reserve(n)
     let i: u64 = 0
     while i < n {
@@ -59,24 +59,26 @@ pub fn lay_out(doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates
                 while r_end < i && !paired(mates, r_end) { r_end += 1 }
                 if how.split {
                     for k in 0..std.num.max(l_end - l, r_end - r) {
-                        push(mut out, doc, if l + k < l_end { (l + k).to_u32() } else { NONE }, if r + k < r_end { (r + k).to_u32() } else { NONE }, how.cols)
+                        push(mut out, doc, if l + k < l_end { (l + k).to_u32() } else { NONE }, if r + k < r_end { (r + k).to_u32() } else { NONE }, how)
                     }
                 } else {
-                    for at in l..l_end { push(mut out, doc, at.to_u32(), at.to_u32(), how.cols) }
-                    for at in r..r_end { push(mut out, doc, at.to_u32(), at.to_u32(), how.cols) }
+                    for at in l..l_end { push(mut out, doc, at.to_u32(), at.to_u32(), how) }
+                    for at in r..r_end { push(mut out, doc, at.to_u32(), at.to_u32(), how) }
                 }
-                if l_end < right && r_end < i { push(mut out, doc, if how.split { l_end.to_u32() } else { r_end.to_u32() }, r_end.to_u32(), how.cols) }
+                if !how.split && l_end < right { follow(mut out, doc, l_end.to_u32(), how) }
+                if l_end < right && r_end < i { push(mut out, doc, if how.split { l_end.to_u32() } else { r_end.to_u32() }, r_end.to_u32(), how) }
                 l = l_end + 1
                 r = r_end + 1
             }
             continue
         }
         if r.kind == .FileHeader { out.file_starts.push(out.lines.len().to_u32()) }
-        push(mut out, doc, i.to_u32(), i.to_u32(), how.cols)
+        let shut = r.kind == .FileHeader && r.file_idx.to_u64() < closed.len() && closed[r.file_idx.to_u64()]
+        if shut { out.lines.push(Line { left: i.to_u32(), right: i.to_u32() }) } else { push(mut out, doc, i.to_u32(), i.to_u32(), how) }
         i += 1
         if r.kind == .FileHeader {
             let f = r.file_idx.to_u64()
-            if f < closed.len() && closed[f] { i = (doc.files[f].start_row + doc.files[f].row_count).to_u64() }
+            if shut { i = (doc.files[f].start_row + doc.files[f].row_count).to_u64() }
         }
     }
     out
@@ -96,7 +98,32 @@ priv fn fits(doc: diffglass.parser.DiffDoc, row: u32, cols: u64) -> bool {
     std.bytes.find_byte(text, 0, len, '\t') == len || diffglass.cells.break_at(text, 0, cols) == len
 }
 
-priv fn push(mut out: Lines, doc: diffglass.parser.DiffDoc, left: u32, right: u32, cols: u64) {
+/// Adds one row or a pair, and what was inserted under it.
+priv fn push(mut out: Lines, doc: diffglass.parser.DiffDoc, left: u32, right: u32, how: Layout) {
+    push_rows(mut out, doc, left, right, how.cols)
+    if doc.inserts.len() == 0 { return }
+    if left != NONE { follow(mut out, doc, left, how) }
+    if right != NONE && right != left { follow(mut out, doc, right, how) }
+}
+
+priv fn follow(mut out: Lines, doc: diffglass.parser.DiffDoc, row: u32, how: Layout) {
+    let low: u64 = 0
+    let high = doc.inserts.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if doc.inserts[mid].after < row { low = mid + 1 } else { high = mid }
+    }
+    while low < doc.inserts.len() && doc.inserts[low].after == row {
+        let x = doc.inserts[low]
+        for at in x.row..x.row + x.n {
+            let one = how.split && doc.rows[at.to_u64()].kind == .Note
+            push(mut out, doc, if one && !x.old { NONE } else { at }, if one && x.old { NONE } else { at }, how)
+        }
+        low += 1
+    }
+}
+
+priv fn push_rows(mut out: Lines, doc: diffglass.parser.DiffDoc, left: u32, right: u32, cols: u64) {
     if fits(doc, left, cols) && (left == right || fits(doc, right, cols)) {
         out.lines.push(Line { left, right })
         return

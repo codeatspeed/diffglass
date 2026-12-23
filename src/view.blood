@@ -85,6 +85,8 @@ pub fn draw(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
         } else {
             welcome(s, mut v)
         }
+        if s.has_doc() && s.draft is .None { notes_bar(s, mut v) }
+        if s.draft is .Some(_) { note_editor(s, mut v) }
         if s.finding { find_bar(s, mut v) }
         if s.palette.open { palette(s, mut v) }
         if s.drag_over { drop_veil(s, mut v) }
@@ -95,6 +97,11 @@ pub fn draw(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
 priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     if s.palette.open { return }
     let none = ui.Mods {}
+    if s.draft is .Some(_) {
+        v.key(.Escape, none, .NoteCancel)
+        v.key(.Enter, none, .NoteSave)
+        return
+    }
     let cmd = ui.Mods { cmd: true }
     v.key(.Char { ch: 'f' }, cmd, .FindOpen)
     v.key(.Char { ch: 'c' }, cmd, .Copy)
@@ -128,6 +135,8 @@ priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.key(.Char { ch: 'w' }, none, .ToggleWrap)
     v.key(.Char { ch: 'i' }, none, .ToggleSpace)
     v.key(.Char { ch: 't' }, none, .ToggleTheme)
+    v.key(.Char { ch: 'm' }, none, .NoteOpen)
+    v.key(.Char { ch: 'y' }, none, .NotesCopy)
     v.key(.Char { ch: 'f' }, none, .FilterOpen)
     v.key(.Char { ch: 'v' }, none, .ToggleViewed)
     v.key(.Char { ch: 'c' }, none, .ToggleFile)
@@ -349,7 +358,7 @@ priv fn stats(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
         if open {
             let lines: [(str, str, u32); 5] = [
                 ("Files", if s.viewed_count() > 0 { "${count(s.viewed_count())} of ${count(s.doc.files.len())} viewed" } else { count(s.doc.files.len()) }, k.name), ("Additions", "+${count(s.doc.added)}", k.green), ("Deletions", "-${count(s.doc.removed)}", k.red)
-                ("Lines", count(s.doc.rows.len()), k.name), ("Parsed in", if s.parse_us > 0 { "${millis(s.parse_us)} ms" } else { "…" }, k.name)
+                ("Lines", count(s.doc.base), k.name), ("Parsed in", if s.parse_us > 0 { "${millis(s.parse_us)} ms" } else { "…" }, k.name)
             ]
             for i in 0..lines.len() {
                 let (name, value, color) = lines[i]
@@ -671,6 +680,7 @@ priv fn gutter_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>
     // A row that goes on has its number on its first line.
     let (from, _) = s.part(side, line)
     if from > 0 { return }
+    if kind == .Note { text(mut v, "note", 0.0, y, w - 8.0, ROW, k.amber, mono_right(11.0)) }
     let old_no = s.old_no(row)
     if old_no > 0 && side != .New { text(mut v, "$old_no", 0.0, y, g.no_w, ROW, k.faint, mono_right(11.0)) }
     if r.new_no > 0 && side != .Old {
@@ -712,6 +722,10 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
             }
         }
         .Preview => ()
+        .Note => {
+            let (begin, _) = s.part(side, at_line)
+            code_line(k, mut v, s.side_text(side, at_line), begin, [], y, 6.0 - s.scroll_x, g.cell, w, g.font)
+        }
         .HunkHeader => { if side != .New { text(mut v, fitted(s.doc.row_text(i), w - 12.0, g.cell), 6.0, y, w, ROW, k.hunk, mono(12.0)) } }
         _ => {
             let line = s.side_text(side, at_line)
@@ -766,6 +780,7 @@ priv fn row_fill(k: Skin, kind: diffglass.parser.RowKind, gutter: bool) -> ui.Co
         .Removed => ui.Color.from_rgb(k.minus, if gutter { k.wash_no } else { k.wash })
         .FileHeader => ink(k.raised)
         .HunkHeader => ui.Color.from_rgb(k.blue, if gutter { 0.10 } else { 0.07 })
+        .Note => ui.Color.from_rgb(k.hit, if gutter { 0.22 } else { 0.12 })
         .Context | .Preview => ui.Color.clear()
     }
 }
@@ -877,6 +892,72 @@ priv fn find_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) 
             v.field("find_query", "Find in diff", s.find.query, ui.FieldSpec { h: .Fixed { pt: 32.0 }, style: field }) { move t => .FindQuery { text: move t } }
             v.stack("find_note", ui.Box { w: .Fixed { pt: 118.0 }, h: .Fill }) { mut v =>
                 text(mut v, find_note(s), 0.0, 0.0, 110.0, 32.0, k.muted, mono_right(11.0))
+            }
+        }
+    }
+}
+
+// ── Notes ─────────────────────────────────────────────────────────────────────────────────────
+
+/// What can be done with the selection and with the notes, at the bottom of the diff.
+priv fn notes_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
+    let k = skin(s.light())
+    let add = !s.selecting && s.selection is .Some(_)
+    let n = s.notes.len()
+    if !add && n == 0 { return }
+    let copy_w: f32 = 232.0
+    let add_w: f32 = 104.0
+    let w = 12.0 + (if add { add_w } else { 0.0 }) + (if n > 0 { copy_w } else { 0.0 }) + (if add && n > 0 { 6.0 } else { 0.0 })
+    let x = diffglass.state.SIDE_W + (s.vw - diffglass.state.SIDE_W - w) / 2.0
+    let place = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("notes", ui.Box { w: .Fill, h: .Fill, style: place, pad: ui.Insets { left: std.num.max(x, 0.0), top: std.num.max(s.vh - 62.0, 0.0) } }) { mut v =>
+        let panel = v.style(ui.Style {
+            overlay: true, blocks_input: true, bg: .Some(ink(k.raised)), radius: 10.0
+            border_w: 1.0, border: .Some(ink(k.edge)), clip_children: true, pad: ui.Insets.all(6.0)
+            shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: 0.4
+        })
+        v.row("notes_panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 42.0 }, gap: 6.0, style: panel }) { mut v =>
+            let btn = v.style(ui.Style {
+                bg: .Some(ink(k.bg)), hover_bg: .Some(ink(k.line)), color: .Some(ink(k.text)), radius: 6.0
+                font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
+            })
+            if add { v.button_box("note_add", "Add note  M", .Fixed { pt: add_w }, .Fill, btn, .NoteOpen) }
+            if n > 0 {
+                let what = if n == 1 { "1 note" } else { "${count(n)} notes" }
+                v.button_box("note_copy", if s.notes_copied { "Copied $what" } else { "Copy $what as a prompt  Y" }, .Fill, .Fill, btn, .NotesCopy)
+            }
+        }
+    }
+}
+
+priv fn note_editor(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
+    let k = skin(s.light())
+    let .Some(d) = s.draft else { return }
+    let w = std.num.min(560.0, std.num.max(s.vw - diffglass.state.SIDE_W - 48.0, 240.0))
+    let mid = diffglass.state.SIDE_W + (if s.split && !d.note.old { (s.vw - diffglass.state.SIDE_W) / 2.0 } else { 0.0 }) + 24.0
+    let x = std.num.max(std.num.min(mid, s.vw - w - 24.0), 0.0)
+    let place = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("note", ui.Box { w: .Fill, h: .Fill, style: place, pad: ui.Insets { left: x, top: diffglass.state.TOP_H + s.draft_y() + 6.0 } }) { mut v =>
+        let panel = v.style(ui.Style {
+            overlay: true, blocks_input: true, bg: .Some(ink(k.raised)), radius: 10.0
+            border_w: 1.0, border: .Some(ink(k.edge)), clip_children: true, pad: ui.Insets.all(8.0)
+            shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4
+        })
+        v.col("note_panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 88.0 }, gap: 8.0, style: panel }) { mut v =>
+            v.stack("note_place", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 } }) { mut v =>
+                let place = d.note.place(s.doc)
+                text(mut v, fit_start(place, ((w - 170.0) / 7.0).to_u64()), 4.0, 0.0, w - 160.0, 24.0, k.muted, mono(11.5))
+                text(mut v, "Enter saves, Esc cancels", w - 176.0, 0.0, 156.0, 24.0, k.faint, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right))
+            }
+            v.row("note_line", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                let field = v.style(ui.Style { bg: .Some(ink(k.bg)), color: .Some(ink(k.text)), radius: 6.0, font: sans(13.0, ui.FACE_REGULAR) })
+                v.field("note_text", "Note", d.note.text, ui.FieldSpec { h: .Fill, style: field }) { move t => .NoteText { text: move t } }
+                let btn = v.style(ui.Style {
+                    bg: .Some(ink(k.bg)), hover_bg: .Some(ink(k.line)), color: .Some(ink(k.text)), radius: 6.0
+                    font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
+                })
+                v.button_box("note_save", "Save", .Fixed { pt: 56.0 }, .Fill, btn, .NoteSave)
+                if d.at is .Some(_) { v.button_box("note_delete", "Delete", .Fixed { pt: 60.0 }, .Fill, btn, .NoteDelete) }
             }
         }
     }

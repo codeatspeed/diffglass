@@ -1,0 +1,151 @@
+/// Notes on lines, and the text they become: one that is kept between runs, and a prompt that a coding
+/// agent can work through.
+namespace diffglass.notes
+
+pub struct Note {
+    pub file: u64
+    /// The lines are the old file's.
+    pub old: bool = false
+    /// The line numbers, `from..=to`.
+    pub from: u32 = 0
+    pub to: u32 = 0
+    /// The rows it is about, in order. None are left when the lines are no longer on screen.
+    pub rows: Vec<u32> = []
+    pub text: str = ""
+}
+
+/// Code lines quoted for one note.
+priv const QUOTE: u64 = 40
+
+/// A note on `rows` of one file, without its text. `old` prefers the numbers of the old file.
+pub fn on_rows(doc: diffglass.parser.DiffDoc, move rows: Vec<u32>, old: bool) -> Note {
+    // Lines that were only removed have no new number.
+    let (_, any) = numbers(doc, rows, old)
+    let side = if any == 0 { !old } else { old }
+    let (from, to) = numbers(doc, rows, side)
+    let file = if rows.len() > 0 { doc.rows[rows[0].to_u64()].file_idx.to_u64() } else { 0u64 }
+    Note { file, old: side, from, to, rows: move rows }
+}
+
+priv fn numbers(doc: diffglass.parser.DiffDoc, rows: [u32], old: bool) -> (u32, u32) {
+    let (from, to): (u32, u32) = (0, 0)
+    for at in rows {
+        let r = doc.rows[at.to_u64()]
+        let no = if old { r.old_no } else { r.new_no }
+        if no == 0 { continue }
+        if from == 0 { from = no }
+        to = no
+    }
+    (from, to)
+}
+
+/// The row a note stands under.
+pub fn Note.anchor(n: Note, doc: diffglass.parser.DiffDoc) -> u32 {
+    if n.rows.len() > 0 { n.rows[n.rows.len() - 1] } else { doc.files[n.file].start_row }
+}
+
+/// `src/a.rs:L3-L9`, or only the path when the note is about no line.
+pub fn Note.place(n: Note, doc: diffglass.parser.DiffDoc) -> str {
+    let path: view str = doc.files[n.file].path
+    let lines = if n.to == 0 { "" } else if n.from == n.to { ":L${n.from}" } else { ":L${n.from}-L${n.to}" }
+    "$path$lines${if n.old { " (before the change)" } else { "" }}"
+}
+
+/// All notes as one text for a coding agent, in the order of the diff.
+pub fn prompt(doc: diffglass.parser.DiffDoc, notes: [Note]) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("Address these review notes on the current changes.\n")
+    let order: Vec<u64> = []
+    for i in 0..notes.len() {
+        let at = order.len()
+        while at > 0 && notes[order[at - 1]].anchor(doc) > notes[i].anchor(doc) { at -= 1 }
+        try { order.insert(at, i)? } catch { _ => () }
+    }
+    for k in 0..order.len() {
+        let n = notes[order[k]]
+        out.push_str("\n${k + 1}. ${n.place(doc)}\n")
+        if n.rows.len() > 0 {
+            let fence = "```"
+            for at in n.rows { while doc.row_text(at.to_u64()).contains(fence) { fence = "$fence`" } }
+            out.push_str("${fence}diff\n")
+            for i in 0..std.num.min(n.rows.len(), QUOTE) {
+                let at = n.rows[i].to_u64()
+                out.push_str(match doc.rows[at].kind { .Added => "+", .Removed => "-", _ => " " })
+                out.push_str(doc.row_text(at))
+                out.push_byte('\n')
+            }
+            if n.rows.len() > QUOTE { out.push_str("… ${n.rows.len() - QUOTE} more lines\n") }
+            out.push_str("$fence\n")
+        }
+        out.push_str(n.text)
+        out.push_byte('\n')
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// One line of the file's saved entry: `note new 3 9 12-18,20 the text`. Rows count from the file's header.
+pub fn Note.saved(n: Note, doc: diffglass.parser.DiffDoc) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("note ${if n.old { "old" } else { "new" }} ${n.from} ${n.to} ")
+    let base = doc.files[n.file].start_row
+    let any = false
+    let i: u64 = 0
+    while i < n.rows.len() {
+        // Rows opened between the hunks are not part of the diff and may not be there next time.
+        if n.rows[i].to_u64() >= doc.base { i += 1; continue }
+        let j = i
+        while j + 1 < n.rows.len() && n.rows[j + 1] == n.rows[j] + 1 && n.rows[j + 1].to_u64() < doc.base { j += 1 }
+        if any { out.push_byte(',') }
+        out.push_str("${n.rows[i] - base}-${n.rows[j] - base}")
+        any = true
+        i = j + 1
+    }
+    if !any { out.push_byte('-') }
+    out.push_byte(' ')
+    let text: [u8] = n.text
+    for c in text { out.push_byte(if c < 32 { ' ' } else { c }) }
+    out.push_byte('\n')
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Reads the notes back from the entry of file `f`. Lines that make no sense are left out.
+pub fn read(doc: diffglass.parser.DiffDoc, f: u64, entry: str) -> Vec<Note> {
+    let out: Vec<Note> = []
+    let b: [u8] = entry
+    let file = doc.files[f]
+    let at: u64 = 0
+    while at < b.len() {
+        let end = std.bytes.find_byte(b, at, b.len(), '\n')
+        let i = at
+        at = end + 1
+        if !std.bytes.starts_with(b[i..end], "note ") { continue }
+        i += 5
+        let old = std.bytes.starts_with(b[i..end], "old ")
+        i += 4
+        let (from, p) = number(b, i, end)
+        let (to, q) = number(b, p + 1, end)
+        i = q + 1
+        let rows: Vec<u32> = []
+        while i < end && b[i] != ' ' {
+            if b[i] < '0' || b[i] > '9' { i += 1; continue }
+            let (first, p) = number(b, i, end)
+            let (last, q) = number(b, p + 1, end)
+            i = q
+            if first > last || last >= file.row_count { continue }
+            for k in first..=last { rows.push(file.start_row + k) }
+        }
+        if i + 1 >= end { continue }
+        out.push(Note { file: f, old, from, to, rows: move rows, text: std.text.from_utf8_lossy(b[i + 1..end]) })
+    }
+    out
+}
+
+priv fn number(b: [u8], from: u64, end: u64) -> (u32, u64) {
+    let v: u32 = 0
+    let i = from
+    while i < end && b[i] >= '0' && b[i] <= '9' {
+        if v < 100_000_000 { v = v * 10 + (b[i] - '0').to_u32() }
+        i += 1
+    }
+    (v, i)
+}

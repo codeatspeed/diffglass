@@ -4,7 +4,7 @@
 namespace diffglass.parser
 
 @derive(Copy, Eq, Show)
-pub enum RowKind { FileHeader, HunkHeader, Added, Removed, Context, Preview }
+pub enum RowKind { FileHeader, HunkHeader, Added, Removed, Context, Preview, Note }
 
 /// One visible line. `start..start + len` is its text in `DiffDoc.text`, without the `+`/`-`/space
 /// marker and without a trailing CR. Line numbers are 1-based; 0 means "none on this side".
@@ -16,6 +16,18 @@ pub struct DiffRow {
     pub len: u32
     pub old_no: u32 = 0
     pub new_no: u32 = 0
+    /// 0 when the text is in `DiffDoc.text`, or the number of one of `DiffDoc.texts`, from 1.
+    pub src: u16 = 0
+}
+
+/// Rows that were not in the diff: `row..row + n` stand under row `after`.
+@derive(Copy, Eq, Show)
+pub struct Insert {
+    pub after: u32
+    pub row: u32
+    pub n: u32
+    /// Side by side, a note stands on the side of the lines it is about; other rows stand on both.
+    pub old: bool = false
 }
 
 @derive(Copy, Eq, Show)
@@ -46,12 +58,18 @@ pub struct DiffDoc {
     pub pictures: Vec<diffglass.pictures.Picture> = []
     pub added: u64 = 0
     pub removed: u64 = 0
+    /// Rows of the diff itself. The ones after them came later and stand where `inserts` says.
+    pub base: u64 = 0
+    pub texts: Vec<str> = []
+    /// Ordered by `after`.
+    pub inserts: Vec<Insert> = []
 }
 
 /// The text of row `i`, borrowed from the document.
 pub fn DiffDoc.row_text(d: DiffDoc, i: u64) -> view str {
     let r = d.rows[i]
-    d.text[r.start.to_u64()..r.start.to_u64() + r.len.to_u64()]
+    let text: view str = if r.src == 0 { d.text } else { d.texts[r.src.to_u64() - 1] }
+    text[r.start.to_u64()..r.start.to_u64() + r.len.to_u64()]
 }
 
 /// Offsets are `u32`, so a larger input is refused by the hosts before it gets here.
@@ -214,7 +232,7 @@ priv fn parse(move input: str, fetchable: bool) -> DiffDoc {
         total_added += f.added_count.to_u64()
         total_removed += f.removed_count.to_u64()
     }
-    DiffDoc { text: move input, rows: move rows, files: move files, pictures: move pictures, added: total_added, removed: total_removed }
+    DiffDoc { base: rows.len(), text: move input, rows: move rows, files: move files, pictures: move pictures, added: total_added, removed: total_removed }
 }
 
 /// Opens the preview of `f`; its status still says whether a side is missing.
