@@ -1,0 +1,354 @@
+/// Line lexers for the languages `pkg/syntax` does not know, behind the same `Run`s it returns.
+/// They color tokens and do not parse: a diff shows fragments, so each guesses from one line plus
+/// one `mode` carried between lines (an open comment, string, tag or fence).
+namespace bdiff.lex
+
+@derive(Copy, Eq, Show)
+pub enum Lang { Known, Html, Css, Markdown, Data, Go, Java, Kotlin, Swift, CSharp, Ruby, Php, Dart, Zig, Scala }
+
+@derive(Copy, Eq)
+priv enum Mode { Text, Comment, Raw, Triple, Tag, Double, Single, Fence }
+
+@derive(Copy)
+pub struct Lexer {
+    lang: Lang
+    mode: Mode = .Text
+    known: syntax.Lexer
+}
+
+pub fn start(path: str) -> Lexer {
+    Lexer { lang: lang_of(extension(path)), known: syntax.start(extension(path)) }
+}
+
+priv fn extension(path: str) -> view str {
+    match std.bytes.rfind_byte(path, '.') {
+        .Some(dot) => path[dot + 1..path.len()]
+        .None => path[0..0]
+    }
+}
+
+priv fn lang_of(ext: str) -> Lang {
+    match ext {
+        "html" | "htm" | "xml" | "svg" | "vue" | "svelte" | "plist" | "xhtml" => .Html
+        "css" | "scss" | "less" => .Css
+        "md" | "markdown" | "mdx" => .Markdown
+        "yaml" | "yml" | "toml" | "ini" | "conf" | "properties" | "lock" => .Data
+        "go" => .Go
+        "java" => .Java
+        "kt" | "kts" => .Kotlin
+        "swift" => .Swift
+        "cs" => .CSharp
+        "rb" => .Ruby
+        "php" => .Php
+        "dart" => .Dart
+        "zig" => .Zig
+        "scala" => .Scala
+        _ => .Known
+    }
+}
+
+priv fn keywords(lang: Lang) -> str {
+    match lang {
+        .Go => " break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var "
+        .Java => " abstract assert boolean break byte case catch char class continue default do double else enum extends final finally float for if implements import instanceof int interface long native new package private protected public record return sealed short static super switch synchronized this throw throws transient try var void volatile while yield "
+        .Kotlin => " abstract as break by catch class companion const constructor continue crossinline data do else enum final finally for fun if import in infix init inline interface internal is it lateinit object open operator out override package private protected public return sealed super suspend tailrec this throw try typealias val var when where while "
+        .Swift => " actor any as associatedtype async await break case catch class continue default defer deinit do else enum extension fallthrough fileprivate final for func guard if import in indirect init inout internal is lazy let mutating nonisolated open operator override private protocol public repeat rethrows return self Self some static struct subscript super switch throw throws try typealias unowned var weak where while "
+        .CSharp => " abstract as async await base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern finally fixed float for foreach get if implicit in init int interface internal is lock long namespace new object operator out override params private protected public readonly record ref required return sbyte sealed set short sizeof static string struct switch this throw try typeof uint ulong unsafe ushort using var virtual void volatile when where while yield "
+        .Ruby => " alias and attr_accessor attr_reader attr_writer begin break case class def defined? do else elsif end ensure extend for if in include module next not or private protected public raise redo require require_relative rescue retry return self super then undef unless until when while yield "
+        .Php => " abstract and array as break callable case catch class clone const continue declare default do echo else elseif empty enum extends final finally fn for foreach function global goto if implements include include_once instanceof insteadof interface isset list match namespace new or print private protected public readonly require require_once return static switch throw trait try unset use var while xor yield "
+        .Dart => " abstract as assert async await break case catch class const continue covariant default deferred do dynamic else enum export extends extension external factory final finally for get if implements import in interface is late library mixin new on operator part required rethrow return sealed set static super switch sync this throw try typedef var void when while with yield "
+        .Zig => " align allowzero and anyframe anytype asm break callconv catch comptime const continue defer else enum errdefer error export extern fn for if inline linksection noalias noinline nosuspend opaque or orelse packed pub resume return struct suspend switch test threadlocal try union unreachable usingnamespace var volatile while "
+        .Scala => " abstract case catch class def do else end enum extends extension final finally for forSome given if implicit import inline lazy match new object opaque open override package private protected return sealed super then this throw trait transparent try type using val var while with yield "
+        _ => ""
+    }
+}
+
+/// The token at byte `at` of `line`. Its end is always past `at`, and the lexer stays between lines.
+pub fn next(mut l: Lexer, line: str, at: u64) -> syntax.Run {
+    match l.lang {
+        .Known => syntax.next(mut l.known, line, at)
+        .Html => html(mut l, line, at)
+        .Css => css(mut l, line, at)
+        .Markdown => markdown(mut l, line, at)
+        .Data => data(line, at)
+        _ => code(mut l, line, at)
+    }
+}
+
+// ── Shared scanning ───────────────────────────────────────────────────────────────────────────
+
+priv fn run(end: u64, tone: syntax.Tone) -> syntax.Run { syntax.Run { end, tone } }
+@inline
+priv fn blank(c: u8) -> bool { c == ' ' || c == '\t' }
+@inline
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn starts(b: [u8], at: u64, lit: str) -> bool {
+    at + lit.len() <= b.len() && std.bytes.starts_with(b[at..b.len()], lit)
+}
+
+/// The index of `lit` at or after `at`, or the end of the line.
+priv fn seek(b: [u8], at: u64, lit: str) -> u64 {
+    let i = at
+    while i < b.len() && !starts(b, i, lit) { i += 1 }
+    i
+}
+
+priv fn blanks(b: [u8], at: u64) -> u64 {
+    let i = at
+    while i < b.len() && blank(b[i]) { i += 1 }
+    i
+}
+
+/// Letters, digits, `_`, and `-` when the language allows it in names.
+priv fn word(b: [u8], at: u64, dash: bool) -> u64 {
+    let i = at
+    while i < b.len() && (bdiff.cells.is_word(b[i]) || (dash && b[i] == '-')) { i += 1 }
+    i
+}
+
+/// Just past the closing quote of the string that opens at `at`, or the end of the line.
+priv fn quoted(b: [u8], at: u64) -> u64 {
+    let i = at + 1
+    while i < b.len() {
+        if b[i] == '\\' { i += 2; continue }
+        if b[i] == b[at] { return i + 1 }
+        i += 1
+    }
+    b.len()
+}
+
+priv fn number(b: [u8], at: u64) -> u64 {
+    let i = at + 1
+    while i < b.len() && (bdiff.cells.is_word(b[i]) || (b[i] == '.' && i + 1 < b.len() && digit(b[i + 1]))) { i += 1 }
+    i
+}
+
+/// Finishes a multi-line token: up to and past `close`, or the whole line.
+priv fn until(mut l: Lexer, b: [u8], at: u64, close: str, tone: syntax.Tone) -> syntax.Run {
+    let i = seek(b, at, close)
+    if i == b.len() { return run(i, tone) }
+    l.mode = .Text
+    run(i + close.len(), tone)
+}
+
+/// Every other byte: one ASCII character, or a whole wider one.
+priv fn other(line: str, at: u64) -> syntax.Run {
+    let b: [u8] = line
+    if b[at] < 128 { run(at + 1, .Punctuation) } else { run(at + std.text.decode_char(line, at).len, .Plain) }
+}
+
+// ── Brace and `end` languages ─────────────────────────────────────────────────────────────────
+
+priv fn code(mut l: Lexer, line: str, at: u64) -> syntax.Run {
+    let b: [u8] = line
+    match l.mode {
+        .Comment => return until(mut l, b, at, "*/", .Comment)
+        .Raw => return until(mut l, b, at, "`", .StringLit)
+        .Triple => return until(mut l, b, at, "\"\"\"", .StringLit)
+        _ => ()
+    }
+    let c = b[at]
+    if blank(c) { return run(blanks(b, at), .Space) }
+    let hash = l.lang == .Ruby || l.lang == .Php
+    if starts(b, at, "//") && l.lang != .Ruby { return run(b.len(), .Comment) }
+    if c == '#' && hash && !starts(b, at, "#[") { return run(b.len(), .Comment) }
+    if starts(b, at, "/*") && l.lang != .Ruby && l.lang != .Zig {
+        l.mode = .Comment
+        return until(mut l, b, at + 2, "*/", .Comment)
+    }
+    if starts(b, at, "\"\"\"") && l.lang != .Go && l.lang != .Php && l.lang != .Ruby {
+        l.mode = .Triple
+        return until(mut l, b, at + 3, "\"\"\"", .StringLit)
+    }
+    if c == '`' && l.lang == .Go {
+        l.mode = .Raw
+        return until(mut l, b, at + 1, "`", .StringLit)
+    }
+    if c == '"' || c == '`' || (c == '\'' && l.lang != .Swift) { return run(quoted(b, at), .StringLit) }
+    if digit(c) { return run(number(b, at), .Number) }
+    if (c == '$' && l.lang == .Php) || (c == '@' && l.lang == .Ruby) {
+        let end = word(b, at + 1, false)
+        return if end > at + 1 { run(end, .Variable) } else { run(end, .Punctuation) }
+    }
+    if (c == '@' || c == '#') && at + 1 < b.len() && bdiff.cells.is_word(b[at + 1]) { return run(word(b, at + 1, false), .Keyword) }
+    if !bdiff.cells.is_word(c) { return other(line, at) }
+    let end = word(b, at, false)
+    run(end, name_tone(l.lang, b, at, end))
+}
+
+priv fn name_tone(lang: Lang, b: [u8], at: u64, end: u64) -> syntax.Tone {
+    if is_listed(keywords(lang), b[at..end]) { return .Keyword }
+    if is_listed(" true false nil null None undefined iota ", b[at..end]) { return .Constant }
+    if b[at] >= 'A' && b[at] <= 'Z' {
+        let caps = end - at > 1
+        for i in at..end { if b[i] >= 'a' && b[i] <= 'z' { caps = false } }
+        if caps { return .Constant }
+        if lang != .Go || at == 0 || b[at - 1] != '.' { return .Type }
+    }
+    if end < b.len() && b[end] == '(' { return .Function }
+    if at > 0 && b[at - 1] == '.' { return .Property }
+    if is_listed(" string int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 float32 float64 byte rune bool error any ", b[at..end]) { return .Type }
+    .Plain
+}
+
+/// Whether `name` is one of the space-separated words of `list`.
+fn is_listed(list: str, name: [u8]) -> bool {
+    let b: [u8] = list
+    let n = name.len()
+    if n == 0 || n + 2 > b.len() { return false }
+    for i in 1..b.len() - n {
+        if b[i] != name[0] || b[i - 1] != ' ' || b[i + n] != ' ' { continue }
+        if std.bytes.starts_with(b[i..i + n], name) { return true }
+    }
+    false
+}
+
+// ── Markup ────────────────────────────────────────────────────────────────────────────────────
+
+priv fn html(mut l: Lexer, line: str, at: u64) -> syntax.Run {
+    let b: [u8] = line
+    let c = b[at]
+    match l.mode {
+        .Comment => return until(mut l, b, at, "-->", .Comment)
+        .Double | .Single => {
+            let i = seek(b, at, if l.mode == .Double { "\"" } else { "'" })
+            if i < b.len() { l.mode = .Tag; i += 1 }
+            return run(i, .StringLit)
+        }
+        .Tag => {
+            if blank(c) { return run(blanks(b, at), .Space) }
+            if c == '>' { l.mode = .Text; return run(at + 1, .Punctuation) }
+            if c == '"' || c == '\'' {
+                l.mode = if c == '"' { .Double } else { .Single }
+                let r = html(mut l, line, std.num.min(at + 1, b.len() - 1))
+                // A quote that ends the line opens a string on the next one.
+                return if at + 1 == b.len() { l.mode = if c == '"' { .Double } else { .Single }; run(at + 1, .StringLit) } else { r }
+            }
+            let end = word(b, at, true)
+            return if end > at { run(end, .Property) } else { other(line, at) }
+        }
+        _ => ()
+    }
+    if starts(b, at, "<!--") {
+        l.mode = .Comment
+        return until(mut l, b, at + 4, "-->", .Comment)
+    }
+    if c == '<' {
+        let name = at + 1
+        while name < b.len() && (b[name] == '/' || b[name] == '!' || b[name] == '?') { name += 1 }
+        let end = word(b, name, true)
+        if end > name { l.mode = .Tag; return run(end, .Keyword) }
+        return run(at + 1, .Punctuation)
+    }
+    if c == '&' {
+        let end = word(b, at + 1, false)
+        if end < b.len() && b[end] == ';' { return run(end + 1, .Constant) }
+        return run(at + 1, .Plain)
+    }
+    let i = at + 1
+    while i < b.len() && b[i] != '<' && b[i] != '&' { i += 1 }
+    run(i, .Plain)
+}
+
+priv fn css(mut l: Lexer, line: str, at: u64) -> syntax.Run {
+    let b: [u8] = line
+    if l.mode == .Comment { return until(mut l, b, at, "*/", .Comment) }
+    let c = b[at]
+    if blank(c) { return run(blanks(b, at), .Space) }
+    if starts(b, at, "/*") {
+        l.mode = .Comment
+        return until(mut l, b, at + 2, "*/", .Comment)
+    }
+    if starts(b, at, "//") { return run(b.len(), .Comment) }
+    if c == '"' || c == '\'' { return run(quoted(b, at), .StringLit) }
+    if digit(c) || (c == '.' && at + 1 < b.len() && digit(b[at + 1])) {
+        let end = number(b, at)
+        return run(if end < b.len() && b[end] == '%' { end + 1 } else { end }, .Number)
+    }
+    if c == '@' { return run(word(b, at + 1, true), .Keyword) }
+    if c == '$' || starts(b, at, "--") { return run(word(b, at + 1, true), .Variable) }
+    // A rule opens on lines with a brace or a trailing comma; elsewhere a colon ends a property.
+    let last = b.len()
+    while last > 0 && blank(b[last - 1]) { last -= 1 }
+    let brace = std.bytes.find_byte(b, 0, b.len(), '{')
+    let selector = at < brace && (brace < b.len() || (last > 0 && b[last - 1] == ','))
+    if c == '#' { return run(word(b, at + 1, true), if selector { .Type } else { .Constant }) }
+    if c == '.' && selector { return run(word(b, at + 1, true), .Type) }
+    let end = word(b, at, true)
+    if end == at { return other(line, at) }
+    if end < b.len() && b[end] == '(' { return run(end, .Function) }
+    if selector { return run(end, if at > 0 && b[at - 1] == ':' { .Property } else { .Keyword }) }
+    let colon = blanks(b, end)
+    run(end, if colon < b.len() && b[colon] == ':' { .Property } else { .Plain })
+}
+
+priv fn markdown(mut l: Lexer, line: str, at: u64) -> syntax.Run {
+    let b: [u8] = line
+    let first = blanks(b, 0)
+    if at <= first {
+        if starts(b, first, "```") || starts(b, first, "~~~") {
+            l.mode = if l.mode == .Fence { .Text } else { .Fence }
+            return run(b.len(), .Comment)
+        }
+        if l.mode == .Fence { return run(b.len(), .StringLit) }
+        if at < first { return run(first, .Space) }
+        if at < b.len() && b[at] == '#' {
+            let end = at
+            while end < b.len() && b[end] == '#' { end += 1 }
+            if end < b.len() && b[end] == ' ' { return run(b.len(), .Keyword) }
+        }
+        if at < b.len() && b[at] == '>' { return run(b.len(), .Comment) }
+        let mark = at
+        while mark < b.len() && digit(b[mark]) { mark += 1 }
+        let ordered = mark > at && mark + 1 < b.len() && b[mark] == '.' && b[mark + 1] == ' '
+        if ordered { return run(mark + 1, .Keyword) }
+        if at + 1 < b.len() && (b[at] == '-' || b[at] == '*' || b[at] == '+') && b[at + 1] == ' ' { return run(at + 1, .Keyword) }
+    } else if l.mode == .Fence {
+        return run(b.len(), .StringLit)
+    }
+    let c = b[at]
+    if c == '`' {
+        let end = std.bytes.find_byte(b, at + 1, b.len(), '`')
+        return run(std.num.min(end + 1, b.len()), .StringLit)
+    }
+    if starts(b, at, "**") {
+        let end = seek(b, at + 2, "**")
+        if end < b.len() { return run(end + 2, .Constant) }
+    }
+    if c == '[' {
+        let end = std.bytes.find_byte(b, at, b.len(), ']')
+        if end + 1 < b.len() && b[end + 1] == '(' { return run(end + 1, .Function) }
+    }
+    if c == '(' && at > 0 && b[at - 1] == ']' {
+        return run(std.num.min(std.bytes.find_byte(b, at, b.len(), ')') + 1, b.len()), .Property)
+    }
+    if c == '|' { return run(at + 1, .Punctuation) }
+    let i = at + 1
+    while i < b.len() && b[i] != '`' && b[i] != '*' && b[i] != '[' && b[i] != '|' && !(b[i] == '(' && b[i - 1] == ']') { i += 1 }
+    run(i, .Plain)
+}
+
+/// `key: value` and `key = value` files with `#` comments.
+priv fn data(line: str, at: u64) -> syntax.Run {
+    let b: [u8] = line
+    let c = b[at]
+    if blank(c) { return run(blanks(b, at), .Space) }
+    if (c == '#' || c == ';') && (at == 0 || blank(b[at - 1])) { return run(b.len(), .Comment) }
+    if c == '[' && at == blanks(b, 0) && std.bytes.find_byte(b, at, b.len(), ']') < b.len() { return run(b.len(), .Type) }
+    if c == '"' || c == '\'' {
+        let end = quoted(b, at)
+        let colon = blanks(b, end)
+        return run(end, if colon < b.len() && (b[colon] == ':' || b[colon] == '=') { .Property } else { .StringLit })
+    }
+    if digit(c) { return run(number(b, at), .Number) }
+    let end = at
+    while end < b.len() && (bdiff.cells.is_word(b[end]) || b[end] == '-' || b[end] == '.' || b[end] == '/') { end += 1 }
+    if end == at { return other(line, at) }
+    // A lone `-` is a list item, not a name.
+    if end == at + 1 && c == '-' { return run(end, .Punctuation) }
+    let sign = blanks(b, end)
+    let key = sign < b.len() && (b[sign] == '=' || (b[sign] == ':' && (sign + 1 == b.len() || blank(b[sign + 1]))))
+    if key { return run(end, .Property) }
+    run(end, if is_listed(" true false null yes no on off ", b[at..end]) { .Constant } else { .Plain })
+}

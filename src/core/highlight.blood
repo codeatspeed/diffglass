@@ -114,7 +114,7 @@ priv fn fill(mut b: Block, doc: bdiff.parser.DiffDoc, id: u64) -> u64 {
         warm -= 1
     }
     let file = doc.rows[warm].file_idx
-    let fresh = syntax.start(lang_name(doc.files[file.to_u64()].path))
+    let fresh = bdiff.lex.start(doc.files[file.to_u64()].path)
     let old = fresh
     let new = fresh
     let count: u64 = 0
@@ -124,7 +124,7 @@ priv fn fill(mut b: Block, doc: bdiff.parser.DiffDoc, id: u64) -> u64 {
         let r = doc.rows[i]
         if r.file_idx != file {
             file = r.file_idx
-            fresh = syntax.start(lang_name(doc.files[file.to_u64()].path))
+            fresh = bdiff.lex.start(doc.files[file.to_u64()].path)
         }
         match r.kind {
             .FileHeader | .HunkHeader => {
@@ -145,14 +145,14 @@ priv fn fill(mut b: Block, doc: bdiff.parser.DiffDoc, id: u64) -> u64 {
     count
 }
 
-priv fn lex(mut lexer: syntax.Lexer, doc: bdiff.parser.DiffDoc, row: u64, mut out: Vec<syntax.Span>) {
+priv fn lex(mut lexer: bdiff.lex.Lexer, doc: bdiff.parser.DiffDoc, row: u64, mut out: Vec<syntax.Span>) {
     let text: view str = doc.row_text(row)
     let base = out.len()
     let stop = if text.len() > MAX_LEX_BYTES { text.floor_char_boundary(MAX_LEX_BYTES) } else { text.len() }
     let line: view str = text[0..stop]
     let at: u64 = 0
     while at < stop {
-        let run = syntax.next(mut lexer, line, at)
+        let run = bdiff.lex.next(mut lexer, line, at)
         if run.end <= at { break }
         // Whitespace has no ink, so it joins the run before it: fewer spans, fewer draw calls.
         let n = out.len()
@@ -162,19 +162,5 @@ priv fn lex(mut lexer: syntax.Lexer, doc: bdiff.parser.DiffDoc, row: u64, mut ou
             out.push(syntax.Span { start: at, end: run.end, tone: run.tone })
         }
         at = run.end
-    }
-}
-
-/// The lexer to use for `path`. Languages `pkg/syntax` lacks borrow the closest one: brace
-/// languages share C's comments and strings, `#`-comment formats share Python's.
-pub fn lang_name(path: str) -> str {
-    let b: [u8] = path
-    let .Some(dot) = std.bytes.rfind_byte(b, '.') else { return "" }
-    let ext = path[dot + 1..path.len()]
-    match ext {
-        "go" | "java" | "kt" | "swift" | "cs" | "dart" | "php" | "zig" | "scala" | "proto" => "c"
-        "toml" | "yaml" | "yml" | "rb" => "python"
-        "htm" | "html" | "css" | "md" | "txt" | "lock" => ""
-        _ => ext
     }
 }

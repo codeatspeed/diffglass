@@ -1,0 +1,80 @@
+namespace bdiff.lex
+
+/// The tone of the first `part` in the last of `lines`, lexed in order.
+priv fn tone(path: str, lines: [str], part: str) -> syntax.Tone {
+    let l = start(path)
+    let found: syntax.Tone = .Info
+    for line in lines {
+        let at: u64 = 0
+        found = .Info
+        let want = line.find(part) catch { std.NotFound { .. } => 0u64 }
+        while at < line.len() {
+            let r = next(mut l, line, at)
+            assert r.end > at && r.end <= line.len() && line.is_char_boundary(r.end)
+            if found == .Info && r.end > want { found = r.tone }
+            at = r.end
+        }
+    }
+    found
+}
+
+test "go, swift and friends get their own keywords" {
+    assert tone("a.go", ["func (s *Set) Add(v string) error {"], "func") == .Keyword
+    assert tone("a.go", ["func (s *Set) Add(v string) error {"], "Set") == .Type
+    assert tone("a.go", ["x := fmt.Sprintf(\"%d\", 1)"], "\"%d") == .StringLit
+    assert tone("a.go", ["x := `raw", "still raw` + y"], "still") == .StringLit
+    assert tone("a.swift", ["guard let x = y else { return }"], "guard") == .Keyword
+    assert tone("a.kt", ["fun main() = println(42)"], "42") == .Number
+    assert tone("a.java", ["/* open", " * middle"], "middle") == .Comment
+    assert tone("a.rb", ["def go # note"], "note") == .Comment
+    assert tone("a.php", ["$$name = 'x';"], "$$name") == .Variable
+    assert tone("a.cs", ["public string Name { get; set; }"], "public") == .Keyword
+    assert tone("a.rs", ["fn main() {}"], "fn") == .Keyword
+}
+
+test "html colors tags, attributes, strings and comments across lines" {
+    assert tone("a.html", ["<a href=\"x\">hi</a>"], "<a") == .Keyword
+    assert tone("a.html", ["<a href=\"x\">hi</a>"], "href") == .Property
+    assert tone("a.html", ["<a href=\"x\">hi</a>"], "\"x\"") == .StringLit
+    assert tone("a.html", ["<a href=\"x\">hi</a>"], "hi") == .Plain
+    assert tone("a.html", ["<div", "  class='b'>"], "class") == .Property
+    assert tone("a.html", ["<!-- one", "two -->"], "two") == .Comment
+    assert tone("a.html", ["<p title=\"", "more\">x"], "more") == .StringLit
+    assert tone("a.html", ["a &amp; b"], "&amp;") == .Constant
+    assert tone("a.html", ["1 < 2"], "2") == .Plain
+}
+
+test "css tells selectors from properties" {
+    assert tone("a.css", [".card:hover {"], ".card") == .Type
+    assert tone("a.css", ["  color: #fff;"], "color") == .Property
+    assert tone("a.css", ["  color: #fff;"], "#fff") == .Constant
+    assert tone("a.css", ["  width: 12.5rem;"], "12.5rem") == .Number
+    assert tone("a.css", ["@media (min-width: 3px) {"], "@media") == .Keyword
+    assert tone("a.scss", ["  margin: $$gap; // x"], "$$gap") == .Variable
+}
+
+test "markdown shows its structure" {
+    assert tone("a.md", ["## Title"], "Title") == .Keyword
+    assert tone("a.md", ["see `code` here"], "`code`") == .StringLit
+    assert tone("a.md", ["a [link](http://x)"], "[link") == .Function
+    assert tone("a.md", ["a [link](http://x)"], "(http") == .Property
+    assert tone("a.md", ["```sh", "ls # x"], "ls") == .StringLit
+    assert tone("a.md", ["```", "x", "```", "plain"], "plain") == .Plain
+    assert tone("a.md", ["- item"], "item") == .Plain && tone("a.md", ["- item"], "-") == .Keyword
+}
+
+test "yaml and toml show keys, values and comments" {
+    assert tone("a.yml", ["name: build # ci"], "name") == .Property
+    assert tone("a.yml", ["name: build # ci"], "ci") == .Comment
+    assert tone("a.yml", ["  - on: true"], "true") == .Constant
+    assert tone("a.toml", ["[package]"], "package") == .Type
+    assert tone("a.toml", ["version = \"1.0\""], "\"1.0") == .StringLit
+}
+
+test "every lexer moves forward on any bytes" {
+    for path in ["a.html", "a.css", "a.md", "a.yml", "a.go", "a.rb", "a.php", "a.swift", "a.zig"] {
+        for line in ["\"", "'", "<", "</", "`", "\\", "\"\\", "é\"中", "<a \"", "&", "[](", "**", "$", "@", "#", "/*", "\"\"\"", "--", "0", "\t "] {
+            let _ = tone(path, [line.clone(), line.clone(), line.clone()], "")
+        }
+    }
+}
