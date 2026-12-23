@@ -127,7 +127,7 @@ priv fn fill(mut b: Block, doc: diffglass.parser.DiffDoc, id: u64) -> u64 {
             fresh = diffglass.lex.start(doc.files[file.to_u64()].path)
         }
         match r.kind {
-            .FileHeader | .HunkHeader | .Preview | .Note => {
+            .FileHeader | .HunkHeader | .Preview | .Note | .Remark => {
                 old = fresh
                 new = fresh
             }

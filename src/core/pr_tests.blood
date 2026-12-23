@@ -95,3 +95,33 @@ test "file contents come from the head and from where the branch left" {
 test "web addresses are told from file names" {
     assert is_web_address("https://github.com/a/b/issues/1") && !is_web_address("https.patch")
 }
+
+test "comments are read page by page, with the newest commit" {
+    let full = std.bytes.Bytes.new()
+    for i in 0..diffglass.remarks.PAGE { full.push_str(if i == 0 { "[{\"id\":1}" } else { ",{\"id\":1}" }) }
+    full.push_str("]")
+    let page = std.text.from_utf8_lossy(full.view_of())
+    let got = pr().comments({ argv =>
+        let last = argv[argv.len() - 1]
+        if argv[0] != "gh" { Ran {} }
+        else if last.ends_with("/pulls/42/comments?per_page=100&page=1") { Ran { ok: true, out: std.bytes.of_str(page) } }
+        else if last.ends_with("&page=2") { Ran { ok: true, out: std.bytes.of_str("[]") } }
+        else if last.ends_with("/pulls/42") { Ran { ok: true, out: std.bytes.of_str("{\"head\":{\"sha\":\"bbbb\"}}") } }
+        else { Ran {} }
+    })
+    let .Some((pages, head)) = got else { assert false; return }
+    assert pages.len() == 2 && pages[1] == "[]" && head == "bbbb"
+    assert pr().comments({ _ => Ran {} }) is .None
+    assert pr().comments({ _ => Ran { ok: true, out: std.bytes.of_str("<html>") } }) is .None
+}
+
+test "a post goes through gh, and a refusal says why" {
+    let sent = pr().post("reviews", "/x/y.json", { argv =>
+        Ran { ok: argv == ["gh", "api", "--method", "POST", "repos/some-org/a.repo_1/pulls/42/reviews", "--input", "/x/y.json"] }
+    })
+    assert sent == ""
+    let no = pr().post("reviews", "f", { _ => Ran { out: std.bytes.of_str("{\"message\":\"Unprocessable\",\"errors\":[\"your own\"]}"), err: "gh: Unprocessable (HTTP 422)" } })
+    assert no == "your own"
+    assert pr().post("reviews", "f", { _ => Ran { err: "gh: offline\nmore" } }) == "gh: offline"
+    assert pr().post("reviews", "f", { _ => Ran {} }).contains("gh auth login")
+}

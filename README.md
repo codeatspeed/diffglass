@@ -42,6 +42,7 @@ Links open whatever your [`gh`](https://cli.github.com) can read, or anything pu
 | `I` | ignore changes that are only white space |
 | `M` | write a note on the selected lines, or on the change `N` went to |
 | `Y` | copy all notes as one prompt for a coding agent |
+| `.` `,` | next and previous comment of a pull request |
 | `R` | read the diff again; your place, viewed files and notes stay |
 | `Cmd+C` | copy the selection, without the diff markers |
 | `?` | list the keys |
@@ -65,15 +66,31 @@ links and lined-up tables instead of the marks. Notes and search work there too,
 
 Click a note to change or delete it. The prompt names the file and lines of every note and quotes the code.
 
+### Pull requests
+
+The comments on the lines of a pull request stand under those lines, and the file tree counts them. Click "Reply" to
+answer one. "Review" at the top sends your notes as comments on their lines, with a summary, as a comment, an approval or a
+request for changes. Nothing is sent before you press "Submit review" or "Send". Notes on lines that the diff does not
+have become part of the summary.
+
+The native window posts as whoever `gh` is signed in as; the page needs a token that can write pull requests. Comments
+on lines that have changed since are only counted, and the general conversation and whether a thread is resolved are not shown.
+
+### What is remembered
+
 Your choices of layout, wrapping, white space and theme are remembered, and so are viewed files and
 notes until the file's changes are different ones. Both stay on your computer: in `~/Library/Application Support/Diffglass`
 (or the folder in `DIFFGLASS_DATA`), or in the browser's storage for the page.
+
+### Images
 
 Changed PNG, JPEG, GIF, WebP, BMP and SVG images are shown old and new: side by side, with a swipe, or
 as an onion skin. They come from the pull request, from the git repository you run `diffglass`
 in, or from the patch itself when it was made with `git diff --binary`. The native window draws SVG
 without text, style sheets, masks, filters or radial gradients, and says "simplified" when an image has
 any; the browser draws those too. Animations show their first frame in the native window.
+
+### Building
 
 Building needs a `clang` based on LLVM 19 or newer.
 File, pipe and empty input, the keyboard, the palette, scrolling, the scrollbar, the sidebar and
@@ -90,7 +107,7 @@ Open `http://localhost:8000` and drop a `.patch` file on the page, or paste a li
 request, commit or comparison (`?pr=<link>` works too).
 
 For a private repository the page asks for a GitHub token; a fine-grained one that can read contents and pull requests is
-enough. It is sent to `api.github.com` only, and it is gone when you close the tab unless you tick "Remember".
+enough, or write pull requests if you want to comment. It is sent to `api.github.com` only, and it is gone when you close the tab unless you tick "Remember".
 
 Building needs `clang` and `wasm-ld` 19 or newer, and compiler-rt's wasm32 builtins (see [REPRO.md](REPRO.md), 2). If your `clang`
 ships without the builtins, take `libclang_rt.builtins.a` for `wasm32-unknown-wasi` from the

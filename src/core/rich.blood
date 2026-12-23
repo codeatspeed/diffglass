@@ -113,16 +113,16 @@ pub fn toggle(mut doc: diffglass.parser.DiffDoc, f: u64) {
 
 // ── A line being written ──────────────────────────────────────────────────────────────────────
 
-priv struct Page { text: std.bytes.Bytes, spans: Vec<syntax.Span> = [], from: Vec<u32> = [], start: u64 = 0 }
+pub struct Page { pub text: std.bytes.Bytes, spans: Vec<syntax.Span> = [], from: Vec<u32> = [], start: u64 = 0 }
 
-priv fn Page.new() -> Page { Page { text: std.bytes.Bytes.new() } }
+pub fn Page.new() -> Page { Page { text: std.bytes.Bytes.new() } }
 /// The next line starts here.
-priv fn Page.turn(mut p: Page) {
+pub fn Page.turn(mut p: Page) {
     p.start = p.text.len()
     p.from.push(p.spans.len().to_u32())
 }
 
-priv fn Page.put(mut p: Page, t: str, tone: syntax.Tone) {
+pub fn Page.put(mut p: Page, t: str, tone: syntax.Tone) {
     if t.len() == 0 { return }
     let at = p.text.len() - p.start
     p.text.push_str(t)
@@ -132,6 +132,20 @@ priv fn Page.put(mut p: Page, t: str, tone: syntax.Tone) {
 }
 
 priv fn Page.fill(mut p: Page, t: str, n: u64, tone: syntax.Tone) { for _i in 0..n { p.put(t, tone) } }
+
+/// Writes a line of Markdown that is in no code block.
+pub fn Page.prose(mut p: Page, line: str) { let _ = markdown_line(mut p, line, Fence {}) }
+
+/// The colors of rows that are Markdown from somewhere else than a file: the ones from `first` on.
+pub struct Prose { first: u64 = 0, from: Vec<u32> = [], spans: Vec<syntax.Span> = [] }
+
+pub fn Page.colors(p: Page, first: u64) -> Prose { Prose { first, from: p.from.clone(), spans: p.spans.clone() } }
+
+pub fn Prose.of_row(p: Prose, row: u64) -> [syntax.Span] {
+    if row < p.first || row - p.first >= p.from.len() { return p.spans.view_of()[0..0] }
+    let k = row - p.first
+    p.spans.view_of()[p.from[k].to_u64()..if k + 1 < p.from.len() { p.from[k + 1].to_u64() } else { p.spans.len() }]
+}
 
 // ── A whole file ──────────────────────────────────────────────────────────────────────────────
 

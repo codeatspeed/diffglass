@@ -170,6 +170,37 @@ pub fn Pr.merge_base(p: Pr, run: |[str]| -> Ran) -> Option<str> {
     } catch { _ => .None }
 }
 
+/// The comments on the lines of a pull request, a page of JSON after another, and its newest commit.
+/// `.None` when they cannot be read.
+pub fn Pr.comments(p: Pr, run: |[str]| -> Ran) -> Option<(Vec<str>, str)> {
+    let pages: Vec<str> = []
+    for i in 1..=diffglass.remarks.PAGES {
+        let .Some(page) = p.ask("pulls/${p.number}/comments?per_page=${diffglass.remarks.PAGE}&page=$i", run) else { return .None }
+        let text = std.text.from_utf8_lossy(page)
+        let n = match diffglass.remarks.read(text) { .Some(all) => all.len(), .None => return .None }
+        pages.push(move text)
+        if n < diffglass.remarks.PAGE { break }
+    }
+    let head = ""
+    if p.ask("pulls/${p.number}", run) is .Some(pull) {
+        head = try { std.json.Cursor.new(pull).field("head")?.field("sha")?.as_str()? } catch { _ => "" }
+        if !diffglass.pictures.is_blob_id(head) { head = "" }
+    }
+    .Some((move pages, move head))
+}
+
+/// Sends the JSON in `file` to `what` of the pull request, as whoever `gh` is signed in as. Returns
+/// why it did not work, or nothing.
+pub fn Pr.post(p: Pr, what: str, file: str, run: |[str]| -> Ran) -> str {
+    let r = run(["gh", "api", "--method", "POST", "repos/${p.owner}/${p.repo}/pulls/${p.number}/$what", "--input", file.clone()])
+    if r.ok { return "" }
+    // `gh` prints the answer too, which may say more than its error does.
+    let why = diffglass.remarks.refusal(std.text.from_utf8_lossy(r.out))
+    if why != "" { return why }
+    let said = first_line(r.err)
+    if said != "" { said } else { "Posting needs the GitHub CLI: gh auth login" }
+}
+
 priv fn Pr.ask(p: Pr, what: str, run: |[str]| -> Ran) -> Option<Vec<u8>> {
     let api = "repos/${p.owner}/${p.repo}/$what"
     let gh = run(["gh", "api", api.clone()])

@@ -7,7 +7,7 @@ import { EV, HEADER, HEADER_BYTES, HEADER_WORDS, RUN, decodeWakeup } from '../di
 import { typeOf } from './pictures.js'
 import { openStore } from './store.js'
 import { openToken } from './token.js'
-import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
+import { fetchPullRequest, postToPullRequest, pullRequest, pullRequestComments, pullRequestFiles } from './pr.js'
 
 const { module, instance: { exports: w } } =
   await WebAssembly.instantiate(readFileSync(new URL('../dist/surface.wasm', import.meta.url)))
@@ -501,4 +501,69 @@ test('a token stays in the tab unless it is to be remembered', () => {
   const none = openToken(() => { throw Error('no storage') }, () => { throw Error('no storage') })
   none.set('three')
   assert.equal(none.get(), 'three')
+})
+
+test('comments are read page by page, and a review says its commit', async () => {
+  const pr = pullRequest('github.com/a/b/pull/1'), seen = []
+  const get = async url => {
+    seen.push(url)
+    if (url.endsWith('page=1')) return Response.json(Array(100).fill({ id: 1 }))
+    return url.endsWith('page=2') ? Response.json([]) : Response.json({ head: { sha: 'aaaa' } })
+  }
+  const { head, pages } = await pullRequestComments(pr, get)
+  assert.deepEqual([head, pages.length, seen.length], ['aaaa', 2, 3])
+  // The commit is not worth failing for; the comments are.
+  assert.equal((await pullRequestComments(pr, async url => { if (url.endsWith('/1')) throw TypeError(); return Response.json([]) })).head, '')
+  await assert.rejects(pullRequestComments(pr, async () => new Response('', { status: 403 })), /403/)
+})
+
+test('a post needs a token, and passes on why it was refused', async () => {
+  const pr = pullRequest('github.com/a/b/pull/1')
+  const never = () => { throw Error('sent') }
+  assert.equal((await postToPullRequest(pr, 'reviews', '{}', never).catch(e => e)).wantsToken, true)
+  let sent
+  await postToPullRequest(pr, 'reviews', '{}', async (...a) => { sent = a; return new Response('{}', { status: 200 }) }, 'key')
+  assert.equal(sent[0], 'https://api.github.com/repos/a/b/pulls/1/reviews')
+  assert.deepEqual([sent[1].method, sent[1].body, sent[1].headers.Authorization], ['POST', '{}', 'Bearer key'])
+  const no = (status, body) => postToPullRequest(pr, 'reviews', '{}', async () => Response.json(body, { status }), 'key').catch(e => e)
+  const own = await no(422, { message: 'Unprocessable', errors: ['your own'] })
+  assert.deepEqual([own.message, own.wantsToken], ['your own', false])
+  assert.equal((await no(422, { message: 'Failed', errors: [{ message: 'line' }] })).message, 'line')
+  assert.equal((await no(403, { message: 'Not allowed' })).wantsToken, true)
+})
+
+test('comments of a pull request show, and a reply comes out as a parcel', () => {
+  const p = open()
+  const send = (call, text) => {
+    const bytes = Buffer.from(text), at = w.blood_alloc(Math.max(bytes.length, 1), 16)
+    new Uint8Array(w.memory.buffer, at, bytes.length).set(bytes)
+    w[call](p.h, at, bytes.length)
+    w.blood_free(at, Math.max(bytes.length, 1))
+  }
+  const has = bit => !!(w.diffglass_status(p.h) & bit)
+  p.load(TWO)
+  assert.ok(!has(4096))
+  w.diffglass_on_github(p.h, 1)
+  p.load(TWO)
+  assert.ok(has(4096))
+  w.diffglass_fetching_remarks(p.h)
+  assert.ok(!has(4096))
+  send('diffglass_remarks', ['aaaa', JSON.stringify([{ id: 7, path: 'src/one.rs', line: 1, side: 'RIGHT', user: { login: 'ada' }, body: 'Is **this** so?' }]), '[]'].join('\x1e'))
+  assert.match(p.step().text, /ada.*Is .*this.* so\?.*Reply/s)
+  p.step(EV.down, 830 * 16, 174 * 16)
+  p.step(EV.up, 830 * 16, 174 * 16)
+  assert.match(p.step().text, /Reply on GitHub/)
+  for (const c of 'yes') p.key(c)
+  p.step()
+  p.key(KEY.enter)
+  p.step()
+  assert.ok(has(8192))
+  const n = w.diffglass_parcel(p.h), at = w.blood_alloc(n, 16)
+  w.diffglass_blob(p.h, at, n)
+  assert.equal(Buffer.from(w.memory.buffer, at, n).toString(), 'comments/7/replies\x1f{"body":"yes"}')
+  w.blood_free(at, n)
+  assert.ok(!has(8192))
+  send('diffglass_posted', 'no luck')
+  assert.match(p.step().text, /no luck/)
+  send('diffglass_posted', '')
 })

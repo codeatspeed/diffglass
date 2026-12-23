@@ -47,6 +47,41 @@ export async function fetchPullRequest(pr, get = fetch, token = '') {
   return new Uint8Array(await r.arrayBuffer())
 }
 
+/// The comments on the lines of a pull request: `{ head, pages }`, its newest commit and the JSON of
+/// every page.
+export async function pullRequestComments(pr, get = fetch, token = '') {
+  const pages = [], newest = ask(get, pr.api, token).catch(() => null)
+  for (let page = 1; page <= 10; page++) {
+    const r = await ask(get, `${pr.api}/comments?per_page=100&page=${page}`, token)
+    if (!r.ok) throw Error(`GitHub answered ${r.status}`)
+    const text = await r.text()
+    pages.push(text)
+    if (JSON.parse(text).length < 100) break
+  }
+  // A review says which commit it is about. Without it, GitHub takes the newest one.
+  const pull = await newest
+  return { head: pull?.ok ? (await pull.json().catch(() => null))?.head?.sha ?? '' : '', pages }
+}
+
+/// Posts JSON under the address of a pull request. Throws an `Error` that says why it did not work.
+export async function postToPullRequest(pr, what, body, get = fetch, token = '') {
+  if (!token) throw Object.assign(Error('Posting needs a GitHub token.'), { wantsToken: true })
+  let r
+  try {
+    r = await get(`${pr.api}/${what}`, {
+      method: 'POST', body, credentials: 'omit', referrerPolicy: 'no-referrer',
+      headers: { Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    })
+  } catch {
+    throw Error('GitHub could not be reached.')
+  }
+  if (r.ok) return
+  const said = await r.json().catch(() => ({}))
+  const more = (said.errors ?? []).map(e => typeof e === 'string' ? e : e.message).filter(Boolean).join(' ')
+  const why = more || said.message || `GitHub answered ${r.status}.`
+  throw Object.assign(Error(why), { wantsToken: r.status === 401 || r.status === 403 || r.status === 404 })
+}
+
 /// A function `(path, old) => bytes` for the files of `pr`: from its newest commit, or from the
 /// commit its branch left the base at. Asks for that commit once, and only when it is needed.
 export function pullRequestFiles(pr, get = fetch, token = '') {

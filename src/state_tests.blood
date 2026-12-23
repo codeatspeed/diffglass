@@ -1014,3 +1014,146 @@ test "the menu closes for what it opens" {
     send(mut s, .PaletteOpen)
     assert !s.menu && s.palette.open
 }
+
+priv const TWO_HUNKS: str = "--- a/a.rs\n+++ b/a.rs\n@@ -5,2 +5,3 @@\n five\n-six\n+SIX\n+seven\n@@ -20 +21 @@\n-x\n+y\n"
+priv const TALK: str = "[{\"id\":10,\"path\":\"a.rs\",\"line\":6,\"side\":\"RIGHT\",\"user\":{\"login\":\"ada\"},\"body\":\"Why?\",\"created_at\":\"2024-01-03T10:00:00Z\"},{\"id\":11,\"path\":\"a.rs\",\"line\":21,\"side\":\"RIGHT\",\"body\":\"And this\"},{\"id\":12,\"path\":\"a.rs\",\"line\":null,\"body\":\"old\"}]"
+
+priv fn talked(split: bool) -> State {
+    let s = plain(.Web)
+    s.split = split
+    s.wrap = false
+    s.on_github = true
+    s.load(TWO_HUNKS.clone())
+    assert s.remarks_wanted && s.remarks_load == .Loading
+    s.take_remarks(.Some([TALK.clone()]), "abcd")
+    s
+}
+
+/// The line on `side` that reads `t`.
+priv fn line_of(s: State, side: Side, t: str) -> Option<u64> {
+    for i in 0..s.line_count() { if s.side_text(side, i) == t { return .Some(i) } }
+    .None
+}
+
+/// A press on the "Reply" of thread `nth`, from 1.
+priv fn press_reply(mut s: State, side: Side, nth: u32) {
+    for i in 0..s.line_count() {
+        let row = s.pane_row(side, i)
+        if row == diffglass.split.NONE { continue }
+        let r = s.doc.rows[row.to_u64()]
+        if r.kind != .Remark || r.new_no != nth || r.old_no != diffglass.remarks.REPLY { continue }
+        send(mut s, .SelectDown { side, col: 1.0, y: (i.to_f64() * ROW_H - s.scroll_y()).to_f32() + 5.0, end: 300.0, clicks: 1, extend: false })
+        return
+    }
+}
+
+test "comments stand under their lines in both layouts, and can be put away" {
+    for split in [false, true] {
+        let s = talked(split)
+        assert !s.remarks_wanted && s.remarks_load == .Ready && s.remarks_count() == 2 && s.remarks_on(0) == 2 && s.outdated == 1
+        let side: Side = if split { .New } else { .Both }
+        let code = line_of(s, side, "SIX") ?? 0
+        assert s.side_text(side, code + 2) == "ada  3 Jan 2024" && s.side_text(side, code + 3) == "Why?"
+        if split { assert s.side_text(.Old, code + 3) == "" }
+        let all = s.line_count()
+        send(mut s, .ToggleRemarks)
+        assert s.line_count() == all - 10 && line_of(s, side, "Why?") is .None
+        send(mut s, .ToggleRemarks)
+        assert s.line_count() == all
+        // Once they cannot be read, the ones already here stay.
+        s.take_remarks(.None, "")
+        assert s.remarks_load == .Failed && s.line_count() == all
+        s.take_remarks(.Some(["{}"]), "")
+        assert s.remarks_load == .Failed && s.remarks_count() == 2
+    }
+}
+
+test "a reload keeps the comments and a review that is being written" {
+    let s = talked(true)
+    send(mut s, .ReviewOpen)
+    send(mut s, .ReviewText { text: "so far" })
+    s.reload(TWO_HUNKS.replace("+seven", "+SEVEN"))
+    assert s.remarks_count() == 2 && !(line_of(s, .New, "Why?") is .None) && s.remarks_wanted
+    assert s.review.open && s.review.text == "so far"
+}
+
+test "a note whose lines are gone stands under the heading of its file" {
+    let s = talked(false)
+    send(mut s, .NextChange)
+    send(mut s, .NoteOpen)
+    send(mut s, .NoteText { text: "mine" })
+    send(mut s, .NoteSave)
+    s.reload("--- a/a.rs\n+++ b/a.rs\n@@ -90 +90 @@\n-p\n+q\n")
+    assert s.notes[0].rows.len() == 0
+    let at = line_of(s, .Both, "mine") ?? 0
+    assert at > 0 && at < (line_of(s, .Both, "p") ?? 0)
+}
+
+test "the next comment is a key away" {
+    let s = talked(true)
+    s.vh = 120.0
+    send(mut s, .Resize { w: s.vw, h: 120.0 })
+    send(mut s, .NextRemark)
+    let one = s.thread_at
+    send(mut s, .NextRemark)
+    assert one == .Some(0) && s.thread_at == .Some(1)
+    // There is no other after it.
+    send(mut s, .NextRemark)
+    assert s.thread_at == .Some(1)
+    send(mut s, .PrevRemark)
+    assert s.thread_at == .Some(0)
+}
+
+test "a reply goes to its thread, and stays open when it did not arrive" {
+    let s = talked(true)
+    press_reply(mut s, .New, 2)
+    let .Some(d) = s.draft else { assert false; return }
+    assert d.answers == 11
+    // Nothing to say, nothing to send.
+    send(mut s, .NoteSave)
+    assert s.parcel is .None && !s.posting
+    send(mut s, .NoteText { text: "Because" })
+    send(mut s, .NoteSave)
+    let .Some(p) = std.mem.replace(mut s.parcel, .None) else { assert false; return }
+    assert p.what == "comments/11/replies" && p.body == "{\"body\":\"Because\"}" && s.posting
+    // Not twice, and not away while it is on its way.
+    send(mut s, .NoteSave)
+    send(mut s, .NoteCancel)
+    assert s.parcel is .None && s.draft is .Some(_)
+    s.posted("no")
+    assert s.post_error == "no" && s.draft is .Some(_) && !s.remarks_wanted
+    send(mut s, .NoteSave)
+    s.posted("")
+    assert s.draft is .None && s.remarks_wanted && s.notes.len() == 0
+}
+
+test "a review takes the notes along and clears them once it arrived" {
+    let s = talked(false)
+    send(mut s, .ReviewOpen)
+    send(mut s, .ReviewSend)
+    assert s.parcel is .None && s.post_error != ""
+    send(mut s, .ReviewAs { verdict: .Change })
+    send(mut s, .ReviewSend)
+    assert s.parcel is .None && s.post_error != ""
+    send(mut s, .ReviewClose)
+    send(mut s, .NextChange)
+    send(mut s, .NoteOpen)
+    send(mut s, .NoteText { text: "mine" })
+    send(mut s, .NoteSave)
+    send(mut s, .ReviewOpen)
+    send(mut s, .ReviewAs { verdict: .Comment })
+    send(mut s, .ReviewSend)
+    let .Some(p) = std.mem.replace(mut s.parcel, .None) else { assert false; return }
+    assert p.what == "reviews" && p.body.contains("\"commit_id\":\"abcd\"") && p.body.contains("mine")
+    send(mut s, .ReviewClose)
+    assert s.review.open
+    s.posted("no")
+    assert s.review.open && s.notes.len() == 1 && s.post_error == "no"
+    send(mut s, .ReviewSend)
+    s.posted("")
+    assert !s.review.open && s.notes.len() == 0 && s.remarks_wanted && line_of(s, .Both, "mine") is .None
+    // Nothing of this without a pull request.
+    let t = loaded(100, 1)
+    send(mut t, .ReviewOpen)
+    assert !t.review.open && !t.remarks_wanted
+}

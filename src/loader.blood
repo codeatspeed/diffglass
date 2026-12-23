@@ -74,6 +74,29 @@ pub fn job(doc: diffglass.parser.DiffDoc, at: u64, old: bool) -> Job {
     Job { at, old, path: if old { f.old_path.clone() } else { f.path.clone() }, id: if old { f.old_id.clone() } else { f.new_id.clone() }, patch: move patch }
 }
 
+/// What the window wants from GitHub: the comments, or something posted.
+pub enum Errand { Comments, Post { what: str, body: str } }
+pub enum Back {
+    Comments { found: Option<(Vec<str>, str)> }
+    /// Why it did not work, or nothing.
+    Posted { why: str }
+}
+
+/// `tmp` is a folder for files that are gone when this returns.
+pub fn go(e: Errand, from: Source, tmp: str) -> Back needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let .PullRequest { pr } = from else { return .Comments { found: .None } }
+    match e {
+        .Comments => .Comments { found: pr.comments({ argv => diffglass.pr.run_command(argv) }) }
+        .Post { what, body } => {
+            let file = "$tmp/diffglass-${std.sys.Clock.now()}.json"
+            try { std.sys.Fs.write_atomic(file, std.bytes.of_str(body))? } catch { _ => return .Posted { why: "Cannot write to $tmp" } }
+            let why = pr.post(what, file, { argv => diffglass.pr.run_command(argv) })
+            let _ = try { std.sys.Fs.remove(file)?; true } catch { _ => false }
+            .Posted { why: move why }
+        }
+    }
+}
+
 /// Decodes `data`, shrunk to `MAX_SIDE`.
 pub fn decode(path: str, data: [u8]) -> Pixels fails { Unreadable } {
     if diffglass.pictures.is_svg(path) {

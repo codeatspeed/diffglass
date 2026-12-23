@@ -11,6 +11,8 @@ pub const SIDE_ROW_H: f32 = 24.0
 pub const SIDE_PAD: f32 = 8.0
 /// The panel of totals under the file tree: its title, and with its lines.
 pub const STATS_TITLE_H: f32 = 36.0
+/// A line of it.
+pub const STAT_H: f32 = 26.0
 pub const STATS_H: f32 = 172.0
 /// The bar over the file tree that narrows it.
 pub const FILTER_H: f32 = 38.0
@@ -30,7 +32,9 @@ pub const NAME_X: f32 = 58.0
 pub const MENU_W: f32 = 264.0
 pub const MENU_ROW_H: f32 = 34.0
 pub const HELP_W: f32 = 640.0
-pub const HELP_H: f32 = 392.0
+pub const HELP_H: f32 = 418.0
+pub const REVIEW_W: f32 = 520.0
+pub const REVIEW_H: f32 = 214.0
 pub const PALETTE_LIMIT: u64 = 10
 pub const PALETTE_ROW_H: f32 = 32.0
 pub const PALETTE_W: f32 = 620.0
@@ -87,6 +91,17 @@ pub enum Msg {
     ToggleTheme
     /// The settings, and the list of keys.
     ToggleMenu
+    /// The comments of the pull request show, or not.
+    ToggleRemarks
+    /// The next comment, or the previous one.
+    NextRemark
+    PrevRemark
+    /// The sheet that sends the notes as a review.
+    ReviewOpen
+    ReviewClose
+    ReviewText { text: str }
+    ReviewAs { verdict: diffglass.remarks.Verdict }
+    ReviewSend
     MenuClose
     HelpOpen
     HelpClose
@@ -184,7 +199,21 @@ pub struct Palette {
 }
 
 /// A note that is being written; `at` is its place in `notes` when it is there already.
-pub struct Draft { pub at: Option<u64> = .None, pub note: diffglass.notes.Note }
+pub struct Draft {
+    pub at: Option<u64> = .None
+    pub note: diffglass.notes.Note
+    /// It answers this comment on GitHub instead.
+    pub answers: u64 = 0
+}
+
+/// Something to post to the pull request: where under its address, and the JSON.
+pub struct Parcel { pub what: str, pub body: str }
+
+pub struct Review {
+    pub open: bool = false
+    pub text: str = ""
+    pub verdict: diffglass.remarks.Verdict = .Comment
+}
 
 /// The contents of a file, asked for to show the lines around its changes.
 @derive(Copy, Eq, Show)
@@ -294,6 +323,26 @@ pub struct State {
     pub notes: Vec<diffglass.notes.Note> = []
     /// The note being written.
     pub draft: Option<Draft> = .None
+    /// The diff is of a pull request, so there are comments and it can be reviewed.
+    pub on_github: bool = false
+    /// The host should fetch the comments.
+    pub remarks_wanted: bool = false
+    /// How many there are, once that is known; `.Failed` when they cannot be read.
+    pub remarks_load: diffglass.pictures.Load = .Unasked
+    pub show_remarks: bool = true
+    priv raws: Vec<diffglass.remarks.Raw> = []
+    pub threads: Vec<diffglass.remarks.Thread> = []
+    /// Comments on lines that changed since.
+    pub outdated: u64 = 0
+    priv head: str = ""
+    /// The first row of every thread, and the one `.` or `,` went to.
+    priv thread_rows: Vec<u32> = []
+    priv thread_at: Option<u64> = .None
+    pub review: Review = Review {}
+    /// What the host should post, whether it is doing so, and why the last try failed.
+    pub parcel: Option<Parcel> = .None
+    pub posting: bool = false
+    pub post_error: str = ""
     /// The notes were copied as they are now.
     pub notes_copied: bool = false
     /// Text the host should put on the clipboard.
@@ -399,7 +448,7 @@ pub fn State.thumb(s: State) -> (f32, f32) {
 }
 
 /// The height of the totals. A low window keeps the room for files.
-pub fn State.stats_h(s: State) -> f32 { if s.stats_open && s.view_h() >= 2.5 * STATS_H { STATS_H } else { STATS_TITLE_H } }
+pub fn State.stats_h(s: State) -> f32 { if s.stats_open && s.view_h() >= 2.5 * STATS_H { STATS_H + (if s.on_github { STAT_H } else { 0.0 }) } else { STATS_TITLE_H } }
 pub fn State.filter_h(s: State) -> f32 { if s.filter.open { FILTER_H } else { 0.0 } }
 /// The height of the file tree.
 pub fn State.side_h(s: State) -> f32 { std.num.max(s.view_h() - SIDE_HEAD_H - s.stats_h() - s.filter_h(), 0.0) }
@@ -429,6 +478,18 @@ pub fn State.load(mut s: State, move text: str) {
     s.body = s.doc.rows.len()
     s.body_texts = s.doc.texts.len()
     s.notes = []
+    s.raws = []
+    s.threads = []
+    s.thread_rows = []
+    s.thread_at = .None
+    s.outdated = 0
+    s.head = ""
+    s.remarks_wanted = s.on_github
+    s.remarks_load = if s.on_github { .Loading } else { .Unasked }
+    s.review = Review {}
+    s.parcel = .None
+    s.posting = false
+    s.post_error = ""
     s.asks = []
     s.draft = .None
     s.notes_copied = false
@@ -503,6 +564,11 @@ pub fn State.reload(mut s: State, move text: str) {
         for at in n.rows { q.push(s.doc.source_text(at.to_u64()).to_owned()) }
         quotes.push(move q)
     }
+    let raws = std.mem.replace(mut s.raws, [])
+    let head = std.mem.replace(mut s.head, "")
+    let review = std.mem.replace(mut s.review, Review {})
+    let (posting, post_error) = (s.posting, std.mem.replace(mut s.post_error, ""))
+    let parcel = std.mem.replace(mut s.parcel, .None)
     let folded = s.tree.closed(s.doc.files)
     let filter = std.mem.replace(mut s.filter, Filter {})
     let side = s.side_scroll
@@ -510,6 +576,14 @@ pub fn State.reload(mut s: State, move text: str) {
     s.load(move text)
     if !s.has_doc() { return }
 
+    // The comments stay until the new ones are here.
+    s.raws = move raws
+    s.head = move head
+    // So does a review that is being written or on its way.
+    s.review = move review
+    s.posting = posting
+    s.post_error = move post_error
+    s.parcel = move parcel
     s.filter = move filter
     if s.filter.query != "" || s.filter.kinds != 0 { s.tree = diffglass.tree.build(s.doc.files, picked(s)) }
     s.tree.close(s.doc.files, folded)
@@ -662,6 +736,27 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.Id.none())
         }
         .ToggleMenu => { s.menu = !s.menu; cmds.focus(ui.Id.none()) }
+        .ToggleRemarks => { s.show_remarks = !s.show_remarks; stand_notes(mut s); cmds.focus(ui.Id.none()) }
+        .NextRemark => step_remark(mut s, true)
+        .PrevRemark => step_remark(mut s, false)
+        .ReviewOpen => {
+            if s.on_github && s.has_doc() {
+                s.menu = false
+                s.review.open = true
+                s.post_error = ""
+                cmds.focus(review_field())
+            }
+        }
+        .ReviewClose => { if !s.posting { s.review.open = false; cmds.focus(ui.Id.none()) } }
+        .ReviewText { text } => s.review.text = move text
+        .ReviewAs { verdict } => { s.review.verdict = verdict; s.post_error = ""; cmds.focus(review_field()) }
+        .ReviewSend => {
+            let say = !s.review.text.trim().is_empty()
+            if s.posting || !s.review.open { () }
+            else if !say && s.review.verdict == .Change { s.post_error = "Say what should change." }
+            else if !say && s.review.verdict == .Comment && s.notes.len() == 0 { s.post_error = "There is nothing to send yet." }
+            else { post(mut s, "reviews", diffglass.remarks.review(s.doc, s.notes, s.review.verdict, s.review.text, s.head)) }
+        }
         .MenuClose => { s.menu = false; cmds.focus(ui.Id.none()) }
         .HelpOpen => { s.menu = false; s.help = true; cmds.focus(ui.Id.none()) }
         .HelpClose => { s.help = false; cmds.focus(ui.Id.none()) }
@@ -799,7 +894,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FindPrev => find_step(mut s, false)
         .NextChange => step_change(mut s, true)
         .PrevChange => step_change(mut s, false)
-        .SelectDown { side, col, y, end, clicks, extend } => { if y < s.stuck_h() { press_header(mut s, side, y, end) } else if note_at(s, side, y) is .Some(at) { open_note(mut s, at, mut cmds) } else if press_gap(mut s, side, y, extend) { () } else if extend || !press_header(mut s, side, y, end) { select_down(mut s, side, col, y, clicks, extend) } }
+        .SelectDown { side, col, y, end, clicks, extend } => { if y < s.stuck_h() { press_header(mut s, side, y, end) } else if thread_at(s, side, y) is .Some(at) { open_answer(mut s, at, mut cmds) } else if note_at(s, side, y) is .Some(at) { open_note(mut s, at, mut cmds) } else if press_gap(mut s, side, y, extend) { () } else if extend || !press_header(mut s, side, y, end) { select_down(mut s, side, col, y, clicks, extend) } }
         .SelectMove { col, y } => { if s.selecting { select_to(mut s, col, y) } }
         .SelectUp => { s.selecting = false; s.pull = 0.0 }
         .SelectNone => s.clear_selection()
@@ -822,17 +917,22 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if std.mem.replace(mut s.draft, .None) is .Some(d) {
                 let note = move d.note
                 note.text = move text
-                s.draft = .Some(Draft { at: d.at, note: move note })
+                s.draft = .Some(Draft { at: d.at, note: move note, answers: d.answers })
             }
         }
         .NoteSave => {
+            if s.draft is .Some(d) && d.answers > 0 {
+                if !s.posting && !d.note.text.trim().is_empty() { post(mut s, "comments/${d.answers}/replies", diffglass.remarks.answer(d.note.text)) }
+                s.refresh()
+                return
+            }
             if std.mem.replace(mut s.draft, .None) is .Some(d) {
                 let empty = d.note.text.trim().is_empty()
                 keep_note(mut s, d.at, if empty { .None } else { .Some(move d.note) })
             }
             cmds.focus(ui.Id.none())
         }
-        .NoteCancel => { s.draft = .None; cmds.focus(ui.Id.none()) }
+        .NoteCancel => { if !s.posting { s.draft = .None; cmds.focus(ui.Id.none()) } }
         .NoteDelete => {
             if std.mem.replace(mut s.draft, .None) is .Some(d) { keep_note(mut s, d.at, .None) }
             cmds.focus(ui.Id.none())
@@ -892,6 +992,11 @@ pub fn find_field() -> ui.Id {
 /// The id of the field a note is written in.
 pub fn note_field() -> ui.Id {
     ui.key("root").child("note").child("note_panel").child("note_line").child("note_text")
+}
+
+/// The id of the field a review is written in.
+pub fn review_field() -> ui.Id {
+    ui.key("root").child("review").child("review_panel").child("review_text")
 }
 
 /// The row of the diff that `row` stands under, or `row` itself.
@@ -1040,13 +1145,17 @@ pub const TOOL_W: f32 = 32.0
 pub fn title_x(os: Os) -> f32 { match os { .Mac => 84.0, .Web => 16.0 } }
 
 /// Choices the menu offers, and what else it holds.
-pub fn State.menu_h(s: State) -> f32 { (if s.reloadable { 7.0 } else { 6.0 }) * MENU_ROW_H + 21.0 }
+pub fn State.menu_h(s: State) -> f32 { (6.0 + (if s.reloadable { 1.0f32 } else { 0.0f32 }) + (if s.on_github { 2.0f32 } else { 0.0f32 })) * MENU_ROW_H + 21.0 }
 
 /// The box of a panel that lies over the diff, for a host that draws icons on top of everything.
 pub fn State.covered(s: State) -> (f32, f32, f32, f32) {
     if s.help {
         let w = std.num.min(HELP_W, s.vw - 32.0)
         return ((s.vw - w) / 2.0, (s.vh - HELP_H) / 2.0, w, HELP_H)
+    }
+    if s.review.open {
+        let w = std.num.min(REVIEW_W, s.vw - 32.0)
+        return ((s.vw - w) / 2.0, PALETTE_TOP, w, REVIEW_H)
     }
     if s.palette.open {
         let w = std.num.min(PALETTE_W, std.num.max(s.vw - 32.0, 200.0))
@@ -1314,7 +1423,7 @@ pub fn State.selected_text(s: State) -> str {
     let (a, b) = x.span()
     for line in a.line..std.num.min(b.line + 1, s.line_count()) {
         let row = s.pane_row(x.side, line)
-        if row == diffglass.split.NONE || s.doc.rows[row.to_u64()].kind == .Preview || s.doc.rows[row.to_u64()].kind == .Note || s.doc.rows[row.to_u64()].kind == .HunkHeader { continue }
+        if row == diffglass.split.NONE || s.doc.rows[row.to_u64()].kind == .Preview || s.doc.rows[row.to_u64()].kind == .Note || s.doc.rows[row.to_u64()].kind == .Remark || s.doc.rows[row.to_u64()].kind == .HunkHeader { continue }
         if s.selected(x.side, line) is .Some(part) {
             let (from, to, more) = part
             out.push_str(s.side_text(x.side, line)[from..to])
@@ -1455,14 +1564,134 @@ priv fn drop_note_rows(mut s: State) {
 }
 
 priv fn add_note_rows(mut s: State, at: (u64, f64)) {
+    let inserts: Vec<diffglass.parser.Insert> = []
     for n in s.notes {
         s.doc.texts.push(n.text.clone())
         let row = s.doc.rows.len().to_u32()
         s.doc.rows.push(diffglass.parser.DiffRow { kind: .Note, file_idx: n.file.to_u32(), start: 0, len: n.text.len().to_u32(), src: s.doc.texts.len().to_u16() })
-        insert(mut s.doc.inserts, diffglass.parser.Insert { after: n.anchor(s.doc), row, n: 1, old: n.old })
+        inserts.push(diffglass.parser.Insert { after: n.anchor(s.doc), row, n: 1, old: n.old })
     }
+    add_threads(mut s)
+    // A note stands below the comments on its line.
+    for x in inserts { insert(mut s.doc.inserts, x) }
     s.cache.reset()
     lay_out_at(mut s, at)
+}
+
+priv fn add_threads(mut s: State) {
+    let (threads, outdated) = diffglass.remarks.threads(s.doc, s.raws)
+    s.threads = move threads
+    s.outdated = outdated
+    s.thread_rows.clear()
+    if !s.show_remarks || s.threads.len() == 0 || s.doc.texts.len() >= 65000 { return }
+    let page = diffglass.rich.Page.new()
+    let first = s.doc.rows.len()
+    let src = s.doc.texts.len().to_u16() + 1
+    for i in 0..s.threads.len() {
+        let row = s.doc.rows.len().to_u32()
+        let (after, own) = s.threads[i].anchor(s.doc)
+        diffglass.remarks.lay(mut s.doc, mut page, src, s.threads[i], i.to_u32() + 1, s.raws, own)
+        s.thread_rows.push(row)
+        insert(mut s.doc.inserts, diffglass.parser.Insert { after, row, n: s.doc.rows.len().to_u32() - row, old: s.threads[i].old && own })
+    }
+    s.doc.texts.push(std.text.from_utf8_lossy(page.text.view_of()))
+    s.doc.prose = page.colors(first)
+}
+
+/// The thread whose "Reply" is `y` points down the viewport on `side`.
+priv fn thread_at(s: State, side: Side, y: f32) -> Option<u64> {
+    let line = (std.num.max(y.to_f64() + s.scroll_y(), 0.0) / ROW_H).to_u64()
+    if line >= s.line_count() { return .None }
+    let row = s.pane_row(side, line)
+    if row == diffglass.split.NONE || s.doc.rows[row.to_u64()].kind != .Remark || s.doc.rows[row.to_u64()].old_no != diffglass.remarks.REPLY { return .None }
+    .Some(s.doc.rows[row.to_u64()].new_no.to_u64() - 1)
+}
+
+/// Starts an answer to thread `at`.
+priv fn open_answer(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) {
+    let t = s.threads[at]
+    s.post_error = ""
+    s.draft = .Some(Draft { note: diffglass.notes.Note { file: t.file, old: t.old, from: t.line, to: t.line, rows: [s.thread_rows[at]] }, answers: t.id })
+    cmds.focus(note_field())
+}
+
+/// Comments on file `f`.
+pub fn State.remarks_on(s: State, f: u64) -> u64 {
+    let n: u64 = 0
+    for t in s.threads { if t.file == f { n += t.all.len() } }
+    n
+}
+pub fn State.remarks_count(s: State) -> u64 {
+    let n: u64 = 0
+    for t in s.threads { n += t.all.len() }
+    n
+}
+
+/// Goes to the next or previous thread, from the last one visited or the top of the page.
+priv fn step_remark(mut s: State, forward: bool) {
+    if s.thread_rows.len() == 0 { return }
+    for i in 0..s.threads.len() { if s.closed[s.threads[i].file] && !s.viewed[s.threads[i].file] { s.closed[s.threads[i].file] = false } }
+    lay_out(mut s)
+    let from = if s.thread_at is .Some(i) && i < s.thread_rows.len() { row_line(s, s.thread_rows[i].to_u64()).to_f64() }
+        else { s.scroll_y() / ROW_H + (if forward { 0.0 } else { 1.0 }) - 0.5 }
+    let best: Option<(u64, u64)> = .None
+    for i in 0..s.thread_rows.len() {
+        if s.closed[s.threads[i].file] { continue }
+        let line = row_line(s, s.thread_rows[i].to_u64())
+        let y = line.to_f64()
+        if if forward { y <= from } else { y >= from } { continue }
+        let nearer = match best { .Some((_, l)) => if forward { line < l } else { line > l }, .None => true }
+        if nearer { best = .Some((i, line)) }
+    }
+    let .Some((i, line)) = best else { return }
+    scroll_to(mut s, (line.to_f64() - std.f64.floor(s.view_h().to_f64() / 4.0 / ROW_H)) * ROW_H)
+    s.thread_at = .Some(i)
+}
+
+/// The comments a host fetched, as pages of JSON, and the newest commit of the pull request; `.None`
+/// when they cannot be read.
+pub fn State.take_remarks(mut s: State, pages: Option<[str]>, head: str) {
+    s.remarks_wanted = false
+    let raws: Vec<diffglass.remarks.Raw> = []
+    let ok = pages is .Some(_)
+    if pages is .Some(all) {
+        for p in all {
+            match diffglass.remarks.read(p) {
+                .Some(some) => { for r in some { raws.push(r.clone()) } }
+                .None => ok = false
+            }
+        }
+    }
+    s.remarks_load = if ok { .Ready } else { .Failed }
+    if !ok { return }
+    s.raws = move raws
+    s.head = head.clone()
+    if s.has_doc() { stand_notes(mut s) }
+    s.refresh()
+}
+
+priv fn post(mut s: State, move what: str, move body: str) {
+    s.posting = true
+    s.post_error = ""
+    s.parcel = .Some(Parcel { what: move what, body: move body })
+}
+
+/// What became of the last parcel: `why` it did not arrive, or nothing.
+pub fn State.posted(mut s: State, why: str) {
+    if !s.posting { return }
+    s.posting = false
+    s.post_error = why.clone()
+    if why != "" { return }
+    // What was sent comes back as comments.
+    s.remarks_wanted = true
+    if s.draft is .Some(d) && d.answers > 0 { s.draft = .None; return }
+    let files: Vec<u64> = []
+    for n in s.notes { files.push(n.file) }
+    s.notes = []
+    s.review = Review {}
+    stand_notes(mut s)
+    for f in files { save_file(mut s, f) }
+    s.refresh()
 }
 
 /// Keeps `list` ordered by row, and what came first above what came later.
@@ -1476,6 +1705,11 @@ priv fn insert(mut list: Vec<diffglass.parser.Insert>, x: diffglass.parser.Inser
 pub fn State.draft_y(s: State) -> f32 {
     let .Some(d) = s.draft else { return 0.0 }
     let line = row_line(s, d.note.anchor(s.doc).to_u64())
+    // An answer goes below the whole thread.
+    if d.answers > 0 {
+        let nth = s.doc.rows[s.line_row(line)].new_no
+        while line + 1 < s.line_count() && s.doc.rows[s.line_row(line + 1)].kind == .Remark && s.doc.rows[s.line_row(line + 1)].new_no == nth { line += 1 }
+    }
     std.num.clamp(((line + 1).to_f64() * ROW_H - s.scroll_y()).to_f32(), 0.0, std.num.max(s.view_h() - 110.0, 0.0))
 }
 
@@ -1714,6 +1948,7 @@ priv fn scroll_to(mut s: State, y: f64) {
     s.notched = false
     // After scrolling away, `n` and `p` go on from what is on screen.
     s.change = Rows {}
+    s.thread_at = .None
     let (first, _) = s.window()
     if first < s.line_count() { activate(mut s, s.doc.rows[s.line_row(first)].file_idx.to_u64()) }
 }

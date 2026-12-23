@@ -4,7 +4,7 @@
 namespace diffglass.parser
 
 @derive(Copy, Eq, Show)
-pub enum RowKind { FileHeader, HunkHeader, Added, Removed, Context, Preview, Note }
+pub enum RowKind { FileHeader, HunkHeader, Added, Removed, Context, Preview, Note, Remark }
 
 /// One visible line. `start..start + len` is its text in `DiffDoc.text`, without the `+`/`-`/space
 /// marker and without a trailing CR. Line numbers are 1-based; 0 means "none on this side".
@@ -69,6 +69,8 @@ pub struct DiffDoc {
     pub gaps: Vec<diffglass.gap.Gap> = []
     /// Files that show, or have shown, as a preview.
     pub dressed: Vec<diffglass.rich.Dress> = []
+    /// The colors of comments from GitHub.
+    pub prose: diffglass.rich.Prose = diffglass.rich.Prose {}
 }
 
 /// The text of row `i`, borrowed from the document.

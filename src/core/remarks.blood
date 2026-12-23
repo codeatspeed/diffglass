@@ -1,0 +1,230 @@
+/// The comments a pull request has on its lines, as GitHub's API gives them, the rows that show them,
+/// and what a review sends back.
+namespace diffglass.remarks
+
+@derive(std.Json)
+pub struct User { pub login: str = "" }
+
+/// One comment of `GET /repos/OWNER/REPO/pulls/N/comments`; the other fields are passed over.
+@derive(std.Json)
+pub struct Raw {
+    pub id: u64
+    pub path: str = ""
+    pub body: str = ""
+    pub user: Option<User> = .None
+    pub created_at: str = ""
+    pub side: Option<str> = .None
+    /// None once the lines it was about changed.
+    pub line: Option<u64> = .None
+    pub subject_type: Option<str> = .None
+    pub in_reply_to_id: Option<u64> = .None
+}
+
+/// Comments one request returns at most, and how many requests are made.
+pub const PAGE: u64 = 100
+pub const PAGES: u64 = 10
+
+/// The comments in one answer, `.None` when it is not a list of them.
+pub fn read(json: str) -> Option<Vec<Raw>> {
+    try { .Some(std.json.decode<Vec<Raw>>(json)?) } catch { _ => .None }
+}
+
+/// What a row of a comment is.
+pub const HEAD: u32 = 1
+pub const TEXT: u32 = 2
+pub const CODE: u32 = 3
+pub const REPLY: u32 = 4
+/// Room below a thread, and above each of its comments.
+pub const EDGE: u32 = 5
+pub const PAD: u32 = 6
+
+/// A comment and its answers, in a place of the diff.
+pub struct Thread {
+    /// The comment to answer to.
+    pub id: u64
+    pub file: u64
+    pub old: bool
+    /// 0 for a comment on the whole file.
+    pub line: u32
+    /// Its comments, as indices of the list it was made from.
+    pub all: Vec<u64>
+}
+
+/// The threads on files of `doc`, and how many comments were left out because their lines changed since.
+pub fn threads(doc: diffglass.parser.DiffDoc, raws: [Raw]) -> (Vec<Thread>, u64) {
+    let out: Vec<Thread> = []
+    let left: u64 = 0
+    for i in 0..raws.len() {
+        let r = raws[i]
+        if r.in_reply_to_id is .Some(root) {
+            let known = false
+            for t in 0..out.len() { if out[t].id == root { out[t].all.push(i); known = true; break } }
+            if !known { left += 1 }
+            continue
+        }
+        let whole = r.subject_type == .Some("file")
+        let file: Option<u64> = .None
+        for f in 0..doc.files.len() { if doc.files[f].path == r.path { file = .Some(f); break } }
+        if file is .Some(f) && (whole || r.line is .Some(_)) {
+            out.push(Thread { id: r.id, file: f, old: r.side == .Some("LEFT"), line: if whole { 0 } else { (r.line ?? 0).to_u32() }, all: [i] })
+        } else { left += 1 }
+    }
+    (move out, left)
+}
+
+/// The row a thread stands under, and whether that is its own line. A line the diff does not show has
+/// its comments under the file's header.
+pub fn Thread.anchor(t: Thread, doc: diffglass.parser.DiffDoc) -> (u32, bool) {
+    let f = doc.files[t.file]
+    if t.line == 0 { return (f.start_row, true) }
+    for i in f.start_row..f.start_row + f.row_count { if stands(doc.rows[i.to_u64()], t) { return (i, true) } }
+    for g in doc.gaps {
+        if g.file.to_u64() != t.file { continue }
+        for i in g.row..g.row + g.n { if stands(doc.rows[i.to_u64()], t) && (i < g.row + g.top || i >= g.row + g.n - g.bottom) { return (i, true) } }
+    }
+    (f.start_row, false)
+}
+
+priv fn stands(r: diffglass.parser.DiffRow, t: Thread) -> bool {
+    if t.old { r.old_no == t.line && r.kind != .Added } else { r.new_no == t.line && r.kind != .Removed }
+}
+
+/// Appends the rows of a thread to the document. A row's `old_no` says what it is, and its `new_no`
+/// counts the threads from 1; neither is a line number.
+pub fn lay(mut doc: diffglass.parser.DiffDoc, mut page: diffglass.rich.Page, src: u16, t: Thread, nth: u32, raws: [Raw], own: bool) {
+    let one = diffglass.parser.DiffRow { kind: .Remark, file_idx: t.file.to_u32(), start: 0, len: 0, new_no: nth, src }
+    for k in 0..t.all.len() {
+        let r = raws[t.all[k]]
+        let who = match r.user { .Some(u) => u.login.clone(), .None => "ghost" }
+        let place = if k > 0 || own { "" } else { "  on line ${t.line}${if t.old { " before the change" } else { "" }}" }
+        row(mut doc, mut page, one, "", PAD)
+        row(mut doc, mut page, one, "$who  ${day(r.created_at)}$place", HEAD)
+        let code = false
+        let body = tidy(r.body)
+        let b: [u8] = body
+        let at: u64 = 0
+        while at < b.len() {
+            let end = std.bytes.find_byte(b, at, b.len(), '\n')
+            let line = body[at..end]
+            at = end + 1
+            if line.trim().starts_with("```") { code = !code; continue }
+            row(mut doc, mut page, one, line, if code || line.starts_with("    ") { CODE } else { TEXT })
+        }
+    }
+    row(mut doc, mut page, one, "", REPLY)
+    row(mut doc, mut page, one, "", EDGE)
+}
+
+priv fn row(mut doc: diffglass.parser.DiffDoc, mut page: diffglass.rich.Page, one: diffglass.parser.DiffRow, s: str, what: u32) {
+    let r = one
+    r.start = page.text.len().to_u32()
+    page.turn()
+    if what == TEXT { page.prose(s) } else { page.put(s, .Plain) }
+    r.len = page.text.len().to_u32() - r.start
+    r.old_no = what
+    r.flat = what != TEXT && what != CODE
+    doc.rows.push(r)
+}
+
+/// A comment without what its page would not show: `<!-- marks of robots -->`, and blank lines around it.
+pub fn tidy(body: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let b: [u8] = body
+    let at: u64 = 0
+    while at < b.len() {
+        if std.bytes.starts_with(b[at..b.len()], "<!--") {
+            let end = at + 4
+            while end < b.len() && !std.bytes.starts_with(b[end..b.len()], "-->") { end += 1 }
+            at = end + 3
+            continue
+        }
+        if b[at] != '\r' { out.push_byte(b[at]) }
+        at += 1
+    }
+    let clean = std.text.from_utf8_lossy(out.view_of())
+    // Leading blanks of the first line may be code.
+    let c: [u8] = clean
+    let (from, i) = (0u64, 0u64)
+    while i < c.len() && (c[i] == ' ' || c[i] == '\n' || c[i] == '\t') { if c[i] == '\n' { from = i + 1 }; i += 1 }
+    let to = c.len()
+    while to > from && (c[to - 1] == ' ' || c[to - 1] == '\n' || c[to - 1] == '\t') { to -= 1 }
+    clean[from..to].clone()
+}
+
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// `2024-01-03T10:00:00Z` as `3 Jan 2024`.
+pub fn day(t: str) -> str {
+    let b: [u8] = t
+    if b.len() < 10 { return "" }
+    for i in [0u64, 1, 2, 3, 5, 6, 8, 9] { if b[i] < '0' || b[i] > '9' { return "" } }
+    let month = ((b[5] - '0') * 10 + (b[6] - '0')).to_u64()
+    if month < 1 || month > 12 { return "" }
+    "${(b[8] - '0') * 10 + (b[9] - '0')} ${MONTHS[month - 1]} ${t[0..4]}"
+}
+
+// ── What goes back ────────────────────────────────────────────────────────────────────────────
+
+@derive(Copy, Eq, Show) pub enum Verdict { Comment, Approve, Change }
+
+/// The body of `POST /repos/OWNER/REPO/pulls/N/reviews`. GitHub takes comments only on lines of the
+/// diff, so a note on any other goes into the text of the review. `head` is the commit the reader saw.
+pub fn review(doc: diffglass.parser.DiffDoc, notes: [diffglass.notes.Note], verdict: Verdict, say: str, head: str) -> str {
+    let body = say.trim().clone()
+    let list = std.bytes.Bytes.new()
+    for n in notes {
+        if !on_lines(doc, n) {
+            body = "$body${if body == "" { "" } else { "\n\n" }}${n.place(doc)}: ${n.text}"
+            continue
+        }
+        if list.len() > 0 { list.push_byte(',') }
+        let side = if n.old { "LEFT" } else { "RIGHT" }
+        let start = if n.from < n.to && !crosses(doc, n) { ",\"start_line\":${n.from},\"start_side\":\"$side\"" } else { "" }
+        list.push_str("{\"path\":${quoted(doc.files[n.file].path)},\"line\":${n.to},\"side\":\"$side\"$start,\"body\":${quoted(n.text)}}")
+    }
+    let event = match verdict { .Comment => "COMMENT", .Approve => "APPROVE", .Change => "REQUEST_CHANGES" }
+    let commit = if head == "" { "" } else { "\"commit_id\":${quoted(head)}," }
+    "{$commit\"event\":\"$event\",\"body\":${quoted(body)},\"comments\":[${std.text.from_utf8_lossy(list.view_of())}]}"
+}
+
+/// The body of `POST /repos/OWNER/REPO/pulls/N/comments/ID/replies`.
+pub fn answer(say: str) -> str { "{\"body\":${quoted(say)}}" }
+
+priv fn quoted(t: str) -> str { std.json.encode<str>(t) }
+
+priv fn on_lines(doc: diffglass.parser.DiffDoc, n: diffglass.notes.Note) -> bool {
+    if n.rows.len() == 0 || n.to == 0 { return false }
+    for r in n.rows { if r.to_u64() >= doc.base { return false } }
+    true
+}
+
+/// Whether a note goes on past the end of a hunk, which a comment cannot.
+priv fn crosses(doc: diffglass.parser.DiffDoc, n: diffglass.notes.Note) -> bool {
+    for r in n.rows[0]..n.rows[n.rows.len() - 1] { if doc.rows[r.to_u64()].kind == .HunkHeader { return true } }
+    false
+}
+
+@derive(std.Json) priv struct Said { message: str = "", errors: Vec<str> = [] }
+@derive(std.Json) priv struct Fault { message: str = "" }
+@derive(std.Json) priv struct SaidMore { message: str = "", errors: Vec<Fault> = [] }
+
+/// What GitHub says when it does not take something: its reasons, or else its message.
+pub fn refusal(json: str) -> str {
+    let all: Vec<str> = []
+    let main = ""
+    try {
+        let s = std.json.decode<Said>(json)?
+        main = s.message.clone()
+        for e in s.errors { all.push(e.clone()) }
+    } catch { _ => {
+        try {
+            let s = std.json.decode<SaidMore>(json)?
+            main = s.message.clone()
+            for e in s.errors { if e.message != "" { all.push(e.message.clone()) } }
+        } catch { _ => () }
+    } }
+    if all.len() == 0 { return main }
+    let out = ""
+    for e in all { out = if out == "" { e.clone() } else { "$out $e" } }
+    out
+}

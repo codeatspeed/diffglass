@@ -58,9 +58,10 @@ fn App.parse(mut a: App) -> u32 {
 /// Bit 3: the diff has image previews. Bit 4: something moves, so the next display frame paints.
 /// Bit 5: the theme is light. Bit 6: letters go to the file filter or to a note. Bit 7: there is
 /// something to save. Bit 8: there is text for the clipboard. Bit 9: the diff should be read again.
-/// Bit 10: the contents of a file are wanted. Bit 11: the list of keys is open.
+/// Bit 10: the contents of a file are wanted. Bit 11: a dialog is open.
+/// Bit 12: the comments of the pull request are wanted. Bit 13: there is something to post.
 fn App.status(a: App) -> u32 {
-    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 }) | (if a.s.moving() { 16u32 } else { 0u32 }) | (if a.s.light() { 32u32 } else { 0u32 }) | (if a.s.filter.typing || a.s.draft is .Some(_) { 64u32 } else { 0u32 }) | (if a.s.outbox.len() > 0 { 128u32 } else { 0u32 }) | (if a.s.clip != "" { 256u32 } else { 0u32 }) | (if a.s.reload_wanted { 512u32 } else { 0u32 }) | (if a.s.asks_waiting() { 1024u32 } else { 0u32 }) | (if a.s.help { 2048u32 } else { 0u32 })
+    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 }) | (if a.s.moving() { 16u32 } else { 0u32 }) | (if a.s.light() { 32u32 } else { 0u32 }) | (if a.s.filter.typing || a.s.draft is .Some(_) || a.s.review.open { 64u32 } else { 0u32 }) | (if a.s.outbox.len() > 0 { 128u32 } else { 0u32 }) | (if a.s.clip != "" { 256u32 } else { 0u32 }) | (if a.s.reload_wanted { 512u32 } else { 0u32 }) | (if a.s.asks_waiting() { 1024u32 } else { 0u32 }) | (if a.s.help || a.s.review.open { 2048u32 } else { 0u32 }) | (if a.s.remarks_wanted { 4096u32 } else { 0u32 }) | (if a.s.parcel is .Some(_) { 8192u32 } else { 0u32 })
 }
 
 /// Applies a message that did not come from the view.
@@ -341,6 +342,61 @@ pub fn title(h: u64, data: [u8]) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.title = std.text.from_utf8_lossy(data); a.surf.win.invalidate(); true }
 }
 
+/// Whether the diff that is staged is of a pull request, which has comments and takes reviews.
+@export("diffglass_on_github")
+pub fn on_github(h: u64, on: u32) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.on_github = on != 0; true }
+}
+
+/// The page has seen that the comments are wanted.
+@export("diffglass_fetching_remarks")
+pub fn fetching_remarks(h: u64) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.remarks_wanted = false; a.s.remarks_load = .Loading; true }
+}
+
+/// The newest commit of the pull request and pages of comments, each after a record separator. Nothing
+/// when they cannot be read.
+@export("diffglass_remarks")
+pub fn remarks(h: u64, data: [u8]) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
+        if data.len() == 0 { a.s.take_remarks(.None, "") } else {
+            let at = std.bytes.find_byte(data, 0, data.len(), RS)
+            let head = std.text.from_utf8_lossy(data[0..at])
+            let pages: Vec<str> = []
+            while at < data.len() {
+                let end = std.bytes.find_byte(data, at + 1, data.len(), RS)
+                pages.push(std.text.from_utf8_lossy(data[at + 1..end]))
+                at = end
+            }
+            a.s.take_remarks(.Some(pages), head)
+        }
+        a.surf.win.invalidate()
+        true
+    }
+}
+
+/// Moves what is to be posted into the blob, its address and its JSON apart by a unit separator, and
+/// returns the length.
+@export("diffglass_parcel")
+pub fn parcel(h: u64) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a =>
+        a.blob = if std.mem.replace(mut a.s.parcel, .None) is .Some(p) {
+            let out = std.bytes.Bytes.new()
+            out.push_str(p.what)
+            out.push_byte(US)
+            out.push_str(p.body)
+            std.bytes.of_str(std.text.from_utf8_lossy(out.view_of()))
+        } else { [] }
+        a.blob.len().to_u32()
+    } ?? 0
+}
+
+/// Why the last parcel did not arrive; empty when it did.
+@export("diffglass_posted")
+pub fn posted(h: u64, why: [u8]) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.posted(std.text.from_utf8_lossy(why)); a.surf.win.invalidate(); true }
+}
+
 // Image previews. The page fetches and decodes; these say what to load and where it goes.
 
 /// Whether the page can fetch the files of the diff it stages next.
@@ -517,7 +573,7 @@ pub fn icons(h: u64, mut out: [f32]) -> u32 {
 @export("diffglass_wheel")
 pub fn wheel(h: u64, x: f32, y: f32, dx: f32, dy: f32, precise: u32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
-        if a.s.palette.open || a.s.menu || a.s.help || !a.s.has_doc() || y < diffglass.state.TOP_H { return false }
+        if a.s.palette.open || a.s.menu || a.s.help || a.s.review.open || !a.s.has_doc() || y < diffglass.state.TOP_H { return false }
         if x < diffglass.state.SIDE_W { a.send(.SideWheel { dy }) }
         else if precise != 0 || dy == 0.0 { a.send(.Wheel { dx, dy }) }
         else { a.send(.Notch { dy }) }

@@ -98,6 +98,7 @@ pub fn draw(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
         if s.menu { menu(s, mut v) }
         if s.palette.open { palette(s, mut v) }
         if s.help { help(s, mut v) }
+        if s.review.open { review(s, mut v) }
         if s.drag_over { drop_veil(s, mut v) }
     }
 }
@@ -105,7 +106,7 @@ pub fn draw(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
 /// One binding table for both hosts; the browser shell forwards the same key codes AppKit sends.
 priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     // A dialog hears only the keys bound inside it.
-    if s.palette.open || s.menu || s.help { return }
+    if s.palette.open || s.menu || s.help || s.review.open { return }
     let none = ui.Mods {}
     if s.draft is .Some(_) {
         v.key(.Escape, none, .NoteCancel)
@@ -137,6 +138,8 @@ priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.key(.Char { ch: '/' }, none, .FindOpen)
     v.key(.Char { ch: 'n' }, none, .NextChange)
     v.key(.Char { ch: 'p' }, none, .PrevChange)
+    v.key(.Char { ch: '.' }, none, .NextRemark)
+    v.key(.Char { ch: ',' }, none, .PrevRemark)
     v.key(.Char { ch: 'a' }, cmd, .SelectAll)
     v.key(.Char { ch: '?' }, shift, .HelpOpen)
     v.key(.Char { ch: '?' }, none, .HelpOpen)
@@ -232,7 +235,7 @@ priv fn sidebar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             let (first, last) = s.side_window()
             for i in first..last {
                 let n = s.tree.nodes[s.tree.shown[i].to_u64()]
-                tree_line(k, mut v, s.doc.files[n.file.to_u64()], n, !n.dir && s.viewed[n.file.to_u64()], s.tree.place[s.active].to_u64() == i, top + i.to_f32() * row_h, w)
+                tree_line(k, mut v, s.doc.files[n.file.to_u64()], n, !n.dir && s.viewed[n.file.to_u64()], if n.dir { 0 } else { s.remarks_on(n.file.to_u64()) }, s.tree.place[s.active].to_u64() == i, top + i.to_f32() * row_h, w)
             }
             if top < 0.0 { rect(mut v, 0.0, 0.0, w, 1.0, ink(k.line), 0.0) }
             rect(mut v, w - 1.0, 0.0, 1.0, s.side_h(), ink(k.line), 0.0)
@@ -296,7 +299,7 @@ priv fn icons(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, spo
 }
 
 /// A folder or a file of the tree.
-priv fn tree_line(k: Skin, mut v: ui.View<diffglass.state.Msg>, f: diffglass.parser.FileEntry, n: diffglass.tree.Node, viewed: bool, active: bool, y: f32, w: f32) {
+priv fn tree_line(k: Skin, mut v: ui.View<diffglass.state.Msg>, f: diffglass.parser.FileEntry, n: diffglass.tree.Node, viewed: bool, remarks: u64, active: bool, y: f32, w: f32) {
     let h = diffglass.state.SIDE_ROW_H
     let x = diffglass.state.tree_x(n.depth)
     let name = f.path[n.from.to_u64()..n.to.to_u64()]
@@ -310,6 +313,13 @@ priv fn tree_line(k: Skin, mut v: ui.View<diffglass.state.Msg>, f: diffglass.par
     if viewed {
         text(mut v, "✓", right - 12.0, y, 14.0, h, k.green, sans(11.5, ui.FACE_MEDIUM))
         right -= 18.0
+    }
+    if remarks > 0 {
+        let t = count(remarks)
+        let wide = t.len().to_f32() * 6.6 + 10.0
+        rect(mut v, right - wide, y + 5.0, wide, h - 10.0, ink(over(k.panel, k.blue, 0.22)), 7.0)
+        text(mut v, t, right - wide, y, wide, h, k.blue, ui.Font.aligned(10.5, ui.FACE_MEDIUM, .Center))
+        right -= wide + 6.0
     }
     let room = right - name_x
     let color = match f.status { _ if n.dir => k.folder, _ if viewed => k.muted, .Added => k.green, .Deleted => k.red, _ => if active { k.text } else { k.name } }
@@ -343,10 +353,17 @@ priv fn stats(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             ]
             for i in 0..lines.len() {
                 let (name, value, color) = lines[i]
-                let y = title + i.to_f32() * 26.0
+                let y = title + i.to_f32() * diffglass.state.STAT_H
                 rect(mut v, 40.0, y, w - 58.0, 1.0, ink(k.line), 0.0)
                 text(mut v, name, 40.0, y, 100.0, 26.0, k.muted, sans(12.0, ui.FACE_REGULAR))
                 text(mut v, value, w - 138.0, y, 120.0, 26.0, color, mono_right(11.5))
+            }
+            if s.on_github {
+                let y = title + lines.len().to_f32() * diffglass.state.STAT_H
+                let value = match s.remarks_load { .Failed => "not available", .Ready => "${count(s.remarks_count())}${if s.outdated > 0 { ", ${count(s.outdated)} outdated" } else { "" }}", _ => "…" }
+                rect(mut v, 40.0, y, w - 58.0, 1.0, ink(k.line), 0.0)
+                text(mut v, "Comments", 40.0, y, 100.0, 26.0, k.muted, sans(12.0, ui.FACE_REGULAR))
+                text(mut v, value, w - 168.0, y, 150.0, 26.0, k.name, mono_right(11.5))
             }
         }
     }
@@ -400,7 +417,8 @@ priv fn tool(k: Skin, mut v: ui.View<diffglass.state.Msg>, bg: u32, on: bool) ->
 priv fn top_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let k = skin(s.light())
     let h = diffglass.state.TOP_H
-    let tools = 4.0 * diffglass.state.TOOL_W + 12.0
+    let review_w: f32 = if s.on_github { 84.0 } else { 0.0 }
+    let tools = 4.0 * diffglass.state.TOOL_W + 12.0 + review_w
     v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ink(k.panel)), clip_children: true }) }) { mut v =>
         rect(mut v, 0.0, h - 1.0, s.vw, 1.0, ink(k.line), 0.0)
         v.stack("title", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
@@ -411,6 +429,14 @@ priv fn top_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
         let btn = tool(k, mut v, k.panel, false)
         let wide = ui.Sizing.Fixed { pt: diffglass.state.TOOL_W }
         v.row("tools", ui.Box { w: .Fixed { pt: tools }, h: .Fill, pad: ui.Insets { right: 12.0, top: 7.0, bottom: 7.0 } }) { mut v =>
+            if s.on_github {
+                let main = v.style(ui.Style {
+                    bg: .Some(ink(over(k.panel, k.text, 0.10))), hover_bg: .Some(ink(over(k.panel, k.text, 0.18))), color: .Some(ink(k.text)), radius: 6.0
+                    font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
+                })
+                v.button_box("review_open", if s.notes.len() > 0 { "Review  ${count(s.notes.len())}" } else { "Review" }, .Fixed { pt: review_w - 10.0 }, .Fill, main, .ReviewOpen)
+                v.stack("review_gap", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill }) { mut v => () }
+            }
             v.button_box("search", "Find in the diff", wide, .Fill, btn, .FindOpen)
             v.button_box("split", if s.split { "Show one column" } else { "Show side by side" }, wide, .Fill, btn, .ToggleSplit)
             v.button_box("close_all", "Close or open all files", wide, .Fill, btn, .ToggleFiles)
@@ -450,8 +476,10 @@ priv fn menu(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             menu_line(k, mut v, "wrap", "Wrap long lines", "W", .Some(s.wrap), btn, .ToggleWrap)
             menu_line(k, mut v, "space", "Hide white space changes", "I", .Some(s.no_space), btn, .ToggleSpace)
             menu_line(k, mut v, "light", "Light theme", "T", .Some(s.light()), btn, .ToggleTheme)
+            if s.on_github { menu_line(k, mut v, "remarks", "Comments", "", .Some(s.show_remarks), btn, .ToggleRemarks) }
             v.stack("rule", ui.Box { w: .Fill, h: .Fixed { pt: 9.0 } }) { mut v => rect(mut v, 10.0, 4.0, w - 32.0, 1.0, ink(k.edge), 0.0) }
             menu_line(k, mut v, "jump", "Go to file…", "⌘K", .None, btn, .PaletteOpen)
+            if s.on_github { menu_line(k, mut v, "review_line", "Review on GitHub…", "", .None, btn, .ReviewOpen) }
             if s.reloadable { menu_line(k, mut v, "reload", "Reload", "R", .None, btn, .Reload) }
             menu_line(k, mut v, "help", "Keyboard shortcuts", "?", .None, btn, .HelpOpen)
         }
@@ -480,15 +508,15 @@ priv fn menu_line(k: Skin, mut v: ui.View<diffglass.state.Msg>, key: str, label:
     }
 }
 
-priv const KEYS: [(str, str); 24] = [
-    ("J  K", "Next, previous file"), ("N  P", "Next, previous change"), ("Space  ⇧Space", "Page down, up")
-    ("G  ⇧G", "Top, bottom"), ("⌘K", "Go to file"), ("/  ⌘F", "Find in the diff")
+priv const KEYS: [(str, str); 26] = [
+    ("J  K", "Next, previous file"), ("N  P", "Next, previous change"), (".  ,", "Next, previous comment"), ("Space  ⇧Space", "Page down, up")
+       ("G  ⇧G", "Top, bottom"), ("⌘K", "Go to file"), ("/  ⌘F", "Find in the diff")
     ("F", "Filter files"), ("V", "Mark as viewed"), ("C  ⇧C", "Close file, all files")
     ("E", "Show the whole file"), ("D", "Preview Markdown and tables"), ("R", "Reload")
     ("S", "Side by side"), ("W", "Wrap long lines"), ("I", "Hide white space changes")
     ("T", "Light or dark"), ("M", "Note on the selection"), ("Enter", "Save the note")
     ("Y", "Copy notes as a prompt"), ("⌘A", "Select all"), ("⌘C", "Copy")
-    ("⇧Click", "Open all lines of a gap"), ("Esc", "Close, deselect"), ("?", "This list")
+    ("⇧Click", "Open all lines of a gap"), ("⇧Enter", "Previous match"), ("Esc", "Close, deselect"), ("?", "This list")
 ]
 
 /// Every key, in two columns.
@@ -731,6 +759,8 @@ priv fn file_head(s: diffglass.state.State, k: Skin, mut v: ui.View<diffglass.st
         right -= wide + 6.0
     }
     let note = header_note(f, s.picture_of(at))
+    let remarks = s.remarks_on(at)
+    if closed && remarks > 0 { note = "$note${if note == "" { "" } else { ", " }}${count(remarks)} comment${if remarks == 1 { "" } else { "s" }}" }
     let hidden = if closed && f.row_count > 1 { "${count((f.row_count - 1).to_u64())} lines hidden" } else { "" }
     let both = if note != "" && hidden != "" { "$note, $hidden" } else { "$note$hidden" }
     if both != "" && right > 420.0 {
@@ -836,6 +866,7 @@ priv fn gutter_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>
     // A row that goes on has its number on its first line.
     let (from, _) = s.part(side, line)
     if from > 0 { return }
+    if kind == .Remark { return }
     if kind == .Note { text(mut v, "note", 0.0, y, w - 8.0, ROW, k.amber, mono_right(11.0)) }
     let old_no = s.old_no(row)
     if old_no > 0 && side != .New { text(mut v, "$old_no", 4.0, y, g.no_w, ROW, if kind == .Removed { k.red } else { k.faint }, mono_right(12.0)) }
@@ -852,6 +883,7 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
     if fill.a > 0.0 { rect(mut v, 0.0, y, w, ROW, fill, 0.0) }
     match r.kind {
         .FileHeader | .HunkHeader | .Preview => ()
+        .Remark => remark_row(s, k, mut v, at_line, i, side, y, w)
         .Note => {
             let (begin, _) = s.part(side, at_line)
             code_line(k, mut v, s.side_text(side, at_line), begin, [], false, y, 6.0 - s.scroll_x, g.cell, w, g.font)
@@ -880,6 +912,55 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
                 band(mut hit, mut v, line, begin, at, at + s.find.query.len(), x0, y, g.cell, w, ui.Color.from_rgb(k.hit, if now { 0.75 } else { 0.32 }))
             }
             code_line(k, mut v, line, begin, s.cache.spans(i), rich, y, x0, g.cell, w, g.font)
+        }
+    }
+}
+
+/// A line of a comment from GitHub. The rows of a thread make one card.
+priv fn remark_row(s: diffglass.state.State, k: Skin, mut v: ui.View<diffglass.state.Msg>, line: u64, row: u64, side: diffglass.state.Side, y: f32, w: f32) {
+    let r = s.doc.rows[row]
+    let card = std.num.min(w - 12.0, 860.0)
+    let t: view str = s.side_text(side, line)
+    let first = r.old_no == diffglass.remarks.PAD && (row == 0 || s.doc.rows[row - 1].kind != .Remark || s.doc.rows[row - 1].new_no != r.new_no)
+    let half = ROW / 2.0
+    // The card is round at its ends and straight between its rows.
+    if first {
+        rect(mut v, 0.0, y + half, card, half, ink(k.bar), 6.0)
+        rect(mut v, 0.0, y + ROW - 4.0, card, 4.0, ink(k.bar), 0.0)
+        return
+    }
+    if r.old_no == diffglass.remarks.EDGE {
+        rect(mut v, 0.0, y, card, half, ink(k.bar), 6.0)
+        rect(mut v, 0.0, y, card, 4.0, ink(k.bar), 0.0)
+        return
+    }
+    rect(mut v, 0.0, y, card, ROW, ink(k.bar), 0.0)
+    if r.old_no == diffglass.remarks.PAD { rect(mut v, 14.0, y + half, card - 28.0, 1.0, ink(k.line), 0.0) }
+    else if r.old_no == diffglass.remarks.HEAD {
+        let cut: u64 = 0
+        while cut < t.len() && !std.bytes.starts_with(t[cut..t.len()], "  ") { cut += 1 }
+        let font = sans(13.0, ui.FACE_SEMIBOLD)
+        let who = t[0..cut]
+        let wide = width_of(s, mut v, who, font) * (if s.letters.len() > 0 { 1.05 } else { 1.0 })
+        text(mut v, who, 14.0, y, wide + 2.0, ROW, k.text, font)
+        text(mut v, t[cut..t.len()].trim(), 24.0 + wide, y, card - wide - 34.0, ROW, k.faint, sans(12.0, ui.FACE_REGULAR))
+    } else if r.old_no == diffglass.remarks.REPLY {
+        text(mut v, "Reply", 14.0, y, 80.0, ROW, k.blue, sans(12.0, ui.FACE_MEDIUM))
+    } else if r.old_no == diffglass.remarks.CODE {
+        text(mut v, t, 14.0, y, card - 20.0, ROW, k.folder, mono(12.0))
+    } else {
+        let (begin, _) = s.part(side, line)
+        let x: f32 = 14.0
+        for one in s.doc.prose.of_row(row) {
+            if one.end <= begin || one.start >= begin + t.len() { continue }
+            let piece = t[std.num.max(one.start, begin) - begin..std.num.min(one.end - begin, t.len())]
+            let strong = one.tone == diffglass.rich.STRONG || one.tone == diffglass.rich.HEADING
+            let code = one.tone == .StringLit
+            let font = if code { mono(12.0) } else { sans(13.0, if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }) }
+            let wide = if code && s.cell_w > 0.0 { std.text.str_width(piece).to_f32() * s.cell_w * 12.0 / CODE_PT }
+                else { width_of(s, mut v, piece, font) * (if strong && s.letters.len() > 0 { 1.05 } else { 1.0 }) }
+            if x < card - 14.0 { text(mut v, piece, x, y, std.num.min(wide + 2.0, card - 6.0 - x), ROW, if one.tone == .Plain { k.name } else if strong { k.text } else { k.tone(one.tone) }, font) }
+            x += wide
         }
     }
 }
@@ -927,7 +1008,7 @@ priv fn row_fill(k: Skin, kind: diffglass.parser.RowKind, gutter: bool) -> ui.Co
         .Added => ink(over(k.bg, k.plus, if gutter { k.wash_no } else { k.wash }))
         .Removed => ink(over(k.bg, k.minus, if gutter { k.wash_no } else { k.wash }))
         .Note => ink(over(k.bg, k.hit, if gutter { 0.18 } else { 0.10 }))
-        .Context | .Preview | .FileHeader | .HunkHeader => ui.Color.clear()
+        .Context | .Preview | .Remark | .FileHeader | .HunkHeader => ui.Color.clear()
     }
 }
 
@@ -1102,7 +1183,7 @@ priv fn note_editor(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg
         })
         v.col("note_panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 88.0 }, gap: 8.0, style: panel }) { mut v =>
             v.stack("note_place", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 } }) { mut v =>
-                let place = d.note.place(s.doc)
+                let place = if d.answers == 0 { d.note.place(s.doc) } else if s.posting { "Sending…" } else if s.post_error != "" { s.post_error.clone() } else { "Reply on GitHub" }
                 text(mut v, fit_start(place, ((w - 30.0) / 7.0).to_u64()), 4.0, 0.0, w - 20.0, 24.0, k.muted, mono(11.5))
             }
             v.row("note_line", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
@@ -1112,11 +1193,67 @@ priv fn note_editor(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg
                     bg: .Some(ink(k.bg)), hover_bg: .Some(ink(k.line)), color: .Some(ink(k.text)), radius: 6.0
                     font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
                 })
-                v.button_box("note_save", "Save", .Fixed { pt: 56.0 }, .Fill, btn, .NoteSave)
+                v.button_box("note_save", if d.answers > 0 { "Send" } else { "Save" }, .Fixed { pt: 56.0 }, .Fill, btn, .NoteSave)
                 if d.at is .Some(_) { v.button_box("note_delete", "Delete", .Fixed { pt: 60.0 }, .Fill, btn, .NoteDelete) }
             }
         }
     }
+}
+
+/// Sends the notes as one review, with a verdict.
+priv fn review(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
+    let k = skin(s.light())
+    let (x, y, w, h) = s.covered()
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.5)) })
+    v.stack("review", ui.Box { w: .Fill, h: .Fill, style: scrim, pad: ui.Insets { left: x, top: y } }) { mut v =>
+        let panel = v.style(ui.Style {
+            overlay: true, blocks_input: true, bg: .Some(ink(k.raised)), radius: 12.0
+            border_w: 1.0, border: .Some(ink(k.edge)), clip_children: true, pad: ui.Insets.all(16.0)
+            shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.5
+        })
+        v.col("review_panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 12.0, style: panel }) { mut v =>
+            v.describe_dialog()
+            v.key(.Escape, ui.Mods {}, .ReviewClose)
+            let inner = w - 34.0
+            v.stack("review_head", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 } }) { mut v =>
+                text(mut v, "Review ${s.title}", 0.0, 0.0, inner, 24.0, k.text, sans(14.0, ui.FACE_SEMIBOLD))
+                let n = s.notes.len()
+                let what = if n == 0 { "No notes on lines yet. What you write here is sent on its own." }
+                    else if n == 1 { "Your note is posted as a comment on its lines." } else { "Your ${count(n)} notes are posted as comments on their lines." }
+                text(mut v, what, 0.0, 24.0, inner, 20.0, k.muted, sans(12.5, ui.FACE_REGULAR))
+            }
+            let field = v.style(ui.Style { bg: .Some(ink(k.bg)), color: .Some(ink(k.text)), border_w: 1.0, border: .Some(ink(k.line)), radius: 6.0, font: sans(13.0, ui.FACE_REGULAR) })
+            v.field("review_text", "Summary", s.review.text, ui.FieldSpec { h: .Fixed { pt: 36.0 }, style: field }) { move t => .ReviewText { text: move t } }
+            v.row("verdicts", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0 }) { mut v =>
+                let all: [(diffglass.remarks.Verdict, str, str, u32); 3] = [(.Comment, "as_comment", "Comment", k.blue), (.Approve, "as_approve", "Approve", k.green), (.Change, "as_change", "Request changes", k.red)]
+                for i in 0..all.len() {
+                    let (verdict, key, name, tint) = all[i]
+                    let on = verdict == s.review.verdict
+                    let btn = v.style(ui.Style {
+                        bg: .Some(ink(if on { over(k.raised, tint, 0.18) } else { k.raised })), hover_bg: .Some(ink(over(k.raised, tint, if on { 0.24 } else { 0.10 }))), color: .Some(ink(if on { tint } else { k.muted }))
+                        border_w: 1.0, border: .Some(ink(if on { tint } else { k.edge })), radius: 6.0, font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
+                    })
+                    v.button_box(key, name, .Fill, .Fill, btn, .ReviewAs { verdict })
+                }
+            }
+            v.row("review_foot", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0 }) { mut v =>
+                v.stack("review_note", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    text(mut v, if s.posting { "Sending…" } else { s.post_error }, 0.0, 0.0, inner - 196.0, 32.0, if s.posting { k.muted } else { k.red }, sans(12.5, ui.FACE_REGULAR))
+                }
+                let plain = v.style(ui.Style {
+                    bg: .Some(ink(k.raised)), hover_bg: .Some(ink(over(k.raised, k.text, 0.08))), color: .Some(ink(k.text)), radius: 6.0
+                    font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
+                })
+                let main = v.style(ui.Style {
+                    bg: .Some(ink(k.blue)), hover_bg: .Some(ink(k.blue_up)), color: .Some(ink(k.on_blue)), radius: 6.0
+                    font: ui.Font.aligned(12.5, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.zero(), text_trim: .Cap
+                })
+                v.button_box("review_cancel", "Cancel", .Fixed { pt: 72.0 }, .Fill, plain, .ReviewClose)
+                v.button_box("review_send", "Submit review", .Fixed { pt: 108.0 }, .Fill, main, .ReviewSend)
+            }
+        }
+    }
+    v.on_input { move e => match e.kind { .Down { .. } => .Send(.ReviewClose), .Wheel { .. } => .Take, _ => .Pass } }
 }
 
 // ── Palette, welcome, drop veil ───────────────────────────────────────────────────────────────

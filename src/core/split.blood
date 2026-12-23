@@ -91,7 +91,11 @@ pub fn lay_out(doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates
         }
         if r.kind == .FileHeader { out.file_starts.push(out.lines.len().to_u32()) }
         let shut = r.kind == .FileHeader && is_closed(closed, r.file_idx)
-        if r.kind == .FileHeader { head(mut out, i.to_u32(), how) } else { push(mut out, doc, i.to_u32(), i.to_u32(), how) }
+        if r.kind == .FileHeader {
+            head(mut out, i.to_u32(), how)
+            // What is about the whole file, or about lines that are gone.
+            if !shut { follow(mut out, doc, i.to_u32(), how) }
+        } else { push(mut out, doc, i.to_u32(), i.to_u32(), how) }
         i += 1
         if r.kind == .FileHeader {
             let f = r.file_idx.to_u64()
@@ -149,7 +153,7 @@ priv fn follow(mut out: Lines, doc: diffglass.parser.DiffDoc, row: u32, how: Lay
     while low < doc.inserts.len() && doc.inserts[low].after == row {
         let x = doc.inserts[low]
         for at in x.row..x.row + x.n {
-            let one = how.split && doc.rows[at.to_u64()].kind == .Note
+            let one = how.split && (doc.rows[at.to_u64()].kind == .Note || doc.rows[at.to_u64()].kind == .Remark)
             push(mut out, doc, if one && !x.old { NONE } else { at }, if one && x.old { NONE } else { at }, how)
         }
         low += 1

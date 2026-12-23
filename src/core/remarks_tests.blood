@@ -1,0 +1,69 @@
+namespace diffglass.remarks
+
+priv const DIFF: str = "--- a/a.rs\n+++ b/a.rs\n@@ -5,2 +5,3 @@\n five\n-six\n+SIX\n+seven\n@@ -20 +21 @@\n-x\n+y\n"
+
+priv const PAGE_ONE: str = "[{\"id\":4100000001,\"path\":\"a.rs\",\"line\":6,\"side\":\"RIGHT\",\"user\":{\"login\":\"ada\",\"id\":1},\"body\":\"Why?\\r\\n\\r\\n```\\nlet x\\n```\\n\",\"created_at\":\"2024-01-03T10:00:00Z\",\"_links\":{\"a\":[1,{}]}},{\"id\":2,\"path\":\"a.rs\",\"line\":null,\"side\":\"RIGHT\",\"user\":null,\"body\":\"old\"},{\"id\":3,\"path\":\"a.rs\",\"line\":6,\"in_reply_to_id\":4100000001,\"user\":{\"login\":\"bob\"},\"body\":\"<!-- bot -->Because **now**.\",\"created_at\":\"2024-11-30T10:00:00Z\"},{\"id\":4,\"path\":\"gone.rs\",\"line\":1,\"body\":\"x\"},{\"id\":5,\"path\":\"a.rs\",\"line\":12,\"side\":\"LEFT\",\"body\":\"far\"},{\"id\":6,\"path\":\"a.rs\",\"subject_type\":\"file\",\"body\":\"all\"},{\"id\":7,\"path\":\"a.rs\",\"line\":6,\"side\":\"LEFT\",\"body\":\"left\"}]"
+
+test "comments become threads in their places" {
+    let doc = diffglass.parser.parse_diff(DIFF.clone())
+    let raws = read(PAGE_ONE) ?? []
+    assert raws.len() == 7
+    let (all, left) = threads(doc, raws)
+    // One is about lines that changed, one about a file that is not there.
+    assert all.len() == 4 && left == 2
+    assert all[0].all == [0, 2]
+    // `+SIX` is new line 6, `-six` old line 6.
+    assert all[0].anchor(doc) == (4, true) && all[3].anchor(doc) == (3, true)
+    assert all[1].anchor(doc) == (0, false) && all[2].anchor(doc) == (0, true)
+    assert read("{\"message\":\"Not Found\"}") is .None && read("") is .None
+}
+
+test "a thread reads as its authors, days and lines" {
+    let doc = diffglass.parser.parse_diff(DIFF.clone())
+    let raws = read(PAGE_ONE) ?? []
+    let (all, _) = threads(doc, raws)
+    let base = doc.rows.len()
+    let page = diffglass.rich.Page.new()
+    lay(mut doc, mut page, 1, all[0], 1, raws, true)
+    lay(mut doc, mut page, 1, all[1], 2, raws, false)
+    doc.texts.push(std.text.from_utf8_lossy(page.text.view_of()))
+    doc.prose = page.colors(base)
+    let seen: Vec<str> = []
+    let kinds: Vec<u32> = []
+    for i in base..doc.rows.len() { seen.push(doc.row_text(i).to_owned()); kinds.push(doc.rows[i].old_no) }
+    assert seen == ["", "ada  3 Jan 2024", "Why?", "", "let x", "", "bob  30 Nov 2024", "Because now.", "", "", "", "ghost    on line 12 before the change", "far", "", ""]
+    assert kinds == [PAD, HEAD, TEXT, TEXT, CODE, PAD, HEAD, TEXT, REPLY, EDGE, PAD, HEAD, TEXT, REPLY, EDGE]
+    // The marks of Markdown become colors.
+    let spans = doc.prose.of_row(base + 7)
+    assert spans.len() == 3 && spans[1].start == 8 && spans[1].end == 11 && spans[1].tone == diffglass.rich.STRONG
+    assert doc.prose.of_row(base + 3).len() == 0 && doc.prose.of_row(0).len() == 0 && doc.prose.of_row(base + 99).len() == 0
+}
+
+test "comments lose only what nobody sees" {
+    assert tidy("  <!-- a\nb -->\n\n    code\r\nx \n\n") == "    code\nx"
+    assert tidy("<!-- never closed") == "" && tidy("") == "" && tidy(" a") == " a"
+    assert day("2024-13-01") == "" && day("x") == "" && day("2024-02-09T") == "9 Feb 2024"
+}
+
+test "a review names the lines the way GitHub does" {
+    let doc = diffglass.parser.parse_diff(DIFF.clone())
+    let one = diffglass.notes.on_rows(doc, [4, 5], false)
+    one.text = "say \"why\""
+    let two = diffglass.notes.on_rows(doc, [3], true)
+    two.text = "keep"
+    // From one hunk into the next.
+    let three = diffglass.notes.on_rows(doc, [5, 8], false)
+    three.text = "both"
+    assert review(doc, [one, two, three], .Change, " Hm. ", "abc") == "{\"commit_id\":\"abc\",\"event\":\"REQUEST_CHANGES\",\"body\":\"Hm.\",\"comments\":[{\"path\":\"a.rs\",\"line\":7,\"side\":\"RIGHT\",\"start_line\":6,\"start_side\":\"RIGHT\",\"body\":\"say \\\"why\\\"\"},{\"path\":\"a.rs\",\"line\":6,\"side\":\"LEFT\",\"body\":\"keep\"},{\"path\":\"a.rs\",\"line\":21,\"side\":\"RIGHT\",\"body\":\"both\"}]}"
+    // A note on lines that are not in the diff becomes part of the text.
+    let far = diffglass.notes.Note { file: 0, from: 12, to: 12, text: "here" }
+    assert review(doc, [far], .Comment, "", "") == "{\"event\":\"COMMENT\",\"body\":\"a.rs:L12: here\",\"comments\":[]}"
+    assert answer("a\nb") == "{\"body\":\"a\\nb\"}"
+}
+
+test "a refusal gives its reasons" {
+    assert refusal("{\"message\":\"Unprocessable Entity\",\"errors\":[\"Can not approve\",\"x\"]}") == "Can not approve x"
+    assert refusal("{\"message\":\"Validation Failed\",\"errors\":[{\"message\":\"line\",\"code\":\"custom\"},{\"code\":\"y\"}]}") == "line"
+    assert refusal("{\"message\":\"Not Found\",\"status\":\"404\"}") == "Not Found"
+    assert refusal("") == "" && refusal("<html>") == ""
+}

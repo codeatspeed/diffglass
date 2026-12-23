@@ -6,10 +6,10 @@ import { showIcons } from './icons.js'
 import { showPictures } from './pictures.js'
 import { openStore } from './store.js'
 import { openToken } from './token.js'
-import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
+import { fetchPullRequest, postToPullRequest, pullRequest, pullRequestComments, pullRequestFiles } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
-const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128, TO_COPY = 256, RELOAD = 512, ASKING = 1024, HELP_OPEN = 2048
+const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128, TO_COPY = 256, RELOAD = 512, ASKING = 1024, DIALOG_OPEN = 2048, REMARKS = 4096, TO_POST = 8192
 // The key codes AppKit sends, which `pkg/ui` uses on every host.
 const CODES = {
   Enter: 13, Escape: 27, ' ': 32,
@@ -18,7 +18,7 @@ const CODES = {
 const HAS_DOC_KEYS = new Set(['f', 'a'])
 const PALETTE_KEYS = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown'])
 const FIND_KEYS = new Set([...PALETTE_KEYS, 'PageUp', 'PageDown'])
-const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 'd', 'e', 't', 'f', 'm', 'y', 'r', 'n', 'p', '/', '?', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 'd', 'e', 't', 'f', 'm', 'y', 'r', 'n', 'p', '/', '?', '.', ',', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')
@@ -53,12 +53,14 @@ WebAssembly.instantiate = async (bytes, imports) => {
       started()
       const status = wasm.diffglass_status(handle)
       document.documentElement.classList.toggle('light', !!(status & LIGHT))
-      document.documentElement.classList.toggle('dialog', !!(status & (PALETTE_OPEN | HELP_OPEN)))
+      document.documentElement.classList.toggle('dialog', !!(status & (PALETTE_OPEN | DIALOG_OPEN)))
       if (status & TO_SAVE) store.save(take(wasm.diffglass_saves(handle)))
       if (status & RELOAD) {
         wasm.diffglass_reloadable(handle, 1)
         again?.()
       }
+      if (status & REMARKS) readComments()
+      if (status & TO_POST) post(take(wasm.diffglass_parcel(handle)))
       if (status & ASKING) {
         for (let asked; (asked = wasm.diffglass_ask(handle));) answer(asked, take(wasm.diffglass_blob_len(handle)))
       }
@@ -137,6 +139,31 @@ async function answer(asked, path) {
   repaint()
 }
 
+// The comments of the open pull request come after its diff, which does not wait for them.
+async function readComments() {
+  const pr = open
+  wasm.diffglass_fetching_remarks(handle)
+  const found = pr && await pullRequestComments(pr, fetch, token.get()).catch(() => null)
+  if (pr !== open) return
+  send('diffglass_remarks', found ? [found.head, ...found.pages].join('\x1e') : '')
+  repaint()
+}
+
+async function post(parcel) {
+  const pr = open, at = parcel.indexOf('\x1f')
+  let why = ''
+  try {
+    await postToPullRequest(pr, parcel.slice(0, at), parcel.slice(at + 1), fetch, token.get())
+    errorBox.hidden = true
+  } catch (err) {
+    why = err.message
+    if (err.wantsToken) fail(Object.assign(Error('To post, GitHub wants a token that can write to pull requests. Add one, then send again.'), { again: () => { errorBox.hidden = true } }))
+  }
+  if (pr !== open) return
+  send('diffglass_posted', why)
+  repaint()
+}
+
 const clamp = v => Math.max(-0x7fffffff, Math.min(0x7fffffff, Math.round(v)))
 function input(kind, mods = 0, a = 0, b = 0) {
   wasm.diffglass_input(handle, BigInt(Math.round(performance.now() * 1e6)), kind, mods, clamp(a), clamp(b))
@@ -150,7 +177,9 @@ function repaint() {
 }
 
 // `files` fetches what the diff leaves out, when there is somewhere to fetch it from.
-function parse(files = null) {
+function parse(files = null, pr = null) {
+  open = pr?.number ? pr : null
+  wasm.diffglass_on_github(handle, open ? 1 : 0)
   wasm.diffglass_fetchable(handle, files ? 1 : 0)
   reach = files
   pictures.reset(files)
@@ -170,7 +199,7 @@ function title(name) {
 }
 
 // Whatever was asked for last wins; a slow download must not replace a newer file.
-let request = 0, again = null, reach = null
+let request = 0, again = null, reach = null, open = null
 function loadStress() {
   request++
   errorBox.hidden = true
@@ -192,7 +221,7 @@ function repeat(run) {
   wasm.diffglass_reloadable(handle, run ? 1 : 0)
 }
 
-async function load(name, read, files = null, newer = false) {
+async function load(name, read, files = null, newer = false, pr = null) {
   const mine = ++request
   errorBox.hidden = true
   try {
@@ -209,12 +238,14 @@ async function load(name, read, files = null, newer = false) {
     if (newer) {
       pictures.reset(files)
       wasm.diffglass_reload(handle)
+      // The same diff may have new comments.
+      if (open) readComments()
       repaint()
       return
     }
-    repeat(() => load(name, read, files, true))
+    repeat(() => load(name, read, files, true, pr))
     title(name)
-    parse(files)
+    parse(files, pr)
   } catch (err) {
     if (mine === request) fail(err)
   }
@@ -231,7 +262,7 @@ function loadPullRequest(pr) {
       if (err.wantsToken) err.again = () => loadPullRequest(pr)
       throw err
     }
-  }, pullRequestFiles(pr, fetch, key))
+  }, pullRequestFiles(pr, fetch, key), false, pr)
 }
 
 const message = document.getElementById('message'), form = document.getElementById('token')
@@ -298,20 +329,20 @@ addEventListener('keydown', e => {
   // Keys in the page's own fields are theirs.
   if (errorBox.contains(e.target)) return
   if (!wasm || e.isComposing || e.altKey) return
-  const status = wasm.diffglass_status(handle), open = !!(status & PALETTE_OPEN)
-  const keys = open ? PALETTE_KEYS : status & (FIND_OPEN | FILTERING) ? FIND_KEYS : REVIEW_KEYS
+  const status = wasm.diffglass_status(handle), palette = !!(status & PALETTE_OPEN)
+  const keys = palette ? PALETTE_KEYS : status & (FIND_OPEN | FILTERING) ? FIND_KEYS : REVIEW_KEYS
   let code = CODES[e.key] ?? 0, mods = e.shiftKey ? SHIFT : 0
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
     if (e.repeat) return e.preventDefault()
     code = 107
     mods = CMD
-  } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !open && HAS_DOC_KEYS.has(e.key.toLowerCase())) {
+  } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !palette && HAS_DOC_KEYS.has(e.key.toLowerCase())) {
     // The page's own find and select all see one canvas; these work on the diff.
     if (e.key.toLowerCase() === 'a' && document.activeElement?.tagName === 'INPUT') return
     if (e.repeat) return e.preventDefault()
     code = e.key.toLowerCase().charCodeAt(0)
     mods = CMD
-  } else if (open && e.ctrlKey && !e.metaKey && (e.key === 'n' || e.key === 'p')) {
+  } else if (palette && e.ctrlKey && !e.metaKey && (e.key === 'n' || e.key === 'p')) {
     code = e.key.charCodeAt(0)
     mods = CTRL
   } else if (e.metaKey || e.ctrlKey || !keys.has(e.key)) {
