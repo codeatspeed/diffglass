@@ -1,4 +1,4 @@
-// node --test npm/test.mjs : what `npx diffglass --web` reads and who it answers. Needs git.
+// node --test npm/test.mjs : what `diffglass --web` reads and who it answers. Needs git.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'

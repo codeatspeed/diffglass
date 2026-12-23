@@ -57,7 +57,7 @@ delta, difftastic and Visual Studio Code are the versions you have installed.
 
 ## How it is measured
 
-- **Diffglass is what people install**, started through the same Node.js script as `npx diffglass`, whose own start counts.
+- **Diffglass is what people install**, started through the same Node.js script as the `diffglass` command, whose own start counts.
   It is not a special build: with `DIFFGLASS_TIMING=1` the program says when its window has drawn the diff.
 - **Viewers and printers are different things.** A viewer's time ends when its first screen of changes is there. A printer writes
   the whole diff and ends, so its time is for all of it. For a small diff a printer is done before any window can open.

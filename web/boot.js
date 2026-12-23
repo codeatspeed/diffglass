@@ -459,7 +459,7 @@ addEventListener('drop', e => {
 await import('./js/host.js')
 surface.focus({ preventScroll: true })
 
-// `npx diffglass` serves the page with a diff next to it, and says in `?diff=` what to call it.
+// The `diffglass` command serves the page with a diff next to it, and says in `?diff=` what to call it.
 const params = new URLSearchParams(location.search), local = params.get('diff')
 if (local) {
   load(local, async () => {

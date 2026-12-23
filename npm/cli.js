@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `npx diffglass`: the native window on a Mac with Apple silicon, the browser page everywhere else.
+// The `diffglass` command: the native window on a Mac with Apple silicon, the browser page everywhere else.
 // The page and the diff are served to this computer only, and nothing is uploaded.
 import { spawn } from 'node:child_process'
 import { accessSync, constants, readFileSync } from 'node:fs'
