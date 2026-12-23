@@ -1,0 +1,122 @@
+/// The changed files as a folder tree. Files keep the order of the diff, so the tree reads the way
+/// the diff scrolls; a folder with nothing but one folder in it shares its line.
+namespace bdiff.tree
+
+/// Deeper folders are written as part of the file name, which also bounds the recursion.
+priv const MAX_DEPTH: u32 = 32
+
+@derive(Copy, Eq, Show)
+pub struct Node {
+    /// The file, or the first file inside the folder.
+    pub file: u32
+    pub dir: bool
+    pub depth: u32
+    /// The name to show, as bytes of the file's path.
+    pub from: u32
+    pub to: u32
+    /// The node after everything inside.
+    pub end: u32
+    pub open: bool = true
+    pub added: u32 = 0
+    pub removed: u32 = 0
+}
+
+pub struct Tree {
+    pub nodes: Vec<Node> = []
+    /// The nodes with a line of their own, in order: all but those inside closed folders.
+    pub shown: Vec<u32> = []
+    /// For every file, its line in `shown`, or the line of the closed folder that hides it.
+    pub place: Vec<u32> = []
+}
+
+pub fn build(files: [bdiff.parser.FileEntry]) -> Tree {
+    let nodes: Vec<Node> = []
+    grow(files, 0, files.len(), 0, 0, mut nodes)
+    let t = Tree { nodes: move nodes }
+    for _f in files { t.place.push(0) }
+    t.lay_out()
+    t
+}
+
+/// Adds files `a..b`, whose paths agree up to byte `at`.
+priv fn grow(files: [bdiff.parser.FileEntry], a: u64, b: u64, at: u64, depth: u32, mut nodes: Vec<Node>) {
+    let i = a
+    while i < b {
+        let f = files[i]
+        let path: [u8] = f.path
+        let slash = std.bytes.find_byte(path, at, path.len(), '/')
+        if slash >= path.len() || depth >= MAX_DEPTH {
+            let end = nodes.len().to_u32() + 1
+            nodes.push(Node { file: i.to_u32(), dir: false, depth, from: at.to_u32(), to: path.len().to_u32(), end, added: f.added_count, removed: f.removed_count })
+            i += 1
+            continue
+        }
+        let j = i + 1
+        while j < b && agree(files[j].path, path, at, slash + 1) { j += 1 }
+        let to = slash
+        loop {
+            let next = std.bytes.find_byte(path, to + 1, path.len(), '/')
+            if next >= path.len() { break }
+            let all = true
+            for k in i + 1..j { if !agree(files[k].path, path, to, next + 1) { all = false; break } }
+            if !all { break }
+            to = next
+        }
+        let me = nodes.len()
+        nodes.push(Node { file: i.to_u32(), dir: true, depth, from: at.to_u32(), to: to.to_u32(), end: 0 })
+        grow(files, i, j, to + 1, depth + 1, mut nodes)
+        nodes[me].end = nodes.len().to_u32()
+        for k in i..j {
+            nodes[me].added += files[k].added_count
+            nodes[me].removed += files[k].removed_count
+        }
+        i = j
+    }
+}
+
+/// Whether both paths hold the same bytes `from..to`.
+priv fn agree(a: [u8], b: [u8], from: u64, to: u64) -> bool {
+    if a.len() < to || b.len() < to { return false }
+    for i in from..to { if a[i] != b[i] { return false } }
+    true
+}
+
+priv fn Tree.lay_out(mut t: Tree) {
+    t.shown.clear()
+    let i: u64 = 0
+    while i < t.nodes.len() {
+        let n = t.nodes[i]
+        let line = t.shown.len().to_u32()
+        t.shown.push(i.to_u32())
+        if !n.dir { t.place[n.file.to_u64()] = line }
+        if n.dir && !n.open {
+            for k in i + 1..n.end.to_u64() {
+                let inside = t.nodes[k]
+                if !inside.dir { t.place[inside.file.to_u64()] = line }
+            }
+            i = n.end.to_u64()
+        } else { i += 1 }
+    }
+}
+
+/// Opens or closes the folder on `line`.
+pub fn Tree.toggle(mut t: Tree, line: u64) {
+    let at = t.shown[line].to_u64()
+    t.nodes[at].open = !t.nodes[at].open
+    t.lay_out()
+}
+
+pub fn Tree.set_all(mut t: Tree, open: bool) {
+    for i in 0..t.nodes.len() { if t.nodes[i].dir { t.nodes[i].open = open } }
+    t.lay_out()
+}
+
+pub fn Tree.has_folders(t: Tree) -> bool {
+    for n in t.nodes { if n.dir { return true } }
+    false
+}
+
+pub fn Tree.any_open(t: Tree) -> bool {
+    for n in t.nodes { if n.dir && n.open { return true } }
+    false
+}

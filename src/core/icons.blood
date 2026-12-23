@@ -1,0 +1,63 @@
+/// The little tile in front of a file name: a color for the language and a letter or two.
+namespace bdiff.icons
+
+@derive(Eq, Show)
+pub struct Icon { pub label: str, pub color: u32 }
+
+priv const PLAIN: u32 = 0x8A93A3
+
+/// The icon for `path`, by name first and then by extension.
+pub fn of(path: str) -> Icon {
+    let b: [u8] = path
+    let from = match std.bytes.rfind_byte(path, '/') { .Some(at) => at + 1, .None => 0u64 }
+    let name = lower(b[from..b.len()])
+    if name.starts_with("dockerfile") || name.ends_with(".dockerfile") { return Icon { label: "Dk", color: 0x4AA3E8 } }
+    if name.starts_with("license") || name.starts_with("copying") { return Icon { label: "§", color: 0xD9B44A } }
+    if name.starts_with(".git") { return Icon { label: "Gi", color: 0xE8694A } }
+    if name.ends_with(".lock") || name.ends_with("-lock.json") || name.ends_with("-lock.yaml") || name == "go.sum" { return Icon { label: "Lk", color: PLAIN } }
+    if name == "makefile" || name == "cmakelists.txt" { return Icon { label: "Mk", color: 0xB08968 } }
+    let ext = match std.bytes.rfind_byte(name, '.') { .Some(at) => name[at + 1..name.len()].clone(), .None => "" }
+    match ext {
+        "rs" => Icon { label: "Rs", color: 0xF0A060 }
+        "js" | "mjs" | "cjs" => Icon { label: "JS", color: 0xE8D44D }
+        "ts" | "mts" | "cts" => Icon { label: "TS", color: 0x5B9BE6 }
+        "jsx" | "tsx" => Icon { label: "Rx", color: 0x5CCBE8 }
+        "py" | "pyi" => Icon { label: "Py", color: 0x6FA8DC }
+        "go" => Icon { label: "Go", color: 0x56C5DC }
+        "rb" => Icon { label: "Rb", color: 0xE0605A }
+        "java" => Icon { label: "Ja", color: 0xE8925A }
+        "kt" | "kts" => Icon { label: "Kt", color: 0xB48AF0 }
+        "swift" => Icon { label: "Sw", color: 0xF0805A }
+        "c" | "h" => Icon { label: "C", color: 0x7FA6E0 }
+        "cc" | "cpp" | "cxx" | "hpp" | "hh" => Icon { label: "C+", color: 0x7F95E8 }
+        "m" | "mm" => Icon { label: "Ob", color: 0x7FA6E0 }
+        "cs" => Icon { label: "C#", color: 0x9BCB6B }
+        "php" => Icon { label: "Ph", color: 0x9A9BE0 }
+        "zig" => Icon { label: "Zg", color: 0xF0B050 }
+        "blood" => Icon { label: "Bl", color: 0xE5484D }
+        "sh" | "bash" | "zsh" | "fish" => Icon { label: "$$", color: 0x7FCB8A }
+        "html" | "htm" => Icon { label: "<>", color: 0xE87B52 }
+        "vue" | "svelte" => Icon { label: "Vu", color: 0x5CC896 }
+        "css" | "scss" | "sass" | "less" => Icon { label: "#", color: 0xC48AF0 }
+        "json" | "jsonc" | "json5" => Icon { label: "{}", color: 0xE0C060 }
+        "yml" | "yaml" => Icon { label: "Ym", color: 0xD9748A }
+        "toml" | "ini" | "cfg" | "conf" => Icon { label: "=", color: 0xB0A08A }
+        "md" | "mdx" | "markdown" | "rst" => Icon { label: "M↓", color: 0x8AB8E8 }
+        "sql" => Icon { label: "Sq", color: 0xE0A0B0 }
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" => Icon { label: "◐", color: 0x6BCBA8 }
+        "pdf" => Icon { label: "Pd", color: 0xE0605A }
+        "csv" | "tsv" => Icon { label: "⊞", color: 0x6BCB7A }
+        _ => Icon { label: "≡", color: PLAIN }
+    }
+}
+
+priv fn lower(b: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in b { out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c }) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+test "icons go by name, then by extension" {
+    assert of("src/main.RS").label == "Rs" && of("a.b/Dockerfile").label == "Dk" && of("Cargo.lock").label == "Lk"
+    assert of("package-lock.json").label == "Lk" && of("x.json").label == "{}" && of("a.rs/plain") == of("") && of("noext.") == of("")
+}

@@ -5,8 +5,11 @@ namespace bdiff.state
 pub const ROW_H: f64 = 20.0
 pub const TOP_H: f32 = 44.0
 pub const SIDE_W: f32 = 288.0
-pub const SIDE_ROW_H: f32 = 28.0
+pub const SIDE_ROW_H: f32 = 24.0
 pub const SIDE_PAD: f32 = 8.0
+/// The panel of totals under the file tree: its title, and with its lines.
+pub const STATS_TITLE_H: f32 = 36.0
+pub const STATS_H: f32 = 172.0
 pub const PALETTE_LIMIT: u64 = 10
 pub const PALETTE_ROW_H: f32 = 32.0
 /// Rows drawn past the viewport's bottom edge.
@@ -16,6 +19,8 @@ pub const OVERSCAN: u64 = 4
 /// instead of a blur across 40,000 rows, and highlights only rows somebody can see.
 pub const GLIDE_VIEWS: f64 = 12.0
 priv const SPRING: motion.Spring = motion.REFLOW.enter
+/// Eases the page over one notch of a mouse wheel.
+priv const NOTCH: motion.Spring = motion.Spring { duration: 0.16, bounce: 0.0 }
 /// A frame after a stall (hidden tab, debugger) advances the springs by no more than this.
 priv const MAX_DT_NS: u64 = 50_000_000
 
@@ -48,8 +53,13 @@ pub enum Msg {
     /// One display frame; the hosts send it only while `State.moving`.
     Frame { now_ns: u64 }
     Wheel { dx: f32, dy: f32 }
+    /// One or more notches of a mouse wheel, which has no in-between steps of its own.
+    Notch { dy: f32 }
     SideWheel { dy: f32 }
     SideClick { y: f32 }
+    /// Closes every folder, or opens them all when none is open.
+    FoldAll
+    ToggleStats
     /// Scrollbar press or drag at `y` points from the top of the track.
     ThumbDown { y: f32 }
     ThumbMove { y: f32 }
@@ -119,6 +129,10 @@ pub struct State {
     /// What is left of a jump: starts at the old offset from the target and springs to 0.
     /// Springing the difference keeps `f32` exact near the target in million-point documents.
     pub glide: motion.Value = motion.rest(0.0)
+    /// `glide` came from a wheel, not from a jump.
+    priv notched: bool = false
+    pub tree: bdiff.tree.Tree = bdiff.tree.Tree {}
+    pub stats_open: bool = true
     pub side_scroll: f32 = 0.0
     /// The sidebar's active-file indicator, in list points.
     pub marker: motion.Value = motion.rest(0.0)
@@ -219,16 +233,21 @@ pub fn State.thumb(s: State) -> (f32, f32) {
     (top, h)
 }
 
-/// The sidebar files on screen, `first..last`.
+/// The height of the totals. A low window keeps the room for files.
+pub fn State.stats_h(s: State) -> f32 { if s.stats_open && s.view_h() >= 2.5 * STATS_H { STATS_H } else { STATS_TITLE_H } }
+/// The height of the file tree.
+pub fn State.side_h(s: State) -> f32 { std.num.max(s.view_h() - s.stats_h(), 0.0) }
+
+/// The tree lines on screen, `first..last`.
 pub fn State.side_window(s: State) -> (u64, u64) {
-    let n = s.doc.files.len()
+    let n = s.tree.shown.len()
     let first = (std.num.max(s.side_scroll - SIDE_PAD, 0.0) / SIDE_ROW_H).to_u64()
-    let count = std.f32.ceil(s.view_h() / SIDE_ROW_H).to_u64() + 1
+    let count = std.f32.ceil(s.side_h() / SIDE_ROW_H).to_u64() + 1
     (std.num.min(first, n), std.num.min(first + count, n))
 }
 
 priv fn side_max(s: State) -> f32 {
-    std.num.max(s.doc.files.len().to_f32() * SIDE_ROW_H + 2.0 * SIDE_PAD - s.view_h(), 0.0)
+    std.num.max(s.tree.shown.len().to_f32() * SIDE_ROW_H + 2.0 * SIDE_PAD - s.side_h(), 0.0)
 }
 
 /// Replaces the document. `text` moves in and is never copied.
@@ -244,8 +263,9 @@ pub fn State.load(mut s: State, move text: str) {
     s.scroll_x = 0.0
     s.side_scroll = 0.0
     s.glide = motion.rest(0.0)
-    s.marker = motion.rest(0.0)
     s.active = 0
+    s.tree = bdiff.tree.build(s.doc.files)
+    s.marker = motion.rest(marker_y(s))
     s.last_ns = 0
     s.dragging = false
     s.drag_over = false
@@ -302,10 +322,41 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if dx != 0.0 { s.scroll_x = std.num.clamp(s.scroll_x + dx, 0.0, scroll_x_max(s)) }
             if dy != 0.0 { scroll_to(mut s, s.scroll_y() + dy.to_f64()) }
         }
+        .Notch { dy } => {
+            let from = s.scroll_y()
+            // Notches add up from where the page is headed, unless that is the end of a jump.
+            let base = if s.notched { s.scroll } else { from }
+            let speed = if s.notched { s.glide.v } else { 0.0 }
+            scroll_to(mut s, base + dy.to_f64())
+            if !s.reduced {
+                let reach = s.view_h().to_f64() * GLIDE_VIEWS
+                s.glide.x = std.num.clamp(from - s.scroll, 0.0 - reach, reach).to_f32()
+                s.glide.v = speed
+                s.notched = true
+            }
+        }
         .SideWheel { dy } => s.side_scroll = std.num.clamp(s.side_scroll + dy, 0.0, side_max(s))
         .SideClick { y } => {
             let at = y + s.side_scroll - SIDE_PAD
-            if at >= 0.0 { jump(mut s, (at / SIDE_ROW_H).to_u64()) }
+            let line = if at >= 0.0 { (at / SIDE_ROW_H).to_u64() } else { s.tree.shown.len() }
+            if y < s.side_h() && line < s.tree.shown.len() {
+                let n = s.tree.nodes[s.tree.shown[line].to_u64()]
+                if n.dir {
+                    s.tree.toggle(line)
+                    refold(mut s)
+                } else { jump(mut s, n.file.to_u64()) }
+            }
+        }
+        .FoldAll => {
+            let open = !s.tree.any_open()
+            s.tree.set_all(open)
+            refold(mut s)
+            show_marker(mut s)
+            cmds.focus(ui.Id.none())
+        }
+        .ToggleStats => {
+            s.stats_open = !s.stats_open
+            s.side_scroll = std.num.min(s.side_scroll, side_max(s))
         }
         .ThumbDown { y } => {
             let (top, h) = s.thumb()
@@ -718,6 +769,7 @@ priv fn toggle_split(mut s: State) {
 priv fn scroll_to(mut s: State, y: f64) {
     s.scroll = std.num.clamp(y, 0.0, s.max_scroll())
     s.glide = motion.rest(0.0)
+    s.notched = false
     // After scrolling away, `n` and `p` go on from what is on screen.
     s.change = Rows {}
     let (first, _) = s.window()
@@ -735,6 +787,7 @@ priv fn jump(mut s: State, f: u64) {
     if f >= s.doc.files.len() { return }
     let from = s.scroll_y()
     s.change = Rows {}
+    s.notched = false
     s.scroll = std.num.clamp(file_line(s, f).to_f64() * ROW_H, 0.0, s.max_scroll())
     let reach = s.view_h().to_f64() * GLIDE_VIEWS
     s.glide.x = std.num.clamp(from - s.scroll, 0.0 - reach, reach).to_f32()
@@ -745,19 +798,35 @@ priv fn jump(mut s: State, f: u64) {
 priv fn activate(mut s: State, f: u64) {
     if f == s.active { return }
     s.active = f
-    let y = f.to_f32() * SIDE_ROW_H
+    let y = marker_y(s)
     motion.retarget(mut s.marker, y)
     if s.reduced { s.marker = motion.rest(y) }
-    // Keep the active file in the list's view; the list itself does not animate.
-    let low = y + SIDE_ROW_H + 2.0 * SIDE_PAD - s.view_h()
+    show_marker(mut s)
+}
+
+/// The active file's line in the tree, or its closed folder's, in list points.
+priv fn marker_y(s: State) -> f32 {
+    if s.active < s.tree.place.len() { s.tree.place[s.active].to_f32() * SIDE_ROW_H } else { 0.0 }
+}
+
+/// Keeps the active file in the list's view; the list itself does not animate.
+priv fn show_marker(mut s: State) {
+    let y = marker_y(s)
+    let low = y + SIDE_ROW_H + 2.0 * SIDE_PAD - s.side_h()
     s.side_scroll = std.num.clamp(std.num.min(std.num.max(s.side_scroll, low), y), 0.0, side_max(s))
+}
+
+/// After folders opened or closed: the indicator moves with its line, which did not travel.
+priv fn refold(mut s: State) {
+    s.marker = motion.rest(marker_y(s))
+    s.side_scroll = std.num.min(s.side_scroll, side_max(s))
 }
 
 priv fn frame(mut s: State, now_ns: u64) {
     // The first frame of a motion has no predecessor; one 120 Hz frame stands in for it.
     let dt = if s.last_ns == 0 || now_ns <= s.last_ns { 8_333_333u64 } else { std.num.min(now_ns - s.last_ns, MAX_DT_NS) }
     let secs = dt.to_f32() / 1000000000.0
-    let a = motion.advance(mut s.glide, SPRING, secs, 0.25)
+    let a = motion.advance(mut s.glide, if s.notched { NOTCH } else { SPRING }, secs, 0.25)
     let b = motion.advance(mut s.marker, SPRING, secs, 0.25)
     search_on(mut s)
     if s.pull != 0.0 {
@@ -769,6 +838,7 @@ priv fn frame(mut s: State, now_ns: u64) {
         select_to(mut s, s.pull_col, y)
         s.pull = if s.scroll_y() <= 0.0 && pull < 0.0 || s.scroll_y() >= s.max_scroll() && pull > 0.0 { 0.0 } else { pull }
     }
+    if !motion.moving(s.glide) { s.notched = false }
     s.last_ns = if a || b || s.moving() { now_ns } else { 0 }
 }
 

@@ -1,0 +1,56 @@
+namespace bdiff.tree
+
+priv fn of(paths: [str]) -> Tree {
+    let files: Vec<bdiff.parser.FileEntry> = []
+    for p in paths { files.push(bdiff.parser.FileEntry { path: p.clone(), added_count: 2, removed_count: 1 }) }
+    build(files)
+}
+
+/// The lines on screen, two spaces a level, folders with a slash.
+priv fn drawn(t: Tree, paths: [str]) -> str {
+    let out = std.bytes.Bytes.new()
+    for at in t.shown {
+        let n = t.nodes[at.to_u64()]
+        for _i in 0..n.depth { out.push_str("  ") }
+        out.push_str(paths[n.file.to_u64()][n.from.to_u64()..n.to.to_u64()])
+        out.push_str(if n.dir { "/\n" } else { "\n" })
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+test "files stand under their folders in diff order" {
+    let p: [str] = ["Cargo.lock", "cli/Cargo.toml", "cli/ast/hook.rs", "cli/cache.rs", "core/a/b/x.rs", "core/a/b/y.rs", "z"]
+    let t = of(p)
+    assert drawn(t, p) == "Cargo.lock\ncli/\n  Cargo.toml\n  ast/\n    hook.rs\n  cache.rs\ncore/a/b/\n  x.rs\n  y.rs\nz\n"
+    assert t.nodes[1].added == 6 && t.nodes[1].removed == 3
+    for f in 0..p.len() { assert t.nodes[t.shown[t.place[f].to_u64()].to_u64()].file.to_u64() == f }
+}
+
+test "a closed folder hides its files and stands in for them" {
+    let p: [str] = ["a/b/1", "a/c/2", "a/c/3", "d"]
+    let t = of(p)
+    t.toggle(3)
+    assert drawn(t, p) == "a/\n  b/\n    1\n  c/\nd\n"
+    assert t.place[1] == 3 && t.place[2] == 3 && t.place[3] == 4
+    t.set_all(false)
+    assert drawn(t, p) == "a/\nd\n" && t.place[0] == 0 && !t.any_open()
+    t.set_all(true)
+    assert t.shown.len() == t.nodes.len() && t.any_open()
+}
+
+test "folders that only share a beginning stay apart" {
+    let p: [str] = ["src/a", "src2/a", "srcs"]
+    assert drawn(of(p), p) == "src/\n  a\nsrc2/\n  a\nsrcs\n"
+}
+
+test "odd paths and endless folders do no harm" {
+    let deep = std.bytes.Bytes.new()
+    for _i in 0..5000u64 { deep.push_str("a/") }
+    let long = std.text.from_utf8_lossy(deep.view_of())
+    let paths: Vec<str> = ["", "/", "a//b", long.clone()]
+    // Each path branches off one folder further down.
+    for i in 0..100u64 { paths.push("${long[0..i * 2]}b") }
+    let t = of(paths)
+    assert t.place.len() == 104
+    assert !of([]).has_folders()
+}

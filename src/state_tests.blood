@@ -67,7 +67,7 @@ test "j springs to the next file and lands exactly on its header" {
     let frames = settle(mut s)
     assert frames > 0 && frames < 240
     assert s.scroll_y() == target
-    assert s.marker.x == SIDE_ROW_H
+    assert s.marker.x == s.tree.place[1].to_f32() * SIDE_ROW_H
     let (first, _) = s.window()
     assert s.doc.rows[first].kind == .FileHeader
 
@@ -105,7 +105,7 @@ test "a far jump is shortened to a few viewports and stays exact" {
     let s = loaded(4000, 20)
     send(mut s, .Bottom)
     let _ = settle(mut s)
-    send(mut s, .SideClick { y: SIDE_PAD + 1.0 - s.side_scroll })
+    send(mut s, .SideClick { y: SIDE_PAD + s.tree.place[0].to_f32() * SIDE_ROW_H + 1.0 - s.side_scroll })
     assert s.active == 0
     assert s.scroll_y() <= s.view_h().to_f64() * GLIDE_VIEWS && s.scroll_y() > 0.0
     let _ = settle(mut s)
@@ -118,9 +118,10 @@ test "scrolling moves the active file and keeps it visible in the sidebar" {
     send(mut s, .Wheel { dx: 0.0, dy: (row * ROW_H + 5.0).to_f32() })
     assert s.active == 70
     let (first, last) = s.side_window()
-    assert first <= 70 && 70 < last
+    let line = s.tree.place[70].to_u64()
+    assert first <= line && line < last
     let _ = settle(mut s)
-    assert s.marker.x == 70.0 * SIDE_ROW_H
+    assert s.marker.x == line.to_f32() * SIDE_ROW_H
 }
 
 test "reduced motion lands at once" {
@@ -465,4 +466,81 @@ test "dragging moves the swipe and stops at the edges" {
     send(mut s, .PictureUp)
     send(mut s, .PictureMove { x: mid })
     assert s.picture_mix == 0.0
+}
+
+test "a wheel notch glides, and notches add up" {
+    let s = loaded(4000, 20)
+    send(mut s, .Notch { dy: 100.0 })
+    assert s.scroll == 100.0 && s.scroll_y() == 0.0 && s.moving()
+    let last = 0.0f64
+    for i in 0..4u64 {
+        send(mut s, .Frame { now_ns: 1_000_000_000 + i * 8_333_333 })
+        assert s.scroll_y() > last && s.scroll_y() < 100.0
+        last = s.scroll_y()
+    }
+    let speed = s.glide.v
+    send(mut s, .Notch { dy: 100.0 })
+    // No jolt: same place, same speed, a further goal.
+    assert s.scroll == 200.0 && (s.scroll_y() - last).abs() < 0.01 && s.glide.v == speed
+    assert settle(mut s) < 90 && s.scroll_y() == 200.0
+    send(mut s, .Notch { dy: -900.0 })
+    let _ = settle(mut s)
+    assert s.scroll_y() == 0.0
+}
+
+test "a trackpad and reduced motion never glide" {
+    let s = loaded(4000, 1)
+    send(mut s, .Notch { dy: 100.0 })
+    send(mut s, .Wheel { dx: 0.0, dy: 3.0 })
+    assert s.scroll_y() == 3.0 && !motion.moving(s.glide)
+    s.reduced = true
+    send(mut s, .Notch { dy: 100.0 })
+    assert s.scroll_y() == 103.0 && !motion.moving(s.glide)
+}
+
+test "a notch during a jump goes on from what is on screen" {
+    let s = loaded(4000, 20)
+    send(mut s, .NextFile)
+    for i in 0..5u64 { send(mut s, .Frame { now_ns: 1_000_000_000 + i * 8_333_333 }) }
+    let y = s.scroll_y()
+    send(mut s, .Notch { dy: 40.0 })
+    assert (s.scroll_y() - y).abs() < 0.01 && (s.scroll - y - 40.0).abs() < 0.01
+}
+
+priv fn forest() -> State {
+    let s = State.new(.Web)
+    s.load("--- a/a/one\n+++ b/a/one\n@@ -1 +1 @@\n-x\n+y\n--- a/a/two\n+++ b/a/two\n@@ -1 +1 @@\n-x\n+y\n--- a/z\n+++ b/z\n@@ -1 +1 @@\n-x\n+y\n")
+    s
+}
+
+priv fn click_line(mut s: State, line: u64) { send(mut s, .SideClick { y: SIDE_PAD + line.to_f32() * SIDE_ROW_H + 3.0 }) }
+
+test "clicking the tree folds folders and opens files" {
+    let s = forest()
+    // a/, one, two, z
+    assert s.tree.shown.len() == 4 && s.marker.x == SIDE_ROW_H
+    click_line(mut s, 0)
+    assert s.tree.shown.len() == 2 && s.active == 0 && s.marker.x == 0.0 && !s.moving()
+    click_line(mut s, 1)
+    assert s.active == 2
+    click_line(mut s, 7)
+    send(mut s, .FoldAll)
+    assert s.tree.shown.len() == 4
+    send(mut s, .FoldAll)
+    assert s.tree.shown.len() == 2
+    // Files in a closed folder are still a step away.
+    send(mut s, .PrevFile)
+    let _ = settle(mut s)
+    assert s.active == 1 && s.marker.x == 0.0
+}
+
+test "the totals fold away and never crowd out the files" {
+    let s = forest()
+    s.vh = 800.0
+    let h = s.side_h()
+    send(mut s, .ToggleStats)
+    assert s.side_h() == h + STATS_H - STATS_TITLE_H
+    send(mut s, .ToggleStats)
+    s.vh = 300.0
+    assert s.stats_h() == STATS_TITLE_H
 }

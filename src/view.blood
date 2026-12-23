@@ -141,22 +141,33 @@ priv fn sidebar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
     let w = bdiff.state.SIDE_W
     let st = v.style(ui.Style { bg: .Some(ink(PANEL)), clip_children: true, pad: ui.Insets.zero() })
     v.col("side", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: st }) { mut v =>
-        v.stack("side_head", ui.Box { w: .Fill, h: .Fixed { pt: bdiff.state.TOP_H } }) { mut v =>
-            text(mut v, "Files", side_title_x(s.os), 0.0, 80.0, bdiff.state.TOP_H, TEXT, sans(13.0, ui.FACE_SEMIBOLD))
-            text(mut v, count(s.doc.files.len()), w - 96.0, 0.0, 80.0, bdiff.state.TOP_H, FAINT, mono_right(11.0))
-            rect(mut v, 0.0, bdiff.state.TOP_H - 1.0, w, 1.0, ink(LINE), 0.0)
+        v.row("side_head", ui.Box { w: .Fill, h: .Fixed { pt: bdiff.state.TOP_H } }) { mut v =>
+            v.stack("side_title", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                text(mut v, "Files", side_title_x(s.os), 0.0, 80.0, bdiff.state.TOP_H, TEXT, sans(13.0, ui.FACE_SEMIBOLD))
+            }
+            if s.tree.has_folders() {
+                let btn = v.style(ui.Style {
+                    bg: .Some(ink(PANEL)), hover_bg: .Some(ink(RAISED)), color: .Some(ink(MUTED)), hover_color: .Some(ink(TEXT)), radius: 6.0
+                    font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
+                })
+                v.col("fold_box", ui.Box { w: .Fixed { pt: 96.0 }, h: .Fill, pad: ui.Insets { right: 8.0, top: 10.0, bottom: 10.0 } }) { mut v =>
+                    v.button_box("fold", if s.tree.any_open() { "Collapse all" } else { "Expand all" }, .Fill, .Fill, btn, .FoldAll)
+                }
+            }
         }
-        v.stack("files", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.stack("files", ui.Box { w: .Fill, h: .Fixed { pt: s.side_h() }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let row_h = bdiff.state.SIDE_ROW_H
             let top = bdiff.state.SIDE_PAD - s.side_scroll
             // The sprung indicator: one pill that slides between rows.
             rect(mut v, 8.0, top + s.marker.x, w - 16.0, row_h, ui.Color.from_rgb(BLUE, 0.16), 6.0)
-            rect(mut v, 8.0, top + s.marker.x + 6.0, 3.0, row_h - 12.0, ink(BLUE), 1.5)
+            rect(mut v, 8.0, top + s.marker.x + 5.0, 3.0, row_h - 10.0, ink(BLUE), 1.5)
             let (first, last) = s.side_window()
             for i in first..last {
-                let y = top + i.to_f32() * row_h
-                file_line(mut v, s.doc.files[i], i == s.active, y, w)
+                let n = s.tree.nodes[s.tree.shown[i].to_u64()]
+                tree_line(mut v, s.doc.files[n.file.to_u64()], n, s.tree.place[s.active].to_u64() == i, top + i.to_f32() * row_h, w)
             }
+            if top < 0.0 { rect(mut v, 0.0, 0.0, w, 1.0, ink(LINE), 0.0) }
+            rect(mut v, w - 1.0, 0.0, 1.0, s.side_h(), ink(LINE), 0.0)
         }
         v.on_input { move e =>
             match e.kind {
@@ -165,25 +176,97 @@ priv fn sidebar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
                 _ => .Pass
             }
         }
+        stats(s, mut v)
     }
 }
 
-priv fn file_line(mut v: ui.View<bdiff.state.Msg>, f: bdiff.parser.FileEntry, active: bool, y: f32, w: f32) {
+/// A folder or a file of the tree.
+priv fn tree_line(mut v: ui.View<bdiff.state.Msg>, f: bdiff.parser.FileEntry, n: bdiff.tree.Node, active: bool, y: f32, w: f32) {
     let h = bdiff.state.SIDE_ROW_H
-    let (tag, tint) = badge(f.status)
-    text(mut v, tag, 20.0, y, 12.0, h, tint, mono(11.0))
-    let plus = "+${f.added_count}"
-    let minus = "-${f.removed_count}"
-    // Counts are right-aligned in two columns; the name takes what is left.
-    let minus_w = std.num.max(minus.len(), 3u64).to_f32() * 6.7
-    let plus_w = std.num.max(plus.len(), 3u64).to_f32() * 6.7
+    let x = 18.0 + std.num.min(n.depth, 8u32).to_f32() * 14.0
+    let name = f.path[n.from.to_u64()..n.to.to_u64()]
+    // Guides tie a file to its folder.
+    for d in 0..std.num.min(n.depth, 8u32) { rect(mut v, 25.0 + d.to_f32() * 14.0, y, 1.0, h, ink(LINE), 0.0) }
     let right = w - 18.0
-    if f.removed_count > 0 { text(mut v, minus, right - minus_w, y, minus_w, h, RED, mono_right(11.0)) }
-    if f.added_count > 0 { text(mut v, plus, right - minus_w - 6.0 - plus_w, y, plus_w, h, GREEN, mono_right(11.0)) }
-    let room = right - minus_w - plus_w - 14.0 - 36.0
-    let name = base_name(f.path)
-    let fit: view str = fit_end(name, (room / 7.0).to_u64())
-    text(mut v, fit, 36.0, y, room, h, if active { TEXT } else { 0xAEB6C4 }, sans(12.5, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+    let (tag, tint) = badge(f.status)
+    let name_x = x + 22.0
+    if !n.dir && f.status != .Modified {
+        text(mut v, tag, right - 9.0, y, 12.0, h, tint, mono(11.0))
+        right -= 16.0
+    }
+    // Counts stand at the right and give way to a long name. An open folder's are inside it.
+    let plus = "+${n.added}"
+    let minus = "-${n.removed}"
+    let need = name.len().to_f32() * 6.6
+    if !(n.dir && n.open) && n.added + n.removed > 0 {
+        let minus_w = if n.removed > 0 { minus.len().to_f32() * 6.4 + 1.0 } else { 0.0 }
+        let plus_w = if n.added > 0 { plus.len().to_f32() * 6.4 + 1.0 } else { 0.0 }
+        let took = minus_w + plus_w + (if minus_w > 0.0 && plus_w > 0.0 { 5.0 } else { 0.0 })
+        if right - took - 8.0 - name_x >= std.num.min(need, 96.0) {
+            if n.removed > 0 { text(mut v, minus, right - minus_w, y, minus_w, h, ui_dim(RED), mono_right(10.5)) }
+            if n.added > 0 { text(mut v, plus, right - took, y, plus_w, h, ui_dim(GREEN), mono_right(10.5)) }
+            right -= took + 8.0
+        }
+    }
+    let room = right - name_x
+    let color = match f.status { _ if n.dir => 0xC4CBD8, .Added => GREEN, .Deleted => RED, _ => if active { TEXT } else { 0xAEB6C4 } }
+    if n.dir {
+        text(mut v, if n.open { "▾" } else { "▸" }, x, y, 16.0, h, MUTED, ui.Font.aligned(15.0, ui.FACE_REGULAR, .Center))
+    } else {
+        let icon = bdiff.icons.of(f.path)
+        rect(mut v, x, y + 4.0, 16.0, 16.0, ui.Color.from_rgb(icon.color, 0.20), 4.0)
+        text(mut v, icon.label, x - 2.0, y + 4.0, 20.0, 16.0, icon.color, ui.Font.aligned(8.5, ui.FACE_SEMIBOLD, .Center))
+    }
+    let cells = (std.num.max(room, 0.0) / 6.6).to_u64()
+    let font = sans(12.5, if active || n.dir { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+    if name.len() <= cells || cells < 2 { text(mut v, name, name_x, y, room, h, color, font) } else { text(mut v, "${fit_end(name, cells - 1)}…", name_x, y, room + 6.0, h, color, font) }
+}
+
+/// A tint for numbers that should not shout.
+priv fn ui_dim(rgb: u32) -> u32 {
+    let out: u32 = 0
+    for shift in [16u32, 8, 0] { out |= (((rgb >> shift) & 255) * 3 + ((PANEL >> shift) & 255)) / 4 << shift }
+    out
+}
+
+/// Totals of the whole diff under the tree. A click on the title folds them away.
+priv fn stats(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+    let w = bdiff.state.SIDE_W
+    let title = bdiff.state.STATS_TITLE_H
+    v.stack("diff_stats", ui.Box { w: .Fill, h: .Fixed { pt: s.stats_h() }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let open = s.stats_h() > title
+        rect(mut v, 0.0, 0.0, w, 1.0, ink(LINE), 0.0)
+        rect(mut v, w - 1.0, 0.0, 1.0, s.stats_h(), ink(LINE), 0.0)
+        text(mut v, if open { "▾" } else { "▸" }, 18.0, 0.0, 16.0, title, MUTED, ui.Font.aligned(15.0, ui.FACE_REGULAR, .Center))
+        text(mut v, "Diff stats", 40.0, 0.0, 120.0, title, TEXT, sans(12.5, ui.FACE_MEDIUM))
+        // How much was added against how much was removed.
+        let all = s.doc.added + s.doc.removed
+        let bar: f32 = 64.0
+        if all > 0 {
+            let plus = std.num.clamp((s.doc.added.to_f64() / all.to_f64()).to_f32() * bar, 0.0, bar)
+            if plus < bar { rect(mut v, w - 18.0 - bar + plus, title / 2.0 - 2.0, bar - plus, 4.0, ink(RED), 2.0) }
+            if plus > 0.0 { rect(mut v, w - 18.0 - bar, title / 2.0 - 2.0, plus, 4.0, ink(GREEN), 2.0) }
+        }
+        if open {
+            let lines: [(str, str, u32); 5] = [
+                ("Files", count(s.doc.files.len()), 0xAEB6C4), ("Additions", "+${count(s.doc.added)}", GREEN), ("Deletions", "-${count(s.doc.removed)}", RED)
+                ("Lines", count(s.doc.rows.len()), 0xAEB6C4), ("Parsed in", if s.parse_us > 0 { "${millis(s.parse_us)} ms" } else { "…" }, 0xAEB6C4)
+            ]
+            for i in 0..lines.len() {
+                let (name, value, color) = lines[i]
+                let y = title + i.to_f32() * 26.0
+                rect(mut v, 40.0, y, w - 58.0, 1.0, ink(LINE), 0.0)
+                text(mut v, name, 40.0, y, 100.0, 26.0, MUTED, sans(12.0, ui.FACE_REGULAR))
+                text(mut v, value, w - 138.0, y, 120.0, 26.0, color, mono_right(11.5))
+            }
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Down { .. } => if e.y < bdiff.state.STATS_TITLE_H { .Send(.ToggleStats) } else { .Pass }
+            _ => .Pass
+        }
+    }
 }
 
 priv fn badge(st: bdiff.parser.FileStatus) -> (str, u32) {
@@ -220,16 +303,15 @@ priv fn top_bar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
             let f = s.doc.files[s.active]
             let room = w - FIND_W - SPLIT_W - SEARCH_W
             let x = room - 8.0
-            if s.parse_us > 0 && room > 540.0 {
-                text(mut v, "parsed in ${millis(s.parse_us)} ms", x - 130.0, 0.0, 130.0, h, FAINT, mono_right(11.0))
-                x -= 142.0
+            // The open file's own counts; the whole diff's are under the file tree.
+            if f.removed_count > 0 {
+                text(mut v, "-${count(f.removed_count.to_u64())}", x - 56.0, 0.0, 56.0, h, RED, mono_right(12.0))
+                x -= 60.0
             }
-            text(mut v, "${count(s.doc.rows.len())} rows", x - 92.0, 0.0, 92.0, h, MUTED, mono_right(11.0))
-            x -= 98.0
-            text(mut v, "-${count(s.doc.removed)}", x - 62.0, 0.0, 62.0, h, RED, mono_right(12.0))
-            x -= 62.0
-            text(mut v, "+${count(s.doc.added)}", x - 66.0, 0.0, 66.0, h, GREEN, mono_right(12.0))
-            x -= 78.0
+            if f.added_count > 0 {
+                text(mut v, "+${count(f.added_count.to_u64())}", x - 56.0, 0.0, 56.0, h, GREEN, mono_right(12.0))
+                x -= 64.0
+            }
             // The path keeps its end, which names the file, when it does not fit.
             let cells = (std.num.max(x - 20.0, 0.0) / 7.9).to_u64()
             text(mut v, fit_start(f.path, cells), 20.0, 0.0, x - 20.0, h, TEXT, mono(12.5))
@@ -526,7 +608,8 @@ priv fn scrollbar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
 
 priv fn wheel(e: ui.InputEvent) -> ui.Reply<bdiff.state.Msg> {
     match e.kind {
-        .Wheel { dx, dy, .. } => .Send(.Wheel { dx, dy })
+        // A trackpad reports every step of the finger; a wheel jumps by notches, which `state` eases.
+        .Wheel { dx, dy, precise } => .Send(if precise || dy == 0.0 { .Wheel { dx, dy } } else { .Notch { dy } })
         _ => .Pass
     }
 }

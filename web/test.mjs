@@ -38,12 +38,14 @@ function open(width = 1200, height = 800) {
       assert.equal(w.step_surface(h, now, kind, 0, a, b, header, HEADER_WORDS), 1)
       const v = new DataView(w.memory.buffer, header, HEADER_BYTES)
       const n = v.getUint32(HEADER.textBytes, true)
+      // Taken before the next allocation, which may move the memory.
+      const runs = v.getUint32(HEADER.runs, true), focus = v.getBigUint64(HEADER.focus, true)
+      const wakeup = decodeWakeup(v.getUint32(HEADER.flags, true), v.getBigUint64(HEADER.deadlineNs, true))
       const at = w.blood_alloc(Math.max(n, 1), 16)
       w.read_surface_text(h, at, n)
       const text = Buffer.from(w.memory.buffer, at, n).toString()
       w.blood_free(at, Math.max(n, 1))
-      const wakeup = decodeWakeup(v.getUint32(HEADER.flags, true), v.getBigUint64(HEADER.deadlineNs, true))
-      return { text, runs: v.getUint32(HEADER.runs, true), focus: v.getBigUint64(HEADER.focus, true), moving: wakeup.kind === 'now' }
+      return { text, runs, focus, moving: wakeup.kind === 'now' }
     },
     /// The text runs of the last frame, as `{ x, height, size, align }`.
     runs(n) {
@@ -141,7 +143,7 @@ test('50,000 rows: j springs to the next file, and a frame holds only what is on
   w.bdiff_stage_stress(p.h)
   assert.equal(w.bdiff_parse(p.h), 50_000)
   const first = p.step()
-  assert.match(first.text, /50,000 rows/)
+  assert.match(first.text, /Lines50,000/)
   assert.ok(first.runs < 1000, `${first.runs} runs`)
   p.key('j')
   const frames = p.settle()
