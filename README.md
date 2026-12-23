@@ -22,7 +22,10 @@ python3 -m http.server 8000 --bind 127.0.0.1 -d dist
 ```
 
 Open `http://localhost:8000` and drop a `.patch` file on the page. Building needs `clang` and
-`wasm-ld` 19 or newer, and compiler-rt's wasm32 builtins (see [REPRO.md](REPRO.md), 2).
+`wasm-ld` 19 or newer, and compiler-rt's wasm32 builtins (see [REPRO.md](REPRO.md), 2). If your `clang`
+ships without the builtins, take `libclang_rt.builtins.a` for `wasm32-unknown-wasi` from the
+`libclang_rt` archive of a [wasi-sdk release](https://github.com/WebAssembly/wasi-sdk/releases) and set
+`BDIFF_WASM_RT` to its path.
 
 ## Tests
 
