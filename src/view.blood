@@ -292,6 +292,12 @@ priv fn fit_end(t: str, cells: u64) -> view str {
     if t.len() <= cells { t[0..t.len()] } else { t[0..t.floor_char_boundary(cells)] }
 }
 
+/// `t`, or its start and an ellipsis when it is wider than `w`. A browser would squeeze it instead.
+priv fn fitted(t: str, w: f32, cell: f32) -> str {
+    let cells = if cell > 0.0 { (std.num.max(w, 0.0) / cell).to_u64() } else { t.len() }
+    if t.len() <= cells || cells < 2 { "$t" } else { "${fit_end(t, cells - 1)}…" }
+}
+
 // ── Top bar ───────────────────────────────────────────────────────────────────────────────────
 
 priv fn top_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
@@ -564,11 +570,11 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
         .FileHeader => {
             let f = s.doc.files[r.file_idx.to_u64()]
             let note_w: f32 = if side == .Both { 170.0 } else { 16.0 }
-            if side != .New { text(mut v, f.path, 6.0, y, w - note_w, ROW, TEXT, sans(12.5, ui.FACE_SEMIBOLD)) }
+            if side != .New { text(mut v, fitted(f.path, w - note_w, 7.2), 6.0, y, w - note_w, ROW, TEXT, sans(12.5, ui.FACE_SEMIBOLD)) }
             if side != .Old { text(mut v, header_note(f, i + 1 < s.doc.rows.len() && s.doc.rows[i + 1].kind == .Preview), w - 170.0, y, 154.0, ROW, MUTED, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right)) }
         }
         .Preview => ()
-        .HunkHeader => { if side != .New { text(mut v, s.doc.row_text(i), 6.0, y, w, ROW, 0x7D93B8, mono(12.0)) } }
+        .HunkHeader => { if side != .New { text(mut v, fitted(s.doc.row_text(i), w - 12.0, g.cell), 6.0, y, w, ROW, 0x7D93B8, mono(12.0)) } }
         _ => {
             let line = s.doc.row_text(i)
             let x0 = 6.0 - s.scroll_x

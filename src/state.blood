@@ -147,7 +147,7 @@ pub struct State {
     pub parse_us: u64 = 0
     pub note: str = ""
     /// Side by side; `lines` is built the first time a document needs it.
-    pub split: bool = false
+    pub split: bool = true
     pub lines: diffglass.split.Lines = diffglass.split.Lines {}
     /// The search bar is open.
     pub finding: bool = false

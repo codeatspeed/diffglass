@@ -19,7 +19,7 @@ a pull request: any that your [`gh`](https://cli.github.com) can read, or any pu
 | `N` `P` | next and previous change |
 | `Cmd+F` or `/` | search the diff; `Enter` and `Shift+Enter` step through it |
 | `Cmd+K` | jump to a file by name |
-| `S` | side by side, or one column |
+| `S` | one column, or side by side as at the start |
 | `Cmd+C` | copy the selection, without the diff markers |
 
 Drag over code to select it, or over the line numbers to select whole lines.

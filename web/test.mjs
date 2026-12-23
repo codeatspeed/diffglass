@@ -151,17 +151,18 @@ test('50,000 rows: j springs to the next file, and a frame holds only what is on
   assert.ok(p.step().runs < 1000)
 })
 
-test('s puts the two sides next to each other, and back', () => {
+test('the two sides start next to each other, and s makes them one column', () => {
   const p = open()
   p.load(TWO)
-  const text = p.step().text
-  p.key('s')
   const split = p.step()
   for (const s of ['alpha', 'beta', 'Unified']) assert.ok(split.text.includes(s), s)
   const right = p.runs(split.runs).filter(r => r.x > 288 + (1200 - 288) / 2)
   assert.ok(right.length > 4, `${right.length} runs on the right`)
   p.key('s')
-  assert.equal(p.step().text, text)
+  const one = p.step().text
+  assert.ok(one.includes('Split') && one !== split.text)
+  p.key('s')
+  assert.equal(p.step().text, split.text)
 })
 
 test('the wheel scrolls down and stops at the end', () => {
@@ -220,6 +221,7 @@ test('Cmd+F finds text, Enter steps through it, and Esc gives the keys back', ()
 test('dragging over code selects it, and the page can copy it', () => {
   const p = open()
   p.load(TWO)
+  p.key('s')
   p.step()
   const copy = () => {
     const n = w.diffglass_copy(p.h)

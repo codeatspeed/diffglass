@@ -2,6 +2,7 @@ namespace diffglass.state
 
 priv fn loaded(rows: u64, files: u64) -> State {
     let s = State.new(.Web)
+    s.split = false
     s.load(diffglass.stress.synth_diff(rows, files))
     s
 }
@@ -225,12 +226,20 @@ test "split view keeps the top row, and scrolls and jumps by its own lines" {
     assert end == s.lines.lines.len() && s.active == 19
 }
 
+test "a diff opens side by side" {
+    let s = State.new(.Mac)
+    s.load(diffglass.stress.synth_diff(500, 5))
+    assert s.split && s.lines.file_starts.len() == 5 && s.content_h() == s.lines.lines.len().to_f64() * ROW_H
+    send(mut s, .ToggleSplit)
+    s.load(diffglass.stress.synth_diff(2000, 10))
+    assert !s.split && s.content_h() == 2000.0 * ROW_H
+}
+
 test "split view survives a new document and an empty one" {
     let s = State.new(.Mac)
     send(mut s, .ToggleSplit)
-    assert !s.split
+    assert s.split
     s.load(diffglass.stress.synth_diff(500, 5))
-    send(mut s, .ToggleSplit)
     s.load(diffglass.stress.synth_diff(2000, 10))
     assert s.split && s.lines.file_starts.len() == 10
     s.load("hello")
@@ -243,6 +252,7 @@ priv const SMALL: str = "--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n
 
 priv fn small() -> State {
     let s = State.new(.Web)
+    s.split = false
     s.cell_w = 8.0
     s.load(SMALL.clone())
     s

@@ -35,3 +35,10 @@ test "the sidebar title clears the macOS window buttons" {
     assert side_title_x(.Mac) >= 78.0
     assert side_title_x(.Web) == 16.0
 }
+
+test "a heading that is too wide ends in an ellipsis" {
+    assert fitted("@@ -1 +1 @@", 88.0, 8.0) == "@@ -1 +1 @@"
+    assert fitted("@@ -1 +1 @@ fn", 88.0, 8.0) == "@@ -1 +1 @…"
+    assert fitted("a中中中", 32.0, 8.0) == "a…"
+    assert fitted("abc", 0.0, 8.0) == "abc" && fitted("abc", 80.0, 0.0) == "abc"
+}
