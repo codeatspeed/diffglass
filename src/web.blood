@@ -190,6 +190,28 @@ pub fn parse(h: u64) -> u32 {
     std.hot.try_with_box_mut<App, u32>(h) { mut a => a.parse() } ?? 0
 }
 
+/// Starts an empty diff that `diffglass_more` adds to until `diffglass_finish`.
+@export("diffglass_begin")
+pub fn begin(h: u64) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.begin(); a.surf.win.invalidate(); true }
+}
+
+/// The next part, which ends where a line does. Returns 0 when it does not fit.
+@export("diffglass_more")
+pub fn more(h: u64, data: [u8]) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a =>
+        let fits = a.s.more(std.text.from_utf8_lossy(data))
+        a.surf.win.invalidate()
+        if fits { 1 } else { 0 }
+    } ?? 0
+}
+
+/// The diff is all here, or `why` says what stopped it.
+@export("diffglass_finish")
+pub fn finish(h: u64, why: [u8]) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.finish(std.text.from_utf8_lossy(why)); a.surf.win.invalidate(); true }
+}
+
 /// Whether the page can read the open diff again; it also says that the page has seen the request.
 @export("diffglass_reloadable")
 pub fn reloadable(h: u64, on: u32) {

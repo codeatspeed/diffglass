@@ -6,6 +6,7 @@ import { showIcons } from './icons.js'
 import { showPictures } from './pictures.js'
 import { openStore } from './store.js'
 import { openToken } from './token.js'
+import { wholeLines } from './lines.js'
 import { fetchPullRequest, postToPullRequest, pullRequest, pullRequestComments, pullRequestFiles } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
@@ -108,15 +109,18 @@ function measureLetters() {
   wasm.blood_free(at, 95 * 4)
 }
 
-// Hands the app a text, and reads the one it left for the page.
-function send(call, text) {
-  const bytes = new TextEncoder().encode(text), size = Math.max(bytes.length, 1)
-  const at = wasm.blood_alloc(size, 16) >>> 0
-  if (!at) return
+// Hands the app bytes. Returns what `call` does, or false when there is no memory for them.
+function give(call, bytes) {
+  const size = Math.max(bytes.length, 1), at = wasm.blood_alloc(size, 16) >>> 0
+  if (!at) return false
   new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes)
-  wasm[call](handle, at, bytes.length)
+  const result = wasm[call](handle, at, bytes.length)
   wasm.blood_free(at, size)
+  return result ?? true
 }
+
+// Hands the app a text, and reads the one it left for the page.
+const send = (call, text) => give(call, new TextEncoder().encode(text))
 function take(n) {
   const at = n && wasm.blood_alloc(n, 16) >>> 0
   if (!at) return ''
@@ -176,21 +180,70 @@ function repaint() {
   }))
 }
 
-// `files` fetches what the diff leaves out, when there is somewhere to fetch it from.
-function parse(files = null, pr = null) {
+// What the next diff belongs to. `files` fetches what it leaves out, when there is somewhere to
+// fetch it from.
+function belongs(files, pr) {
   open = pr?.number ? pr : null
   wasm.diffglass_on_github(handle, open ? 1 : 0)
   wasm.diffglass_fetchable(handle, files ? 1 : 0)
   reach = files
   pictures.reset(files)
   send('diffglass_known', store.names())
-  const t0 = performance.now()
-  wasm.diffglass_parse(handle)
-  wasm.diffglass_set_parse_us(handle, Math.max(1, Math.round((performance.now() - t0) * 1000)))
+}
+
+// Gives the files that are here the marks they had last time, and paints.
+function show() {
   const asked = take(wasm.diffglass_asked(handle))
   if (asked) send('diffglass_recall', store.read(asked))
+  repaint()
+}
+
+// A page in the background gets no frames, and nobody waits for one there.
+const nextFrame = () => new Promise(done => {
+  if (document.hidden) return setTimeout(done)
+  requestAnimationFrame(done)
+  setTimeout(done, 200)
+})
+
+// Reads a stream into the app. The first files show while the rest is on its way, and each frame
+// spends only part of its time on reading. Another diff that begins puts an end to this one.
+const BUDGET_MS = 6
+let arrival = 0
+async function arrive(stream, broken) {
+  const mine = ++arrival, reader = stream.getReader()
+  let frame = null, spent = 0, all = 0, why = ''
+  const clocked = run => {
+    const t0 = performance.now(), result = run(), took = performance.now() - t0
+    spent += took
+    all += took
+    wasm.diffglass_set_parse_us(handle, Math.max(1, Math.round(all * 1000)))
+    return result
+  }
+  wasm.diffglass_begin(handle)
   surface.focus({ preventScroll: true })
   repaint()
+  try {
+    for await (const part of wholeLines(reader)) {
+      if (mine !== arrival) return
+      if (!clocked(() => give('diffglass_more', part))) {
+        why = 'the rest does not fit in this tab’s memory'
+        break
+      }
+      frame ??= nextFrame().then(() => {
+        frame = null
+        spent = 0
+        if (mine === arrival) show()
+      })
+      if (spent > BUDGET_MS) await frame
+    }
+  } catch {
+    why = broken
+  } finally {
+    reader.cancel().catch(() => {})
+  }
+  if (mine !== arrival) return
+  clocked(() => send('diffglass_finish', why))
+  show()
 }
 
 function title(name) {
@@ -204,10 +257,16 @@ function loadStress() {
   request++
   errorBox.hidden = true
   try {
+    arrival++
     wasm.diffglass_stage_stress(handle)
     repeat(null)
     title('Stress test')
-    parse()
+    belongs(null, null)
+    const t0 = performance.now()
+    wasm.diffglass_parse(handle)
+    wasm.diffglass_set_parse_us(handle, Math.max(1, Math.round((performance.now() - t0) * 1000)))
+    surface.focus({ preventScroll: true })
+    show()
   } catch (err) {
     fail(err)
   } finally {
@@ -221,21 +280,19 @@ function repeat(run) {
   wasm.diffglass_reloadable(handle, run ? 1 : 0)
 }
 
-async function load(name, read, files = null, newer = false, pr = null) {
+// `read` gives a stream, and `broken` says why it may stop half way.
+async function load(name, read, broken, files = null, newer = false, pr = null) {
   const mine = ++request
   errorBox.hidden = true
   try {
-    const bytes = await read()
+    const stream = await read()
+    // A newer version replaces the open one as a whole, so that nothing moves while it loads.
+    const bytes = newer && new Uint8Array(await new Response(stream).arrayBuffer().catch(() => { throw Error(`Cannot read ${name} again: ${broken}.`) }))
     await running
-    if (mine !== request) return
-    const size = Math.max(bytes.length, 1)
-    const at = wasm.blood_alloc(size, 16) >>> 0
-    if (!at) throw Error(`${name} does not fit in this tab's memory`)
-    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes)
-    wasm.diffglass_stage(handle, at, bytes.length)
-    wasm.blood_free(at, size)
+    if (mine !== request) return stream.locked || stream.cancel()
     errorBox.hidden = true
     if (newer) {
+      if (!give('diffglass_stage', bytes)) throw Error(`${name} does not fit in this tab’s memory.`)
       pictures.reset(files)
       wasm.diffglass_reload(handle)
       // The same diff may have new comments.
@@ -243,15 +300,16 @@ async function load(name, read, files = null, newer = false, pr = null) {
       repaint()
       return
     }
-    repeat(() => load(name, read, files, true, pr))
+    repeat(() => load(name, read, broken, files, true, pr))
     title(name)
-    parse(files, pr)
+    belongs(files, pr)
+    await arrive(stream, broken)
   } catch (err) {
     if (mine === request) fail(err)
   }
 }
 
-const loadFile = file => load(file.name, async () => new Uint8Array(await file.arrayBuffer().catch(() => { throw Error(`${file.name} has changed since it was dropped. Drop it again.`) })))
+const loadFile = file => load(file.name, async () => file.stream(), 'the file could not be read. If it has changed since it was dropped, drop it again')
 function loadPullRequest(pr) {
   const key = token.get()
   load(pr.name, async () => {
@@ -262,7 +320,7 @@ function loadPullRequest(pr) {
       if (err.wantsToken) err.again = () => loadPullRequest(pr)
       throw err
     }
-  }, pullRequestFiles(pr, fetch, key), false, pr)
+  }, 'the connection was lost', pullRequestFiles(pr, fetch, key), false, pr)
 }
 
 const message = document.getElementById('message'), form = document.getElementById('token')

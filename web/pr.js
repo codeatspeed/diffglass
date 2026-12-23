@@ -16,8 +16,9 @@ const API = 'https://api.github.com/'
 const REASONS = {
   403: 'GitHub’s hourly limit for signed-out visitors is used up. Try again later, or use a token.',
   404: 'it does not exist, or it is private. A token opens private ones.',
-  406: 'GitHub does not serve a diff this large. Save it with git diff and drop the file here.',
+  406: 'GitHub makes no diff this large for a web page. The Diffglass app can open the link, or save the diff with git and drop the file here.',
 }
+REASONS[422] = REASONS[406]
 REASONS[429] = REASONS[403]
 const WITH_TOKEN = {
   401: 'GitHub does not accept the token. It may have expired.',
@@ -31,7 +32,7 @@ function ask(get, url, token, accept) {
   return get(url, { headers, credentials: 'omit', referrerPolicy: 'no-referrer' })
 }
 
-/// The diff's bytes. Throws an `Error` a person can act on; `wantsToken` is set when a token, or
+/// The diff's bytes as a stream, which starts before GitHub has sent all of it. Throws an `Error` a person can act on; `wantsToken` is set when a token, or
 /// another one, may help.
 export async function fetchPullRequest(pr, get = fetch, token = '') {
   let r
@@ -44,7 +45,7 @@ export async function fetchPullRequest(pr, get = fetch, token = '') {
     const why = (token && WITH_TOKEN[r.status]) || REASONS[r.status] || `GitHub answered ${r.status}.`
     throw Object.assign(Error(`Cannot open ${pr.name}: ${why}`), { wantsToken: [401, 403, 404, 429].includes(r.status) })
   }
-  return new Uint8Array(await r.arrayBuffer())
+  return r.body ?? new Blob().stream()
 }
 
 /// The comments on the lines of a pull request: `{ head, pages }`, its newest commit and the JSON of

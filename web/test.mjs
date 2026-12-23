@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { EV, HEADER, HEADER_BYTES, HEADER_WORDS, RUN, decodeWakeup } from '../dist/js/abi.js'
 
 import { typeOf } from './pictures.js'
+import { wholeLines } from './lines.js'
 import { openStore } from './store.js'
 import { openToken } from './token.js'
 import { fetchPullRequest, postToPullRequest, pullRequest, pullRequestComments, pullRequestFiles } from './pr.js'
@@ -121,6 +122,55 @@ test('input that is not a diff, not UTF-8, or empty is reported', () => {
   }
 })
 
+test('a diff shows while it arrives, and ends up the same as one read whole', () => {
+  const whole = open(), p = open(), lines = TWO.match(/.*\n/g)
+  whole.load(TWO)
+  const send = (call, text) => {
+    const bytes = Buffer.from(text), at = w.blood_alloc(Math.max(bytes.length, 1), 16)
+    new Uint8Array(w.memory.buffer, at, bytes.length).set(bytes)
+    const said = w[call](p.h, at, bytes.length)
+    w.blood_free(at, Math.max(bytes.length, 1))
+    return said
+  }
+  w.diffglass_begin(p.h)
+  assert.match(p.step().text, /Loading/)
+  for (const l of lines.slice(0, 5)) assert.equal(send('diffglass_more', l), 1)
+  const half = p.step().text
+  assert.ok(half.includes('src/one.rs') && half.includes('Loading') && !half.includes('two.py'))
+  for (const l of lines.slice(5)) send('diffglass_more', l)
+  send('diffglass_finish', '')
+  assert.equal(p.step().text, whole.step().text)
+})
+
+test('a diff that stops half way keeps what came and says why', () => {
+  const p = open(), bytes = Buffer.from('the connection was lost')
+  w.diffglass_begin(p.h)
+  for (const [call, data] of [['diffglass_more', Buffer.from(TWO)], ['diffglass_finish', bytes]]) {
+    const at = w.blood_alloc(data.length, 16)
+    new Uint8Array(w.memory.buffer, at, data.length).set(data)
+    w[call](p.h, at, data.length)
+    w.blood_free(at, data.length)
+  }
+  const { text } = p.step()
+  assert.ok(text.includes('src/one.rs') && text.includes('the connection was lost'))
+})
+
+test('a stream is cut where lines end, however it arrives', async () => {
+  const text = 'a\n\nlång rad\n' + 'x'.repeat(50) + '\nend', bytes = Buffer.from(text)
+  for (const step of [1, 2, 3, 7, 200]) for (const size of [1, 4, 64]) {
+    const pieces = Array.from({ length: Math.ceil(bytes.length / step) }, (_, i) => new Uint8Array(bytes.subarray(i * step, (i + 1) * step)))
+    const parts = []
+    for await (const p of wholeLines(new Blob(pieces).stream().getReader(), size)) parts.push(Buffer.from(p).toString())
+    assert.equal(parts.join(''), text)
+    for (const p of parts.slice(0, -1)) assert.ok(p.endsWith('\n'))
+    const slow = new ReadableStream({ start(c) { for (const p of pieces) c.enqueue(p); c.close() } }), again = []
+    for await (const p of wholeLines(slow.getReader(), size)) again.push(Buffer.from(p).toString())
+    assert.equal(again.join(''), text)
+    for (const p of again.slice(0, -1)) assert.ok(p.endsWith('\n'))
+  }
+  for await (const _ of wholeLines(new Blob().stream().getReader())) assert.fail('nothing came')
+})
+
 test('Cmd+K focuses the palette, whose own keys pick a file', () => {
   const p = open()
   p.load(TWO)
@@ -200,10 +250,10 @@ test('a pull request that cannot be read says why', async () => {
     assert.equal(init.credentials, 'omit')
     return new Response('diff --git', { status })
   }
-  assert.equal(Buffer.from(await fetchPullRequest(pr, answer(200))).toString(), 'diff --git')
+  assert.equal(await new Response(await fetchPullRequest(pr, answer(200))).text(), 'diff --git')
   await assert.rejects(fetchPullRequest(pr, answer(404)), /private/)
   await assert.rejects(fetchPullRequest(pr, answer(403)), /limit/)
-  await assert.rejects(fetchPullRequest(pr, answer(406)), /large/)
+  for (const status of [406, 422]) await assert.rejects(fetchPullRequest(pr, answer(status)), /large/)
   await assert.rejects(fetchPullRequest(pr, answer(500)), /500/)
   await assert.rejects(fetchPullRequest(pr, async () => { throw TypeError('offline') }), /could not be reached/)
 })
