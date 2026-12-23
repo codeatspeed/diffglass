@@ -1,0 +1,216 @@
+/// The browser host: a zero-import WebAssembly surface with the exports `pkg/ui/web/js/window.js`
+/// calls, plus the few `bdiff_*` calls `web/boot.js` makes (dropped files, keys, timing).
+/// Single-threaded by target, so nothing here uses `PoolTasks`.
+namespace bdiff.web
+
+struct App {
+    surf: ui.web.Surface<bdiff.state.Msg>
+    s: bdiff.state.State
+    /// Text staged by `bdiff_stage` or `bdiff_stage_stress` until `bdiff_parse` takes it. Staging
+    /// apart from parsing lets the page time the parse alone.
+    staged: str = ""
+}
+
+priv fn on_step(mut s: bdiff.state.State, move m: bdiff.state.Msg, move c: ui.Cmds<bdiff.state.Msg>) -> ui.Cmds<bdiff.state.Msg> {
+    bdiff.state.on(mut s, move m, mut c)
+    move c
+}
+
+fn App.step(mut a: App, now_ns: u64, kind: u32, mods: u32, x: i32, y: i32) -> ui.web.FrameHeader {
+    a.surf.step_with(mut a.s, now_ns, kind, mods, x, y, bdiff.view.draw, on_step)
+}
+
+fn App.open(width: f32, height: f32, reduced: bool) -> App {
+    let s = bdiff.state.State.new(.Web)
+    s.vw = width
+    s.vh = height
+    s.reduced = reduced
+    App { surf: ui.web.Surface.open<bdiff.state.Msg>(width, height, reduced), s: move s }
+}
+
+/// One host turn: a page event, a spring step when one is due, and the frame that follows.
+fn App.turn(mut a: App, now_ns: u64, kind: u32, mods: u32, x: i32, y: i32) -> ui.web.FrameHeader {
+    if kind == ui.engine.EV_RESIZE {
+        a.send(.Resize { w: x.to_f32() / 16.0, h: y.to_f32() / 16.0 })
+    }
+    if a.s.moving() { a.send(.Frame { now_ns }) }
+    let header = a.step(now_ns, kind, mods, x, y)
+    // `.Now` makes the page ask for the next display frame.
+    if a.s.moving() && !header.quit { header.wakeup = .Now }
+    header
+}
+
+/// Parses the staged text and returns the row count.
+fn App.parse(mut a: App) -> u32 {
+    a.s.load(std.mem.take(mut a.staged))
+    a.surf.win.invalidate()
+    a.s.doc.rows.len().to_u32()
+}
+
+/// Bit 0: the stress button was pressed. Bit 1: the palette is open.
+fn App.status(a: App) -> u32 {
+    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 })
+}
+
+/// Applies a message that did not come from the view.
+fn App.send(mut a: App, move m: bdiff.state.Msg) {
+    let cmds = ui.Cmds.new<bdiff.state.Msg>()
+    bdiff.state.on(mut a.s, move m, mut cmds)
+    a.surf.win.invalidate()
+}
+
+// ── The `pkg/ui/web` surface ABI ──────────────────────────────────────────────────────────────
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: u32) -> u64 {
+    std.hot.box_new<App>(App.open(width, height, reduced != 0))
+}
+
+@export("close_surface")
+pub fn close_surface(h: u64) { let _ = std.hot.try_box_drop<App>(h) }
+
+@export("step_surface")
+pub fn step_surface(h: u64, now_ns: u64, kind: u32, mods: u32, x: i32, y: i32, mut out: [u32]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    ui.web.write_header(a.turn(now_ns, kind, mods, x, y), mut out)
+}
+
+@export("edit_surface")
+pub fn edit_surface(h: u64, id: u64, now_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a =>
+        if a.surf.edit_with(mut a.s, id, now_ns, basis, command, anchor, caret, data, bdiff.view.draw, on_step) { 1 } else { 0 }
+    } ?? 0
+}
+
+@export("read_surface_quads")
+pub fn read_quads(h: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.surf.copy_quads(mut out)
+}
+@export("read_surface_tris")
+pub fn read_tris(h: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.surf.copy_tris(mut out)
+}
+@export("read_surface_icons")
+pub fn read_icons(h: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.surf.copy_icons(mut out)
+}
+@export("read_surface_runs")
+pub fn read_runs(h: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.surf.copy_runs(mut out)
+}
+@export("read_surface_glyphs")
+pub fn read_glyphs(h: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.surf.copy_glyphs(mut out)
+}
+@export("read_surface_strokes")
+pub fn read_strokes(h: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.surf.copy_strokes(mut out)
+}
+@export("read_surface_images")
+pub fn read_images(h: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.surf.copy_images(mut out)
+}
+@export("read_surface_clips")
+pub fn read_clips(h: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.surf.copy_clips(mut out)
+}
+@export("read_surface_text")
+pub fn read_text(h: u64, mut out: [u8]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.surf.copy_text(mut out)
+}
+@export("read_surface_controls")
+pub fn read_controls(h: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.surf.copy_controls(mut out)
+}
+@export("read_surface_names")
+pub fn read_names(h: u64, mut out: [u8]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.surf.copy_names(mut out)
+}
+@export("read_surface_surfaces")
+pub fn read_surfaces(h: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.surf.copy_surfaces(mut out)
+}
+
+// ── bdiff's own calls ─────────────────────────────────────────────────────────────────────────
+
+/// Stages a dropped file. Bytes that are not UTF-8 become replacement characters.
+@export("bdiff_stage")
+pub fn stage(h: u64, data: [u8]) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.staged = std.text.from_utf8_lossy(data); true }
+}
+
+@export("bdiff_stage_stress")
+pub fn stage_stress(h: u64) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
+        a.s.stress_wanted = false
+        a.staged = bdiff.stress.synth_diff(bdiff.stress.STRESS_ROWS, 200)
+        true
+    }
+}
+
+@export("bdiff_parse")
+pub fn parse(h: u64) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a => a.parse() } ?? 0
+}
+
+/// Loads a throwaway diff, so the engine compiles the parser and the highlighter while the page is
+/// idle and not while somebody waits for their file.
+@export("bdiff_warm")
+pub fn warm() -> u32 {
+    let s = bdiff.state.State.new(.Web)
+    s.load(bdiff.stress.synth_diff(10_000, 40))
+    s.doc.rows.len().to_u32()
+}
+
+@export("bdiff_set_parse_us")
+pub fn set_parse_us(h: u64, us: u32) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.parse_us = us.to_u64(); a.surf.win.invalidate(); true }
+}
+
+/// The advance of one code cell, measured by the page in the font it will draw with.
+@export("bdiff_set_cell")
+pub fn set_cell(h: u64, w: f32) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.cell_w = w; a.surf.win.invalidate(); true }
+}
+
+@export("bdiff_drag")
+pub fn drag(h: u64, over: u32) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.send(.DragOver { on: over != 0 }); true }
+}
+
+@export("bdiff_status")
+pub fn status(h: u64) -> u32 {
+    std.hot.try_with_box<App, u32>(h) { a => a.status() } ?? 0
+}
+
+/// Routes an event the page handles itself (keys `host.js` drops, wheel deltas gathered over one
+/// display frame) the way a host turn would, leaving the frame for the next `step_surface`.
+@export("bdiff_input")
+pub fn input(h: u64, now_ns: u64, kind: u32, mods: u32, x: i32, y: i32) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => let _ = a.step(now_ns, kind, mods, x, y); a.surf.win.invalidate(); true }
+}

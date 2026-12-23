@@ -1,0 +1,89 @@
+/// Deterministic synthetic diffs, for the browser's stress button and the parser's stress tests.
+namespace bdiff.stress
+
+pub const STRESS_ROWS: u64 = 50_000
+
+priv const DIRS: [str; 8] = ["src/render", "src/net", "crates/core/src", "web/app", "tools", "lib/storage", "pkg/ui", "services/api"]
+priv const STEMS: [str; 10] = ["scheduler", "viewport", "encoder", "session", "row_cache", "handshake", "layout", "planner", "journal", "metrics"]
+priv const EXTS: [str; 5] = ["rs", "ts", "py", "c", "blood"]
+
+priv const RUST: [str; 6] = [
+    "    let budget = Duration::from_micros(8_333); // one frame at 120 Hz",
+    "    for (idx, row) in rows.iter().enumerate().skip(first) {",
+    "        cache.insert(idx, tokenize(row, Lang::Rust)?);",
+    "    }",
+    "    tracing::debug!(target: \"frame\", visible = rows.len(), \"painted\");",
+    "    Ok(FrameStats { painted: rows.len(), dropped: 0 })",
+]
+priv const TS: [str; 6] = [
+    "  const visible = rows.slice(first, first + count);",
+    "  if (!visible.length) return null; // nothing on screen",
+    "  export const useViewport = (h: number) => useMemo(() => Math.ceil(h / ROW), [h]);",
+    r"  await fetch(`/api/diff/${id}?from=${first}`, { method: 'GET' });",
+    "  return { rows: visible, total: rows.length };",
+    "  }",
+]
+priv const PY: [str; 6] = [
+    "    def window(self, first: int, count: int = 64) -> list[Row]:",
+    "        \"\"\"Return the rows the viewport can see.\"\"\"",
+    "        if first < 0 or count <= 0:",
+    "            raise ValueError(f\"bad window {first}+{count}\")",
+    "        return self.rows[first:first + count]  # O(count)",
+    "        self.hits += 1",
+]
+priv const C: [str; 6] = [
+    "    static const uint32_t kRowHeight = 20u; /* points */",
+    "    for (size_t i = first; i < last && i < doc->len; i++) {",
+    "        paint_row(ctx, &doc->rows[i], (float)(i - first) * kRowHeight);",
+    "    }",
+    "    if (ctx->dropped != 0) return -EAGAIN;",
+    "    memcpy(dst, src, len * sizeof(*dst));",
+]
+priv const BLOOD: [str; 6] = [
+    "    let first = (scroll_y / ROW_HEIGHT).to_u64() // O(1)",
+    "    for i in first..last { draw_row(mut v, doc.rows[i]) }",
+    "    match s.os { .Web => drop_zone(mut v), .Mac => usage(mut v) }",
+    "    pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {",
+    r#"    let label = "${files.len()} files""#,
+    "    assert doc.rows.len() == 50_000",
+]
+
+priv fn line(ext: u64, i: u64) -> str {
+    match ext { 0 => RUST[i], 1 => TS[i], 2 => PY[i], 3 => C[i], _ => BLOOD[i] }
+}
+
+/// A git-style diff that parses to exactly `rows` rows spread over `files` files.
+/// Every file is one header plus 24-row hunks (header, context, removals, additions, context).
+pub fn synth_diff(rows: u64, files: u64) -> str requires files > 0 && rows >= files * 2 {
+    let out = std.bytes.Bytes.with_capacity(rows * 60)
+    let seed: u64 = 0x9E3779B97F4A7C15
+    for f in 0..files {
+        // The remainder goes to the first files, one row each.
+        let budget = rows / files + (if f < rows % files { 1u64 } else { 0u64 })
+        let ext = f % 5
+        let path = "${DIRS[f % 8]}/${STEMS[(f / 8 + f) % 10]}_${f}.${EXTS[ext]}"
+        out.push_str("diff --git a/$path b/$path\nindex 3f1c2aa..9be01d7 100644\n--- a/$path\n+++ b/$path\n")
+        let left = budget - 1
+        let old_no: u64 = 1
+        let new_no: u64 = 1
+        while left > 0 {
+            let body = std.num.min(left - 1, 23u64)
+            // Vary the edit per hunk; context takes what is left.
+            seed = seed.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+            let removed = std.num.min((seed >> 33) % 8, body)
+            let added = std.num.min((seed >> 43) % 10, body - removed)
+            let context = body - removed - added
+            let lead = std.num.min(context, 3u64)
+            out.push_str("@@ -$old_no,${context + removed} +$new_no,${context + added} @@ hunk near line $new_no\n")
+            for i in 0..body {
+                out.push_byte(if i < lead { ' ' } else if i < lead + removed { '-' } else if i < lead + removed + added { '+' } else { ' ' })
+                out.push_str(line(ext, (i + (seed >> 53)) % 6))
+                out.push_byte('\n')
+            }
+            old_no += context + removed + 40
+            new_no += context + added + 40
+            left -= body + 1
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => "" }
+}

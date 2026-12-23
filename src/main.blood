@@ -1,0 +1,60 @@
+/// The native entrypoint: a patch path or stdin in, one macOS window out. The browser build roots
+/// at `bdiff.web` instead, so none of this reaches the `.wasm`.
+namespace bdiff
+
+priv const USAGE: str = "usage: git diff | bdiff\n       bdiff <file.patch>\n"
+
+/// Returns the exit status: 1 when macOS would not open a window.
+priv fn mac_window(mut s: bdiff.state.State) -> u8 needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, bdiff.state.Msg>()
+    defer { r.close() }
+    while r.next(mut s,
+        { s, mut sh =>
+            sh.window(ui.app.MAIN, "bdiff", 1280.0, 820.0)
+            sh.on_change { i => .Resize { w: i.w, h: i.h } }
+            // Paced by the display: presenting blocks until a Metal drawable is free.
+            if s.moving() { sh.frame() }
+        },
+        { _, s, mut v => bdiff.view.draw(s, mut v) },
+        { mut s, move m, mut c => bdiff.state.on(mut s, move m, mut c) },
+    ) {
+        if r.open_error_count() > 0 { break }
+        if s.moving() {
+            let none = ui.Cmds.new<bdiff.state.Msg>()
+            bdiff.state.on(mut s, .Frame { now_ns: r.now_ns() }, mut none)
+            r.invalidate(ui.app.MAIN)
+        }
+    }
+    if r.open_error_count() > 0 { 1 } else { 0 }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let args = std.os.args()
+    if args.len() > 0 && (args[0] == "-h" || args[0] == "--help") {
+        let _ = try { std.sys.Stdio.write_out(USAGE)?; true } catch { std.sys.IoError { .. } => false }
+        return 0
+    }
+    // The other native hosts of `pkg/ui` are not a target of this app.
+    if std.os.target_os() != 1 {
+        std.sys.Stdio.eprintln("bdiff: the native window is macOS only; elsewhere, use the browser build in dist/")
+        return 1
+    }
+    let s = bdiff.state.State.new(.Mac)
+    try {
+        if bdiff.input.read(args)? is .Some(text) {
+            let t0 = std.sys.Clock.now()
+            s.load(move text)
+            s.parse_us = (std.sys.Clock.now() - t0) / 1000
+        }
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("bdiff: cannot read ${if path == "" { "stdin" } else { path }}: $kind")
+            return 1
+        }
+        bdiff.input.TooLarge {} => {
+            std.sys.Stdio.eprintln("bdiff: the diff is over 4 GiB")
+            return 1
+        }
+    }
+    provide { ui.WindowHost } { mac_window(mut s) }
+}

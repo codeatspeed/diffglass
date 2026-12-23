@@ -1,0 +1,140 @@
+/// Viewport-only syntax highlighting over `pkg/syntax`. Nothing is tokenized on load: `ensure`
+/// lexes the 32-row blocks a viewport touches, and a small direct-mapped cache keeps them by row
+/// index, so scrolling lexes one new block at a time and allocates nothing once warm.
+namespace bdiff.highlight
+
+pub const BLOCK: u64 = 32
+/// 16 blocks hold 512 consecutive rows, several times the tallest viewport.
+pub const SLOTS: u64 = 16
+/// A longer (minified) line is highlighted up to here and plain after it.
+pub const MAX_LEX_BYTES: u64 = 2048
+priv const EMPTY: u64 = 18446744073709551615u64
+
+priv struct Block {
+    id: u64 = EMPTY
+    spans: Vec<syntax.Span> = []
+    /// Row `i` of the block owns `spans[from[i]..from[i + 1]]`.
+    from: [u32; 33] = [0u32; 33]
+}
+
+pub struct Cache {
+    priv slots: Vec<Block> = []
+    /// Rows tokenized since `new`, for tests and the "never the whole diff" promise.
+    pub lexed_rows: u64 = 0
+}
+
+pub fn Cache.new() -> Cache {
+    let slots: Vec<Block> = Vec.with_capacity<Block>(SLOTS)
+    for _i in 0..SLOTS { slots.push(Block {}) }
+    Cache { slots: move slots }
+}
+
+/// Forgets every row; call it when the document changes.
+pub fn Cache.reset(mut c: Cache) {
+    for slot in mut c.slots { slot.id = EMPTY }
+    c.lexed_rows = 0
+}
+
+/// Makes rows `first..last` available to `spans`. At most `SLOTS` blocks are kept.
+pub fn Cache.ensure(mut c: Cache, doc: bdiff.parser.DiffDoc, first: u64, last: u64) {
+    let end = std.num.min(last, doc.rows.len())
+    if first >= end { return }
+    for id in first / BLOCK..=(end - 1) / BLOCK {
+        let slot = id % SLOTS
+        if c.slots[slot].id != id {
+            c.lexed_rows += fill(mut c.slots[slot], doc, id)
+        }
+    }
+}
+
+/// The token spans of `row` (byte ranges of its text), or empty when it was never ensured.
+/// Callers draw what the spans do not cover as plain text.
+pub fn Cache.spans(c: Cache, row: u64) -> [syntax.Span] {
+    let id = row / BLOCK
+    let slot = id % SLOTS
+    let i = row % BLOCK
+    let hit = c.slots.len() > 0 && c.slots[slot].id == id
+    if hit {
+        c.slots[slot].spans.view_of()[c.slots[slot].from[i].to_u64()..c.slots[slot].from[i + 1].to_u64()]
+    } else {
+        c.slots[slot].spans.view_of()[0..0]
+    }
+}
+
+/// Lexes one block and returns how many rows were tokenized. The lexers warm up on the rows above
+/// it (at most one block, never across a hunk) so a comment opened just off screen still colors.
+/// Each side of the diff has its own lexer: a removed `/*` must not swallow the added lines.
+priv fn fill(mut b: Block, doc: bdiff.parser.DiffDoc, id: u64) -> u64 {
+    b.id = id
+    b.spans.clear()
+    let first = id * BLOCK
+    let end = std.num.min(first + BLOCK, doc.rows.len())
+    let warm = first
+    while warm > 0 && first - warm < BLOCK && doc.rows[warm].kind != .HunkHeader && doc.rows[warm].kind != .FileHeader {
+        warm -= 1
+    }
+    let file = doc.rows[warm].file_idx
+    let fresh = syntax.start(lang_name(doc.files[file.to_u64()].path))
+    let old = fresh
+    let new = fresh
+    let count: u64 = 0
+    for i in warm..end {
+        if i == first { b.spans.clear() }
+        if i >= first { b.from[i - first] = b.spans.len().to_u32() }
+        let r = doc.rows[i]
+        if r.file_idx != file {
+            file = r.file_idx
+            fresh = syntax.start(lang_name(doc.files[file.to_u64()].path))
+        }
+        match r.kind {
+            .FileHeader | .HunkHeader => {
+                old = fresh
+                new = fresh
+            }
+            .Removed => { lex(mut old, doc, i, mut b.spans); count += 1 }
+            .Added => { lex(mut new, doc, i, mut b.spans); count += 1 }
+            .Context => {
+                lex(mut new, doc, i, mut b.spans)
+                old = new
+                count += 1
+            }
+        }
+    }
+    // Close the last row and leave the tail of a short block empty.
+    for i in end - first..=BLOCK { b.from[i] = b.spans.len().to_u32() }
+    count
+}
+
+priv fn lex(mut lexer: syntax.Lexer, doc: bdiff.parser.DiffDoc, row: u64, mut out: Vec<syntax.Span>) {
+    let text: view str = doc.row_text(row)
+    let base = out.len()
+    let stop = if text.len() > MAX_LEX_BYTES { text.floor_char_boundary(MAX_LEX_BYTES) } else { text.len() }
+    let line: view str = text[0..stop]
+    let at: u64 = 0
+    while at < stop {
+        let run = syntax.next(mut lexer, line, at)
+        if run.end <= at { break }
+        // Whitespace has no ink, so it joins the run before it: fewer spans, fewer draw calls.
+        let n = out.len()
+        if n > base && (out[n - 1].tone == run.tone || run.tone == .Space) {
+            out[n - 1].end = run.end
+        } else {
+            out.push(syntax.Span { start: at, end: run.end, tone: run.tone })
+        }
+        at = run.end
+    }
+}
+
+/// The lexer to use for `path`. Languages `pkg/syntax` lacks borrow the closest one: brace
+/// languages share C's comments and strings, `#`-comment formats share Python's.
+pub fn lang_name(path: str) -> str {
+    let b: [u8] = path
+    let .Some(dot) = std.bytes.rfind_byte(b, '.') else { return "" }
+    let ext = path[dot + 1..path.len()]
+    match ext {
+        "go" | "java" | "kt" | "swift" | "cs" | "dart" | "php" | "zig" | "scala" | "proto" => "c"
+        "toml" | "yaml" | "yml" | "rb" => "python"
+        "htm" | "html" | "css" | "md" | "txt" | "lock" => ""
+        _ => ext
+    }
+}

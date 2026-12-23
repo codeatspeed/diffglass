@@ -1,0 +1,26 @@
+/// Where a native `bdiff` gets its text: a path argument, or stdin.
+namespace bdiff.input
+
+/// The input is over `bdiff.parser.MAX_INPUT`.
+@derive(Copy)
+pub struct TooLarge {}
+
+/// What the command line asked for: the text of a diff, or `.None` when there is nothing to read
+/// because no path was given and stdin is a terminal.
+pub fn read(args: [str]) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, TooLarge } {
+    let raw = std.bytes.Bytes.new()
+    if args.len() > 0 && args[0] != "-" {
+        std.sys.Fs.read_into(args[0], mut raw)?
+        if raw.len() > bdiff.parser.MAX_INPUT { fail TooLarge {} }
+    } else {
+        if args.len() == 0 && std.sys.Stdio.is_tty(0) { return .None }
+        while std.sys.Stdio.read_in(mut raw)? > 0 {
+            if raw.len() > bdiff.parser.MAX_INPUT { fail TooLarge {} }
+        }
+    }
+    // Patches quote whatever bytes the repository holds, so Latin-1 files must not stop a review.
+    let text = std.text.from_utf8_lossy(raw)
+    // Replacement characters are longer than the bytes they replace.
+    if text.len() > bdiff.parser.MAX_INPUT { fail TooLarge {} }
+    .Some(move text)
+}

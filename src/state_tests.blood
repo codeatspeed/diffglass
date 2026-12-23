@@ -1,0 +1,191 @@
+namespace bdiff.state
+
+priv fn loaded(rows: u64, files: u64) -> State {
+    let s = State.new(.Web)
+    s.load(bdiff.stress.synth_diff(rows, files))
+    s
+}
+
+priv fn send(mut s: State, move msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, move msg, mut cmds)
+}
+
+/// Runs frames at 120 Hz until the springs rest; returns how many it took.
+priv fn settle(mut s: State) -> u64 {
+    let now: u64 = 1_000_000_000
+    let n: u64 = 0
+    while s.moving() && n < 1000 {
+        send(mut s, .Frame { now_ns: now })
+        now += 8_333_333
+        n += 1
+    }
+    n
+}
+
+test "the window is the viewport plus overscan, wherever it is" {
+    let s = loaded(2000, 10)
+    // 756 points of viewport is 37.8 rows.
+    let (a, b) = s.window()
+    assert a == 0 && b == 38 + 1 + OVERSCAN
+    send(mut s, .Wheel { dx: 0.0, dy: 1010.0 })
+    let (c, d) = s.window()
+    assert c == 50 && d == 50 + 38 + 1 + OVERSCAN
+    send(mut s, .Bottom)
+    let (e, f) = s.window()
+    assert f == 2000 && e == 1962
+    assert s.scroll_y() == s.max_scroll()
+}
+
+test "scrolling clamps at both ends and survives a resize" {
+    let s = loaded(500, 5)
+    send(mut s, .Wheel { dx: -50.0, dy: -400.0 })
+    assert s.scroll_y() == 0.0 && s.scroll_x == 0.0
+    send(mut s, .Wheel { dx: 0.0, dy: 1000000.0 })
+    assert s.scroll_y() == s.max_scroll()
+    send(mut s, .Resize { w: 900.0, h: 20000.0 })
+    assert s.scroll_y() == 0.0 && s.max_scroll() == 0.0
+    let (a, b) = s.window()
+    assert a == 0 && b == 500
+}
+
+test "j springs to the next file and lands exactly on its header" {
+    let s = loaded(4000, 20)
+    send(mut s, .NextFile)
+    assert s.active == 1 && s.moving()
+    assert s.scroll_y() == 0.0
+    let last = s.scroll_y()
+    let now: u64 = 5_000_000_000
+    for _i in 0..12u64 {
+        send(mut s, .Frame { now_ns: now })
+        now += 8_333_333
+        assert s.scroll_y() >= last
+        last = s.scroll_y()
+    }
+    let target = s.doc.files[1].start_row.to_f64() * ROW_H
+    assert last > 0.0 && last < target
+    let frames = settle(mut s)
+    assert frames > 0 && frames < 240
+    assert s.scroll_y() == target
+    assert s.marker.x == SIDE_ROW_H
+    let (first, _) = s.window()
+    assert s.doc.rows[first].kind == .FileHeader
+
+    send(mut s, .PrevFile)
+    let _ = settle(mut s)
+    assert s.active == 0 && s.scroll_y() == 0.0
+    send(mut s, .PrevFile)
+    assert !s.moving()
+}
+
+test "a second jump mid-flight does not move the page or lose its speed" {
+    let s = loaded(4000, 40)
+    send(mut s, .NextFile)
+    for i in 0..6u64 { send(mut s, .Frame { now_ns: 1_000_000_000 + i * 8_333_333 }) }
+    let y = s.scroll_y()
+    let speed = s.glide.v
+    assert speed != 0.0
+    send(mut s, .NextFile)
+    assert s.active == 2
+    assert (s.scroll_y() - y).abs() < 0.01
+    assert s.glide.v == speed
+}
+
+test "the wheel interrupts a jump where it is" {
+    let s = loaded(4000, 20)
+    send(mut s, .NextFile)
+    for i in 0..10u64 { send(mut s, .Frame { now_ns: 1_000_000_000 + i * 8_333_333 }) }
+    let y = s.scroll_y()
+    send(mut s, .Wheel { dx: 0.0, dy: 3.0 })
+    assert (s.scroll_y() - (y + 3.0)).abs() < 0.01
+    assert !motion.moving(s.glide)
+}
+
+test "a far jump is shortened to a few viewports and stays exact" {
+    let s = loaded(4000, 20)
+    send(mut s, .Bottom)
+    let _ = settle(mut s)
+    send(mut s, .SideClick { y: SIDE_PAD + 1.0 - s.side_scroll })
+    assert s.active == 0
+    assert s.scroll_y() <= s.view_h().to_f64() * GLIDE_VIEWS && s.scroll_y() > 0.0
+    let _ = settle(mut s)
+    assert s.scroll_y() == 0.0
+}
+
+test "scrolling moves the active file and keeps it visible in the sidebar" {
+    let s = loaded(4000, 100)
+    let row = s.doc.files[70].start_row.to_f64()
+    send(mut s, .Wheel { dx: 0.0, dy: (row * ROW_H + 5.0).to_f32() })
+    assert s.active == 70
+    let (first, last) = s.side_window()
+    assert first <= 70 && 70 < last
+    let _ = settle(mut s)
+    assert s.marker.x == 70.0 * SIDE_ROW_H
+}
+
+test "reduced motion lands at once" {
+    let s = loaded(2000, 10)
+    s.reduced = true
+    send(mut s, .NextFile)
+    assert !s.moving() && s.scroll_y() == s.doc.files[1].start_row.to_f64() * ROW_H
+}
+
+test "the palette ranks, wraps, and jumps" {
+    let s = loaded(4000, 40)
+    send(mut s, .PaletteOpen)
+    assert s.palette.open && s.palette.hits.len() == PALETTE_LIMIT
+    assert s.palette.hits[3].file == 3
+    let want: u64 = 27
+    let path = s.doc.files[want].path.clone()
+    send(mut s, .PaletteQuery { text: path.clone() })
+    assert s.palette.hits[0].file == want
+    assert s.palette.hits[0].marks.len() == path.len()
+    send(mut s, .PaletteQuery { text: "27" })
+    assert s.palette.hits.len() >= 1 && s.palette.hits[0].file == want
+    let count = s.palette.hits.len()
+    send(mut s, .PaletteMove { n: -1 })
+    assert s.palette.sel == count - 1
+    send(mut s, .PaletteMove { n: 1 })
+    assert s.palette.sel == 0
+    send(mut s, .PaletteAccept)
+    assert !s.palette.open && s.active == want
+    send(mut s, .PaletteOpen)
+    send(mut s, .PaletteQuery { text: "zzzzqqqq" })
+    assert s.palette.hits.len() == 0
+    send(mut s, .PaletteAccept)
+    assert s.palette.open && s.active == want
+    send(mut s, .PaletteClose)
+    assert !s.palette.open
+}
+
+test "the scrollbar maps its track onto the document" {
+    let s = loaded(4000, 20)
+    let (top, h) = s.thumb()
+    assert top == 0.0 && h == 28.0
+    send(mut s, .ThumbDown { y: 10.0 })
+    assert s.scroll_y() == 0.0
+    send(mut s, .ThumbMove { y: 10.0 + s.view_h() })
+    assert s.scroll_y() == s.max_scroll()
+    send(mut s, .ThumbUp)
+    send(mut s, .ThumbMove { y: 0.0 })
+    assert s.scroll_y() == s.max_scroll()
+    let short = loaded(10, 1)
+    let (_, none) = short.thumb()
+    assert none == 0.0
+}
+
+test "messages on an empty app do nothing" {
+    let s = State.new(.Mac)
+    send(mut s, .NextFile)
+    send(mut s, .PrevFile)
+    send(mut s, .Bottom)
+    send(mut s, .Pages { n: 1 })
+    send(mut s, .PaletteOpen)
+    send(mut s, .PaletteAccept)
+    send(mut s, .SideClick { y: 40.0 })
+    send(mut s, .ThumbDown { y: 1.0 })
+    send(mut s, .Wheel { dx: 1.0, dy: 9.0 })
+    assert !s.palette.open && !s.moving() && s.scroll_y() == 0.0
+    s.load("hello")
+    assert !s.has_doc() && s.note != ""
+}

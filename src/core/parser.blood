@@ -1,0 +1,284 @@
+/// Flat unified-diff parser. One pass turns the text into two contiguous arrays: every visible
+/// line as a 24-byte `DiffRow`, and one `FileEntry` per file. Rows hold byte offsets into
+/// `DiffDoc.text`, never copies, so scrolling is an index into `rows` and nothing else.
+namespace bdiff.parser
+
+@derive(Copy, Eq, Show)
+pub enum RowKind { FileHeader, HunkHeader, Added, Removed, Context }
+
+/// One visible line. `start..start + len` is its text in `DiffDoc.text`, without the `+`/`-`/space
+/// marker and without a trailing CR. Line numbers are 1-based; 0 means "none on this side".
+@derive(Copy, Eq, Show)
+pub struct DiffRow {
+    pub kind: RowKind
+    pub file_idx: u32
+    pub start: u32
+    pub len: u32
+    pub old_no: u32 = 0
+    pub new_no: u32 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum FileStatus { Modified, Added, Deleted, Renamed, Binary, Combined }
+
+pub struct FileEntry {
+    pub path: str
+    pub status: FileStatus = .Modified
+    pub added_count: u32 = 0
+    pub removed_count: u32 = 0
+    /// Index of the file's `FileHeader` row.
+    pub start_row: u32 = 0
+    /// Rows the file owns, its header included.
+    pub row_count: u32 = 0
+}
+
+pub struct DiffDoc {
+    pub text: str = ""
+    pub rows: Vec<DiffRow> = []
+    pub files: Vec<FileEntry> = []
+    pub added: u64 = 0
+    pub removed: u64 = 0
+}
+
+/// The text of row `i`, borrowed from the document.
+pub fn DiffDoc.row_text(d: DiffDoc, i: u64) -> view str {
+    let r = d.rows[i]
+    d.text[r.start.to_u64()..r.start.to_u64() + r.len.to_u64()]
+}
+
+/// Offsets are `u32`, so a larger input is refused by the hosts before it gets here.
+pub const MAX_INPUT: u64 = 4294967295u64
+
+@derive(Copy)
+priv struct Hunk { old_no: u32, new_no: u32, old_left: u32, new_left: u32 }
+
+/// Parses `input`, which the document then owns. Never fails: text that is not part of a diff
+/// (commit messages, `index` lines, mail headers) is skipped, and a truncated hunk keeps the
+/// rows it has.
+pub fn parse_diff(move input: str) -> DiffDoc requires input.len() <= MAX_INPUT {
+    let rows: Vec<DiffRow> = []
+    let files: Vec<FileEntry> = []
+    let b: [u8] = input
+    let n = b.len()
+    // An average diff line is ~40 bytes; one reservation saves the regrowth copies.
+    rows.reserve(n / 40 + 16)
+    let hunk = Hunk { old_no: 0, new_no: 0, old_left: 0, new_left: 0 }
+    // The open file still takes its path from the next `---`/`+++` pair.
+    let want_paths = false
+    let added: u32 = 0
+    let removed: u32 = 0
+    let file: u32 = 0
+    let at: u64 = 0
+    while at < n {
+        let nl = std.bytes.find_byte(b, at, n, '\n')
+        let end = if nl > at && b[nl - 1] == '\r' { nl - 1 } else { nl }
+        let c: u8 = if at < end { b[at] } else { ' ' }
+        if hunk.old_left > 0 || hunk.new_left > 0 {
+            // Body. The hunk header's counts decide where it stops, so a removed `-- x` line
+            // (`--- x` on the wire) is never read as a file header.
+            let body = if at < end { at + 1 } else { at }
+            let start = body.to_u32()
+            let len = (end - body).to_u32()
+            if c == ' ' && hunk.old_left > 0 && hunk.new_left > 0 {
+                rows.push(DiffRow { kind: .Context, file_idx: file, start, len, old_no: hunk.old_no, new_no: hunk.new_no })
+                hunk.old_no += 1
+                hunk.new_no += 1
+                hunk.old_left -= 1
+                hunk.new_left -= 1
+                at = nl + 1
+                continue
+            }
+            if c == '+' && hunk.new_left > 0 {
+                rows.push(DiffRow { kind: .Added, file_idx: file, start, len, new_no: hunk.new_no })
+                hunk.new_no += 1
+                hunk.new_left -= 1
+                added += 1
+                at = nl + 1
+                continue
+            }
+            if c == '-' && hunk.old_left > 0 {
+                rows.push(DiffRow { kind: .Removed, file_idx: file, start, len, old_no: hunk.old_no })
+                hunk.old_no += 1
+                hunk.old_left -= 1
+                removed += 1
+                at = nl + 1
+                continue
+            }
+            if c != '\\' {
+                // Wrong counts or a cut-off patch: close the hunk and read this line as a header.
+                hunk.old_left = 0
+                hunk.new_left = 0
+            }
+        }
+        if c == '\\' && files.len() > 0 && rows.len() > 0 {
+            // "\ No newline at end of file" belongs to the line above and has no number.
+            rows.push(DiffRow { kind: .Context, file_idx: file, start: at.to_u32(), len: (end - at).to_u32() })
+        } else if c == 'd' && has(b, at, end, "diff --") {
+            let combined = has(b, at, end, "diff --cc ") || has(b, at, end, "diff --combined ")
+            if combined || has(b, at, end, "diff --git ") {
+                close_file(mut files, rows.len(), added, removed)
+                added = 0
+                removed = 0
+                let path = if combined {
+                    let sp = std.bytes.find_byte(b, at + 7, end, ' ')
+                    clean_path(b, std.num.min(sp + 1, end), end, "")
+                } else { git_line_path(b, at + 11, end) }
+                file = open_file(mut files, mut rows, at, end, move path)
+                if combined { files[file.to_u64()].status = .Combined }
+                want_paths = true
+            }
+        } else if c == '@' && files.len() > 0 && has(b, at, end, "@@ -") {
+            if parse_hunk(b, at + 4, end) is .Some(h) {
+                hunk = h
+                want_paths = false
+                rows.push(DiffRow { kind: .HunkHeader, file_idx: file, start: at.to_u32(), len: (end - at).to_u32() })
+            }
+        } else if c == '-' && has(b, at, end, "--- ") && nl + 1 < n && has(b, nl + 1, n, "+++ ") {
+            let nl2 = std.bytes.find_byte(b, nl + 1, n, '\n')
+            let end2 = if b[nl2 - 1] == '\r' { nl2 - 1 } else { nl2 }
+            let old_path = clean_path(b, at + 4, end, "a/")
+            let new_path = clean_path(b, nl + 5, end2, "b/")
+            let deleted = new_path == "/dev/null"
+            let created = old_path == "/dev/null"
+            let path = if deleted { move old_path } else { move new_path }
+            if want_paths {
+                files[file.to_u64()].path = move path
+                want_paths = false
+            } else {
+                close_file(mut files, rows.len(), added, removed)
+                added = 0
+                removed = 0
+                file = open_file(mut files, mut rows, at, end, move path)
+            }
+            if deleted { files[file.to_u64()].status = .Deleted }
+            if created { files[file.to_u64()].status = .Added }
+            at = nl2 + 1
+            continue
+        } else if want_paths {
+            // Git's extended headers, only between `diff --git` and the first hunk.
+            let f = file.to_u64()
+            if c == 'n' && has(b, at, end, "new file mode") {
+                files[f].status = .Added
+            } else if c == 'd' && has(b, at, end, "deleted file mode") {
+                files[f].status = .Deleted
+            } else if c == 'r' && has(b, at, end, "rename to ") {
+                files[f].status = .Renamed
+                files[f].path = clean_path(b, at + 10, end, "")
+            } else if (c == 'B' && has(b, at, end, "Binary files ")) || (c == 'G' && has(b, at, end, "GIT binary patch")) {
+                files[f].status = .Binary
+                want_paths = false
+            }
+        }
+        at = nl + 1
+    }
+    close_file(mut files, rows.len(), added, removed)
+    let total_added: u64 = 0
+    let total_removed: u64 = 0
+    for f in files {
+        total_added += f.added_count.to_u64()
+        total_removed += f.removed_count.to_u64()
+    }
+    DiffDoc { text: move input, rows: move rows, files: move files, added: total_added, removed: total_removed }
+}
+
+@inline
+priv fn has(b: [u8], at: u64, end: u64, lit: str) -> bool {
+    end - at >= lit.len() && std.bytes.starts_with(b[at..end], lit)
+}
+
+priv fn open_file(mut files: Vec<FileEntry>, mut rows: Vec<DiffRow>, at: u64, end: u64, move path: str) -> u32 {
+    let idx = files.len().to_u32()
+    files.push(FileEntry { path: move path, start_row: rows.len().to_u32() })
+    rows.push(DiffRow { kind: .FileHeader, file_idx: idx, start: at.to_u32(), len: (end - at).to_u32() })
+    idx
+}
+
+priv fn close_file(mut files: Vec<FileEntry>, row_end: u64, added: u32, removed: u32) {
+    if files.len() == 0 { return }
+    let last = files.len() - 1
+    files[last].added_count = added
+    files[last].removed_count = removed
+    files[last].row_count = row_end.to_u32() - files[last].start_row
+}
+
+/// Reads `A[,B] +C[,D] @@` from just after `@@ -`.
+priv fn parse_hunk(b: [u8], from: u64, end: u64) -> Option<Hunk> {
+    let (old_no, p1) = number(b, from, end)
+    if p1 == from { return .None }
+    let old_left: u32 = 1
+    let p = p1
+    if p < end && b[p] == ',' {
+        let (v, q) = number(b, p + 1, end)
+        old_left = v
+        p = q
+    }
+    if p + 2 > end || b[p] != ' ' || b[p + 1] != '+' { return .None }
+    let (new_no, p2) = number(b, p + 2, end)
+    if p2 == p + 2 { return .None }
+    let new_left: u32 = 1
+    p = p2
+    if p < end && b[p] == ',' {
+        let (v, q) = number(b, p + 1, end)
+        new_left = v
+        p = q
+    }
+    if !has(b, p, end, " @@") { return .None }
+    .Some(Hunk { old_no, new_no, old_left, new_left })
+}
+
+/// Decimal digits from `from`; the second value is the index after them. Saturates far below
+/// `u32.MAX` so a hostile header cannot overflow the line counters.
+priv fn number(b: [u8], from: u64, end: u64) -> (u32, u64) {
+    let v: u32 = 0
+    let i = from
+    while i < end && b[i] >= '0' && b[i] <= '9' {
+        if v < 100_000_000 { v = v * 10 + (b[i] - '0').to_u32() }
+        i += 1
+    }
+    (v, i)
+}
+
+/// The path in `a/X b/X`. Both halves have one length unless the file was renamed, and then a
+/// `rename to` line follows and replaces this.
+priv fn git_line_path(b: [u8], from: u64, end: u64) -> str {
+    if end <= from { return "" }
+    let half = (end - from) / 2
+    if (end - from) % 2 == 1 && b[from + half] == ' ' {
+        return clean_path(b, from + half + 1, end, "b/")
+    }
+    clean_path(b, from, end, "a/")
+}
+
+/// Unquotes a path, drops a GNU timestamp (after a tab) and strips `prefix`.
+priv fn clean_path(b: [u8], from: u64, end: u64, prefix: str) -> str {
+    let out = std.bytes.Bytes.new()
+    if from < end && b[from] == '"' {
+        unquote(b, from + 1, end, mut out)
+    } else {
+        out.push_bytes(b[from..std.bytes.find_byte(b, from, end, '\t')])
+    }
+    let skip = if prefix.len() > 0 && has(out.view_of(), 0, out.len(), prefix) { prefix.len() } else { 0u64 }
+    std.text.from_utf8_lossy(out.view_of()[skip..out.len()])
+}
+
+/// Git's C-style quoting: `\"`, `\\`, `\t`, `\n` and three-digit octal bytes.
+priv fn unquote(b: [u8], from: u64, end: u64, mut out: std.bytes.Bytes) {
+    let i = from
+    while i < end && b[i] != '"' {
+        if b[i] != '\\' || i + 1 >= end {
+            out.push_byte(b[i])
+            i += 1
+            continue
+        }
+        let e = b[i + 1]
+        if e >= '0' && e <= '3' && i + 3 < end && is_octal(b[i + 2]) && is_octal(b[i + 3]) {
+            out.push_byte((e - '0') * 64 + (b[i + 2] - '0') * 8 + (b[i + 3] - '0'))
+            i += 4
+            continue
+        }
+        out.push_byte(if e == 't' { '\t' } else if e == 'n' { '\n' } else { e })
+        i += 2
+    }
+}
+
+priv fn is_octal(c: u8) -> bool { c >= '0' && c <= '7' }

@@ -1,0 +1,19 @@
+/// `bdiff`: a unified diff reviewer on `pkg/ui`. One codebase, two hosts: a native macOS window
+/// (`bdiff.main`) and a zero-import WebAssembly surface (`bdiff.web`).
+Package {
+    name: "bdiff"
+    version: "0.1.0"
+    src: "src"
+    entry: "bdiff.main"
+    deps: [
+        Dep { name: "bdiff.core", source: .Path { path: "src/core" } }
+        Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.web", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "bdiff_*"]
+    }
+}

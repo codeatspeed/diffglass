@@ -1,0 +1,76 @@
+namespace bdiff.highlight
+
+priv fn tone_at(c: Cache, row: u64, at: u64) -> syntax.Tone {
+    for s in c.spans(row) { if s.start <= at && at < s.end { return s.tone } }
+    .Plain
+}
+
+test "only the viewport is tokenized, and only once" {
+    let doc = bdiff.parser.parse_diff(bdiff.stress.synth_diff(50_000, 200))
+    let c = Cache.new()
+    c.ensure(doc, 25_000, 25_070)
+    assert c.lexed_rows > 0 && c.lexed_rows <= 70 + 3 * BLOCK
+    let once = c.lexed_rows
+    c.ensure(doc, 25_000, 25_070)
+    assert c.lexed_rows == once
+    c.ensure(doc, 25_004, 25_074)
+    assert c.lexed_rows <= once + 2 * BLOCK
+    assert c.spans(0).len() == 0
+}
+
+test "tokens are colored per language and spans cover the line" {
+    let doc = bdiff.parser.parse_diff("--- a/m.rs\n+++ b/m.rs\n@@ -1,2 +1,2 @@\n fn main() { let x = 42; } // hi\n-old\n+\"s\"\n--- a/x.unknown\n+++ b/x.unknown\n@@ -1 +1 @@\n-fn\n+fn\n")
+    let c = Cache.new()
+    c.ensure(doc, 0, doc.rows.len())
+    assert tone_at(c, 2, 0) == .Keyword
+    assert tone_at(c, 2, 3) == .Function
+    assert tone_at(c, 2, 20) == .Number
+    assert tone_at(c, 2, 27) == .Comment
+    assert tone_at(c, 4, 1) == .StringLit
+    assert c.spans(0).len() == 0 && c.spans(1).len() == 0
+    let at: u64 = 0
+    for s in c.spans(2) { assert s.start == at; at = s.end }
+    assert at == doc.row_text(2).len()
+    assert tone_at(c, 7, 0) != .Keyword
+}
+
+test "a comment opened on the removed side does not leak into added lines" {
+    let doc = bdiff.parser.parse_diff("--- a/m.c\n+++ b/m.c\n@@ -1,3 +1,2 @@\n-/* old\n-still old */\n+int x;\n int y;\n")
+    let c = Cache.new()
+    c.ensure(doc, 0, 6)
+    assert tone_at(c, 2, 0) == .Comment && tone_at(c, 3, 0) == .Comment
+    assert tone_at(c, 4, 0) != .Comment && tone_at(c, 5, 0) != .Comment
+}
+
+test "the lexer warms up across a block edge" {
+    let out = std.bytes.Bytes.new()
+    out.push_str("--- a/m.c\n+++ b/m.c\n@@ -0,0 +1,60 @@\n")
+    for i in 0..60u64 { out.push_str(if i == 20 { "+/* open\n" } else { "+word\n" }) }
+    let doc = bdiff.parser.parse_diff(out.to_str()?)
+    let c = Cache.new()
+    c.ensure(doc, 32, 40)
+    assert tone_at(c, 33, 0) == .Comment
+    assert tone_at(c, 5, 0) == .Plain
+}
+
+test "very long and non-ASCII lines stay on character boundaries" {
+    let out = std.bytes.Bytes.new()
+    out.push_str("--- a/m.js\n+++ b/m.js\n@@ -0,0 +1,1 @@\n+a")
+    for _i in 0..3000u64 { out.push_str("é") }
+    let doc = bdiff.parser.parse_diff(out.to_str()?)
+    let c = Cache.new()
+    c.ensure(doc, 0, 3)
+    let s = c.spans(2)
+    assert s.len() > 0
+    assert s[s.len() - 1].end <= MAX_LEX_BYTES
+    assert doc.row_text(2).is_char_boundary(s[s.len() - 1].end)
+}
+
+test "warm scrolling allocates nothing" {
+    let doc = bdiff.parser.parse_diff(bdiff.stress.synth_diff(20_000, 80))
+    let c = Cache.new()
+    for i in 0..400u64 { c.ensure(doc, i * 40, i * 40 + 70) }
+    let before = std.perf.heap_allocs()
+    for i in 0..100u64 { c.ensure(doc, i * 40, i * 40 + 70) }
+    assert std.perf.heap_allocs() == before
+}

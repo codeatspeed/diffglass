@@ -1,0 +1,143 @@
+// Drives dist/surface.wasm the way the page does: `web/build.sh && node --test web/test.mjs`.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { EV, HEADER, HEADER_BYTES, HEADER_WORDS, decodeWakeup } from '../dist/js/abi.js'
+
+const { module, instance: { exports: w } } =
+  await WebAssembly.instantiate(readFileSync(new URL('../dist/surface.wasm', import.meta.url)))
+const FRAME_NS = 8_333_333n
+const PALETTE_OPEN = 2
+const KEY = { esc: 27, enter: 13, down: 63233 }
+
+const TWO = `--- a/src/one.rs
++++ b/src/one.rs
+@@ -1 +1 @@
+-\tlet alpha = 1;
++\tlet beta = 2;
+--- a/two.py
++++ b/two.py
+@@ -1 +1 @@
+-x
++y
+`
+
+function open(width = 1200, height = 800) {
+  const h = w.open_surface(width, height, 0)
+  const header = w.blood_alloc(HEADER_BYTES, 16)
+  let now = 1_000_000n
+  w.bdiff_set_cell(h, 7.8)
+  const page = {
+    h,
+    step(kind = 0, a = 0, b = 0) {
+      now += FRAME_NS
+      assert.equal(w.step_surface(h, now, kind, 0, a, b, header, HEADER_WORDS), 1)
+      const v = new DataView(w.memory.buffer, header, HEADER_BYTES)
+      const n = v.getUint32(HEADER.textBytes, true)
+      const at = w.blood_alloc(Math.max(n, 1), 16)
+      w.read_surface_text(h, at, n)
+      const text = Buffer.from(w.memory.buffer, at, n).toString()
+      w.blood_free(at, Math.max(n, 1))
+      const wakeup = decodeWakeup(v.getUint32(HEADER.flags, true), v.getBigUint64(HEADER.deadlineNs, true))
+      return { text, runs: v.getUint32(HEADER.runs, true), focus: v.getBigUint64(HEADER.focus, true), moving: wakeup.kind === 'now' }
+    },
+    input(kind, mods, a, b = 0) { w.bdiff_input(h, now, kind, mods, a, b) },
+    key(code, mods = 0) { this.input(EV.key, mods, typeof code === 'string' ? code.charCodeAt(0) : code) },
+    load(data) {
+      const bytes = Buffer.from(data)
+      const at = w.blood_alloc(Math.max(bytes.length, 1), 16)
+      new Uint8Array(w.memory.buffer, at, bytes.length).set(bytes)
+      w.bdiff_stage(h, at, bytes.length)
+      w.blood_free(at, Math.max(bytes.length, 1))
+      return w.bdiff_parse(h)
+    },
+    /// Steps until the springs rest and returns the number of frames that took.
+    settle() {
+      for (let n = 1; n < 400; n++) if (!this.step().moving) return n
+      assert.fail('a spring never came to rest')
+    },
+  }
+  page.step(EV.resize, width * 16, height * 16)
+  return page
+}
+
+test('the module needs nothing from the page', () => {
+  assert.deepEqual(WebAssembly.Module.imports(module), [])
+})
+
+test('the empty page offers a drop zone and the stress test', () => {
+  const { text } = open().step()
+  assert.match(text, /Drop a \.patch file here/)
+  assert.match(text, /Load 50k-Line Stress Test/)
+})
+
+test('a dropped file renders its files and rows', () => {
+  const p = open()
+  assert.equal(p.load(TWO), 8)
+  const { text } = p.step()
+  for (const s of ['src/one.rs', 'two.py', 'beta']) assert.ok(text.includes(s), s)
+})
+
+test('input that is not a diff, not UTF-8, or empty is reported', () => {
+  for (const data of ['hello\n', Buffer.from([0xff, 0xfe, 0]), '']) {
+    const p = open()
+    assert.equal(p.load(data), 0)
+    assert.match(p.step().text, /No unified diff found/)
+  }
+})
+
+test('Cmd+K focuses the palette, whose own keys pick a file', () => {
+  const p = open()
+  p.load(TWO)
+  assert.equal(p.step().focus, 0n)
+  p.key('k', 1)
+  assert.equal(w.bdiff_status(p.h) & PALETTE_OPEN, PALETTE_OPEN)
+  assert.notEqual(p.step().focus, 0n)
+  p.key(KEY.esc)
+  assert.equal(w.bdiff_status(p.h) & PALETTE_OPEN, 0)
+  assert.equal(p.step().focus, 0n)
+
+  p.key('k', 1)
+  p.step()
+  p.key(KEY.down)
+  p.key(KEY.enter)
+  assert.equal(w.bdiff_status(p.h) & PALETTE_OPEN, 0)
+  assert.ok(p.settle() > 5)
+})
+
+test('50,000 rows: j springs to the next file, and a frame holds only what is on screen', () => {
+  const p = open()
+  w.bdiff_stage_stress(p.h)
+  assert.equal(w.bdiff_parse(p.h), 50_000)
+  const first = p.step()
+  assert.match(first.text, /50,000 rows/)
+  assert.ok(first.runs < 1000, `${first.runs} runs`)
+  p.key('j')
+  const frames = p.settle()
+  assert.ok(frames > 5 && frames < 200, `${frames} frames`)
+  assert.ok(p.step().runs < 1000)
+})
+
+test('the wheel scrolls down and stops at the end', () => {
+  const p = open()
+  w.bdiff_stage_stress(p.h)
+  w.bdiff_parse(p.h)
+  const top = p.step().text
+  p.input(EV.move, 0, 800 * 16, 400 * 16)
+  p.input(EV.scroll, 0, 0, -8000 * 16)
+  const lower = p.step()
+  assert.notEqual(lower.text, top)
+  assert.equal(lower.moving, true) // the sidebar indicator follows
+  p.input(EV.scroll, 0, 0, -20_000_000 * 16)
+  p.settle()
+  const end = p.step().text
+  p.input(EV.scroll, 0, 0, -4000 * 16)
+  assert.equal(p.step().text, end)
+})
+
+test('a closed or unknown surface is refused', () => {
+  const p = open()
+  w.close_surface(p.h)
+  assert.equal(w.bdiff_parse(p.h), 0)
+  assert.equal(w.bdiff_status(0n), 0)
+})

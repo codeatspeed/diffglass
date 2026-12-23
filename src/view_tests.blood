@@ -1,0 +1,19 @@
+namespace bdiff.view
+
+test "counts group by thousands" {
+    assert count(0) == "0"
+    assert count(999) == "999"
+    assert count(1005) == "1,005"
+    assert count(50_000) == "50,000"
+    assert count(1_020_300) == "1,020,300"
+}
+
+test "microseconds read as milliseconds" {
+    assert millis(847) == "0.84"
+    assert millis(3090) == "3.09"
+}
+
+test "names come from the end of a path" {
+    assert base_name("a/b/c.rs") == "c.rs"
+    assert base_name("c.rs") == "c.rs"
+}

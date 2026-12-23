@@ -1,0 +1,490 @@
+/// The dark review UI. Diff rows, sidebar rows and palette rows are flat `paint_rect`/`paint_text`
+/// marks on a handful of retained nodes, so a frame costs what is on screen, not what is loaded.
+namespace bdiff.view
+
+pub const TAB: u64 = 4
+priv const CODE_PT: f32 = 13.0
+priv const ROW: f32 = 20.0
+priv const PALETTE_W: f32 = 620.0
+priv const PALETTE_TOP: f32 = 96.0
+
+priv const BG: u32 = 0x0D0F13
+priv const PANEL: u32 = 0x13161C
+priv const RAISED: u32 = 0x1B1F27
+priv const LINE: u32 = 0x262B35
+priv const TEXT: u32 = 0xD7DCE5
+priv const MUTED: u32 = 0x808999
+priv const FAINT: u32 = 0x555D6B
+priv const GREEN: u32 = 0x4CC38A
+priv const RED: u32 = 0xF2777A
+priv const BLUE: u32 = 0x6CA8FF
+priv const AMBER: u32 = 0xE3B341
+
+priv fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+priv fn tone_ink(t: syntax.Tone) -> u32 {
+    match t {
+        .Keyword => 0xC99BF5
+        .StringLit => 0x9FD08B
+        .Comment => 0x6F7888
+        .Number | .Constant => 0xF0A978
+        .Type => 0x74CDE0
+        .Function => 0x82B1FF
+        .Property | .Parameter => 0xA9C7E8
+        .Operator | .Punctuation => 0x9AA5B8
+        _ => TEXT
+    }
+}
+
+pub fn draw(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+    let root = v.style(ui.Style { bg: .Some(ink(BG)), pad: ui.Insets.zero(), clip_children: true })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        keys(s, mut v)
+        if s.has_doc() {
+            v.row("app", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                sidebar(s, mut v)
+                v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    top_bar(s, mut v)
+                    diff(s, mut v)
+                }
+            }
+        } else {
+            welcome(s, mut v)
+        }
+        if s.palette.open { palette(s, mut v) }
+        if s.drag_over { drop_veil(s, mut v) }
+    }
+}
+
+/// One binding table for both hosts; the browser shell forwards the same key codes AppKit sends.
+priv fn keys(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+    if s.palette.open { return }
+    let none = ui.Mods {}
+    v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .PaletteOpen)
+    v.key(.Char { ch: 'j' }, none, .NextFile)
+    v.key(.Char { ch: 'k' }, none, .PrevFile)
+    v.key(.Down, none, .Lines { n: 3 })
+    v.key(.Up, none, .Lines { n: -3 })
+    v.key(.PageDown, none, .Pages { n: 1 })
+    v.key(.PageUp, none, .Pages { n: -1 })
+    v.key(.Space, none, .Pages { n: 1 })
+    v.key(.Space, ui.Mods { shift: true }, .Pages { n: -1 })
+    v.key(.Home, none, .Top)
+    v.key(.End, none, .Bottom)
+    v.key(.Char { ch: 'g' }, none, .Top)
+    v.key(.Char { ch: 'G' }, ui.Mods { shift: true }, .Bottom)
+    v.key(.Char { ch: 'g' }, ui.Mods { shift: true }, .Bottom)
+}
+
+/// A dialog hears only the keys bound inside it.
+priv fn palette_keys(mut v: ui.View<bdiff.state.Msg>) {
+    let none = ui.Mods {}
+    let ctrl = ui.Mods { ctrl: true }
+    v.key(.Escape, none, .PaletteClose)
+    v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .PaletteClose)
+    v.key(.Enter, none, .PaletteAccept)
+    v.key(.Down, none, .PaletteMove { n: 1 })
+    v.key(.Up, none, .PaletteMove { n: -1 })
+    v.key(.Char { ch: 'n' }, ctrl, .PaletteMove { n: 1 })
+    v.key(.Char { ch: 'p' }, ctrl, .PaletteMove { n: -1 })
+}
+
+priv fn rect(mut v: ui.View<bdiff.state.Msg>, x: f32, y: f32, w: f32, h: f32, fill: ui.Color, radius: f32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill, radius })
+}
+
+priv fn text(mut v: ui.View<bdiff.state.Msg>, t: str, x: f32, y: f32, w: f32, h: f32, color: u32, font: ui.Font) {
+    if w <= 0.0 || t.len() == 0 { return }
+    let _ = v.paint_text(t, ui.PaintText { at: ui.Rect.new(x, y, w, h), color: ink(color), font })
+}
+
+priv fn sans(pt: f32, face: u8) -> ui.Font { ui.Font.sized(pt, face) }
+priv fn mono(pt: f32) -> ui.Font { ui.Font.sized(pt, ui.FACE_MONO) }
+priv fn mono_right(pt: f32) -> ui.Font { ui.Font.aligned(pt, ui.FACE_MONO, .Right) }
+
+// ── Sidebar ───────────────────────────────────────────────────────────────────────────────────
+
+priv fn sidebar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+    let w = bdiff.state.SIDE_W
+    let st = v.style(ui.Style { bg: .Some(ink(PANEL)), clip_children: true, pad: ui.Insets.zero() })
+    v.col("side", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: st }) { mut v =>
+        v.stack("side_head", ui.Box { w: .Fill, h: .Fixed { pt: bdiff.state.TOP_H } }) { mut v =>
+            text(mut v, "Files", 16.0, 0.0, 80.0, bdiff.state.TOP_H, TEXT, sans(13.0, ui.FACE_SEMIBOLD))
+            text(mut v, count(s.doc.files.len()), 60.0, 0.0, w - 76.0, bdiff.state.TOP_H, FAINT, mono_right(11.0))
+            rect(mut v, 0.0, bdiff.state.TOP_H - 1.0, w, 1.0, ink(LINE), 0.0)
+        }
+        v.stack("files", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let row_h = bdiff.state.SIDE_ROW_H
+            let top = bdiff.state.SIDE_PAD - s.side_scroll
+            // The sprung indicator: one pill that slides between rows.
+            rect(mut v, 8.0, top + s.marker.x, w - 16.0, row_h, ui.Color.from_rgb(BLUE, 0.16), 6.0)
+            rect(mut v, 8.0, top + s.marker.x + 6.0, 3.0, row_h - 12.0, ink(BLUE), 1.5)
+            let (first, last) = s.side_window()
+            for i in first..last {
+                let y = top + i.to_f32() * row_h
+                file_line(mut v, s.doc.files[i], i == s.active, y, w)
+            }
+        }
+        v.on_input { move e =>
+            match e.kind {
+                .Wheel { dy, .. } => .Send(.SideWheel { dy })
+                .Down { .. } => .Send(.SideClick { y: e.y })
+                _ => .Pass
+            }
+        }
+    }
+}
+
+priv fn file_line(mut v: ui.View<bdiff.state.Msg>, f: bdiff.parser.FileEntry, active: bool, y: f32, w: f32) {
+    let h = bdiff.state.SIDE_ROW_H
+    let (tag, tint) = badge(f.status)
+    text(mut v, tag, 20.0, y, 12.0, h, tint, mono(11.0))
+    let plus = "+${f.added_count}"
+    let minus = "-${f.removed_count}"
+    // Counts are right-aligned in two columns; the name takes what is left.
+    let minus_w = std.num.max(minus.len(), 3u64).to_f32() * 6.7
+    let plus_w = std.num.max(plus.len(), 3u64).to_f32() * 6.7
+    let right = w - 18.0
+    if f.removed_count > 0 { text(mut v, minus, right - minus_w, y, minus_w, h, RED, mono_right(11.0)) }
+    if f.added_count > 0 { text(mut v, plus, right - minus_w - 6.0 - plus_w, y, plus_w, h, GREEN, mono_right(11.0)) }
+    let room = right - minus_w - plus_w - 14.0 - 36.0
+    let name = base_name(f.path)
+    let fit: view str = fit_end(name, (room / 7.0).to_u64())
+    text(mut v, fit, 36.0, y, room, h, if active { TEXT } else { 0xAEB6C4 }, sans(12.5, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+}
+
+priv fn badge(st: bdiff.parser.FileStatus) -> (str, u32) {
+    match st {
+        .Modified => ("M", AMBER)
+        .Added => ("A", GREEN)
+        .Deleted => ("D", RED)
+        .Renamed => ("R", BLUE)
+        .Binary => ("B", MUTED)
+        .Combined => ("C", MUTED)
+    }
+}
+
+pub fn base_name(path: str) -> view str {
+    match std.bytes.rfind_byte(path, '/') {
+        .Some(at) => path[at + 1..path.len()]
+        .None => path[0..path.len()]
+    }
+}
+
+/// `t` cut to about `cells` bytes on a character boundary.
+priv fn fit_end(t: str, cells: u64) -> view str {
+    if t.len() <= cells { t[0..t.len()] } else { t[0..t.floor_char_boundary(cells)] }
+}
+
+// ── Top bar ───────────────────────────────────────────────────────────────────────────────────
+
+priv fn top_bar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+    let h = bdiff.state.TOP_H
+    let w = std.num.max(s.vw - bdiff.state.SIDE_W, 0.0)
+    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ink(BG)), clip_children: true }) }) { mut v =>
+        rect(mut v, 0.0, h - 1.0, w, 1.0, ink(LINE), 0.0)
+        v.stack("stats", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let f = s.doc.files[s.active]
+            let room = w - 132.0
+            let x = room - 8.0
+            if s.parse_us > 0 {
+                text(mut v, "parsed in ${millis(s.parse_us)} ms", x - 130.0, 0.0, 130.0, h, FAINT, mono_right(11.0))
+                x -= 142.0
+            }
+            text(mut v, "${count(s.doc.rows.len())} rows", x - 92.0, 0.0, 92.0, h, MUTED, mono_right(11.0))
+            x -= 98.0
+            text(mut v, "-${count(s.doc.removed)}", x - 62.0, 0.0, 62.0, h, RED, mono_right(12.0))
+            x -= 62.0
+            text(mut v, "+${count(s.doc.added)}", x - 66.0, 0.0, 66.0, h, GREEN, mono_right(12.0))
+            x -= 78.0
+            // The path keeps its end, which names the file, when it does not fit.
+            let cells = (std.num.max(x - 20.0, 0.0) / 7.9).to_u64()
+            text(mut v, fit_start(f.path, cells), 20.0, 0.0, x - 20.0, h, TEXT, mono(12.5))
+        }
+        let btn = v.style(ui.Style {
+            bg: .Some(ink(RAISED)), hover_bg: .Some(ink(LINE)), color: .Some(ink(TEXT))
+            border_w: 1.0, border: .Some(ink(LINE)), radius: 6.0
+            font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero()
+        })
+        v.col("find_box", ui.Box { w: .Fixed { pt: 132.0 }, h: .Fill, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
+            v.button_box("find", if s.os == .Mac { "Jump  ⌘K" } else { "Jump  ⌘K / ^K" }, .Fill, .Fill, btn, .PaletteOpen)
+        }
+    }
+}
+
+priv fn fit_start(t: str, cells: u64) -> view str {
+    if t.len() <= cells { return t[0..t.len()] }
+    let at = t.len() - cells
+    while at < t.len() && !t.is_char_boundary(at) { at += 1 }
+    t[at..t.len()]
+}
+
+/// `12345` as `12,345`.
+pub fn count(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let low = n % 1000
+    let pad = if low < 10 { "00" } else if low < 100 { "0" } else { "" }
+    "${count(n / 1000)},$pad$low"
+}
+
+/// Microseconds as milliseconds with two decimals.
+pub fn millis(us: u64) -> str {
+    let frac = us % 1000 / 10
+    "${us / 1000}.${if frac < 10 { "0" } else { "" }}$frac"
+}
+
+// ── Diff viewport ─────────────────────────────────────────────────────────────────────────────
+
+priv fn diff(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+    let font = mono(CODE_PT)
+    let cell = if s.cell_w > 0.0 { s.cell_w } else { v.measure_text("0000000000", font) / 10.0 }
+    let no_w = s.no_digits.to_f32() * 6.7 + 12.0
+    let gutter_w = no_w * 2.0 + 22.0
+    let code_w = std.num.max(s.vw - bdiff.state.SIDE_W - gutter_w - 12.0, 0.0)
+    let (first, last) = s.window()
+    let scroll = s.scroll_y()
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("diff", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+        v.stack("gutter", ui.Box { w: .Fixed { pt: gutter_w }, h: .Fill, style: clip }) { mut v =>
+            for i in first..last {
+                let r = s.doc.rows[i]
+                let y = (i.to_f64() * bdiff.state.ROW_H - scroll).to_f32()
+                rect(mut v, 0.0, y, gutter_w, ROW, row_fill(r.kind, true), 0.0)
+                if r.old_no > 0 { text(mut v, "${r.old_no}", 0.0, y, no_w, ROW, FAINT, mono_right(11.0)) }
+                if r.new_no > 0 { text(mut v, "${r.new_no}", no_w, y, no_w, ROW, if r.kind == .Added { GREEN } else { FAINT }, mono_right(11.0)) }
+                match r.kind {
+                    .Added => text(mut v, "+", gutter_w - 13.0, y, 10.0, ROW, GREEN, font)
+                    .Removed => text(mut v, "-", gutter_w - 13.0, y, 10.0, ROW, RED, font)
+                    _ => ()
+                }
+            }
+        }
+        v.on_input { move e => wheel(e) }
+        v.stack("code", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+            for i in first..last {
+                let r = s.doc.rows[i]
+                let y = (i.to_f64() * bdiff.state.ROW_H - scroll).to_f32()
+                let fill = row_fill(r.kind, false)
+                if fill.a > 0.0 { rect(mut v, 0.0, y, code_w, ROW, fill, 0.0) }
+                match r.kind {
+                    .FileHeader => {
+                        let f = s.doc.files[r.file_idx.to_u64()]
+                        text(mut v, f.path, 6.0, y, code_w - 170.0, ROW, TEXT, sans(12.5, ui.FACE_SEMIBOLD))
+                        text(mut v, header_note(f), code_w - 170.0, y, 154.0, ROW, MUTED, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right))
+                    }
+                    .HunkHeader => text(mut v, s.doc.row_text(i), 6.0, y, code_w, ROW, 0x7D93B8, mono(12.0))
+                    _ => code_line(mut v, s.doc.row_text(i), s.cache.spans(i), y, 6.0 - s.scroll_x, cell, code_w, font)
+                }
+            }
+        }
+        v.on_input { move e => wheel(e) }
+        v.stack("bar", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fill, style: clip }) { mut v =>
+            let (top, h) = s.thumb()
+            if h > 0.0 { rect(mut v, 3.0, top + 2.0, 6.0, h - 4.0, ink(if s.dragging { MUTED } else { 0x3A414E }), 3.0) }
+        }
+        v.on_input { move e =>
+            match e.kind {
+                .Down { .. } => .Send(.ThumbDown { y: e.y })
+                .Move => .Send(.ThumbMove { y: e.y })
+                .Up { .. } | .Cancel => .Send(.ThumbUp)
+                .Wheel { dx, dy, .. } => .Send(.Wheel { dx, dy })
+                _ => .Pass
+            }
+        }
+    }
+}
+
+priv fn wheel(e: ui.InputEvent) -> ui.Reply<bdiff.state.Msg> {
+    match e.kind {
+        .Wheel { dx, dy, .. } => .Send(.Wheel { dx, dy })
+        _ => .Pass
+    }
+}
+
+priv fn row_fill(k: bdiff.parser.RowKind, gutter: bool) -> ui.Color {
+    match k {
+        .Added => ui.Color.from_rgb(0x2EA065, if gutter { 0.24 } else { 0.13 })
+        .Removed => ui.Color.from_rgb(0xE5484D, if gutter { 0.24 } else { 0.13 })
+        .FileHeader => ink(RAISED)
+        .HunkHeader => ui.Color.from_rgb(BLUE, if gutter { 0.10 } else { 0.07 })
+        .Context => ui.Color.clear()
+    }
+}
+
+priv fn header_note(f: bdiff.parser.FileEntry) -> str {
+    match f.status {
+        .Modified => ""
+        .Added => "new file"
+        .Deleted => "deleted"
+        .Renamed => "renamed"
+        .Binary => "binary, not shown"
+        .Combined => "merge diff, not shown"
+    }
+}
+
+priv fn blank(b: [u8], from: u64, to: u64) -> bool {
+    for i in from..std.num.min(to, b.len()) { if b[i] != ' ' { return false } }
+    true
+}
+
+/// Draws one line of code as colored runs on a cell grid, skipping what is scrolled or clipped
+/// away. Positions come from cell counts, so tabs align and only visible text reaches the GPU.
+fn code_line(
+    mut v: ui.View<bdiff.state.Msg>, line: str, spans: [syntax.Span],
+    y: f32, x0: f32, cell: f32, width: f32, font: ui.Font,
+) {
+    if cell <= 0.0 { return }
+    let n = line.len()
+    // Cells left of the viewport, and the first one past its right edge.
+    let from_cell = if x0 < 0.0 { ((0.0 - x0) / cell).to_u64() } else { 0u64 }
+    let to_cell = std.f32.ceil(std.num.max(width - x0, 0.0) / cell).to_u64()
+    let b: [u8] = line
+    let col: u64 = 0
+    let at: u64 = 0
+    let k: u64 = 0
+    while at < n && col < to_cell {
+        while k < spans.len() && spans[k].end <= at { k += 1 }
+        let color = if k < spans.len() { tone_ink(spans[k].tone) } else { TEXT }
+        let stop = if k < spans.len() { std.num.min(spans[k].end, n) } else { n }
+        // Neighbours of one color share a run, and blanks take any color: every run is a draw call.
+        while k + 1 < spans.len() && stop < n && (tone_ink(spans[k + 1].tone) == color || blank(b, stop, spans[k + 1].end)) {
+            k += 1
+            stop = std.num.min(spans[k].end, n)
+        }
+        // One run: ASCII up to a tab, or a single wider character, so the grid cannot drift.
+        while at < stop && col < to_cell {
+            if b[at] == '\t' {
+                col += TAB - col % TAB
+                at += 1
+                continue
+            }
+            let begin = at
+            let begin_col = col
+            if b[at] >= 128 {
+                let ch = std.text.decode_char(line, at)
+                at += ch.len
+                col += std.text.str_width(line[begin..at])
+            } else {
+                let limit = std.num.min(stop, at + (to_cell - col))
+                while at < limit && b[at] != '\t' && b[at] < 128 { at += 1 }
+                col += at - begin
+                if col <= from_cell { continue }
+                if begin_col < from_cell {
+                    begin += from_cell - begin_col
+                    begin_col = from_cell
+                }
+            }
+            if col <= from_cell || col == begin_col || blank(b, begin, at) { continue }
+            text(mut v, line[begin..at], x0 + begin_col.to_f32() * cell, y, (col - begin_col).to_f32() * cell + 2.0, ROW, color, font)
+        }
+    }
+}
+
+// ── Palette, welcome, drop veil ───────────────────────────────────────────────────────────────
+
+priv fn palette(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.5)) })
+    let w = std.num.min(PALETTE_W, std.num.max(s.vw - 32.0, 200.0))
+    let x = (s.vw - w) / 2.0
+    v.stack("palette", ui.Box { w: .Fill, h: .Fill, style: scrim, pad: ui.Insets { left: x, top: PALETTE_TOP } }) { mut v =>
+        let panel = v.style(ui.Style {
+            overlay: true, blocks_input: true, bg: .Some(ink(RAISED)), radius: 10.0
+            border_w: 1.0, border: .Some(ink(0x353C49)), clip_children: true, pad: ui.Insets.all(8.0)
+            shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.5
+        })
+        v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 6.0, style: panel }) { mut v =>
+            v.describe_dialog()
+            palette_keys(mut v)
+            let field = v.style(ui.Style { bg: .Some(ink(BG)), color: .Some(ink(TEXT)), radius: 6.0, font: sans(13.0, ui.FACE_REGULAR) })
+            v.field("query", "Jump to file", s.palette.query, ui.FieldSpec { h: .Fixed { pt: 36.0 }, style: field }) { move t => .PaletteQuery { text: move t } }
+            let hits = s.palette.hits.len()
+            let row_h = bdiff.state.PALETTE_ROW_H
+            let list_h = std.num.max(hits, 1u64).to_f32() * row_h
+            v.stack("hits", ui.Box { w: .Fill, h: .Fixed { pt: list_h } }) { mut v =>
+                let inner = w - 18.0
+                if hits == 0 { text(mut v, "No matching files", 12.0, 0.0, inner - 24.0, row_h, MUTED, sans(13.0, ui.FACE_REGULAR)) }
+                if hits > 0 { rect(mut v, 0.0, s.palette.sel.to_f32() * row_h, inner, row_h, ui.Color.from_rgb(BLUE, 0.18), 6.0) }
+                for i in 0..hits { hit_line(mut v, s, s.palette.hits[i], i.to_f32() * row_h, inner) }
+            }
+            v.on_input { move e =>
+                match e.kind {
+                    .Down { .. } => .Send(.PalettePick { at: (std.num.max(e.y, 0.0) / bdiff.state.PALETTE_ROW_H).to_u64() })
+                    _ => .Pass
+                }
+            }
+        }
+    }
+    v.on_input { move e =>
+        // Reached only outside the panel, which blocks its own input.
+        match e.kind { .Down { .. } => .Send(.PaletteClose), .Wheel { .. } => .Take, _ => .Pass }
+    }
+}
+
+/// A path with the matched characters lit, on the same cell grid as code.
+priv fn hit_line(mut v: ui.View<bdiff.state.Msg>, s: bdiff.state.State, hit: bdiff.state.Hit, y: f32, w: f32) {
+    let f = s.doc.files[hit.file]
+    let h = bdiff.state.PALETTE_ROW_H
+    let font = mono(12.5)
+    let cell = (if s.cell_w > 0.0 { s.cell_w } else { v.measure_text("0000000000", mono(CODE_PT)) / 10.0 }) * 12.5 / CODE_PT
+    let max = (std.num.max(w - 110.0, 0.0) / cell).to_u64()
+    let path: view str = fit_end(f.path, max)
+    let at: u64 = 0
+    let m: u64 = 0
+    while at < path.len() {
+        while m < hit.marks.len() && hit.marks[m] < at { m += 1 }
+        let lit = m < hit.marks.len() && hit.marks[m] == at
+        let end = at + 1
+        if lit {
+            while m + 1 < hit.marks.len() && hit.marks[m + 1] == end { m += 1; end += 1 }
+        } else {
+            end = if m < hit.marks.len() { std.num.min(hit.marks[m], path.len()) } else { path.len() }
+        }
+        end = std.num.min(end, path.len())
+        while end < path.len() && !path.is_char_boundary(end) { end += 1 }
+        if path.is_char_boundary(at) {
+            text(mut v, path[at..end], 12.0 + at.to_f32() * cell, y, (end - at).to_f32() * cell + 2.0, h, if lit { BLUE } else { 0xB9C1CF }, font)
+        }
+        at = end
+    }
+    text(mut v, "+${f.added_count} -${f.removed_count}", w - 100.0, y, 90.0, h, FAINT, mono_right(11.0))
+}
+
+priv fn welcome(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+    let title = v.style(ui.Style { color: .Some(ink(TEXT)), font: ui.Font.aligned(22.0, ui.FACE_SEMIBOLD, .Center) })
+    let body = v.style(ui.Style { color: .Some(ink(MUTED)), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center) })
+    let code = v.style(ui.Style { color: .Some(ink(TEXT)), font: ui.Font.aligned(13.0, ui.FACE_MONO, .Center) })
+    let warn = v.style(ui.Style { color: .Some(ink(AMBER)), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center) })
+    let card = v.style(ui.Style {
+        bg: .Some(ink(PANEL)), radius: 14.0, border_w: 1.0, border: .Some(ink(LINE)), pad: ui.Insets.all(32.0)
+    })
+    v.col("welcome", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed { pt: 460.0 }, h: .Hug, gap: 14.0, style: card }) { mut v =>
+            match s.os {
+                .Web => {
+                    v.text_box("title", "Drop a .patch file here", .Fill, .Fixed { pt: 30.0 }, title)
+                    v.text_box("body", "It stays in this tab. Nothing is uploaded.", .Fill, .Fixed { pt: 20.0 }, body)
+                    let btn = v.style(ui.Style {
+                        bg: .Some(ink(BLUE)), hover_bg: .Some(ink(0x8ABAFF)), color: .Some(ink(0x0B1220)), radius: 8.0
+                        font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.zero()
+                    })
+                    v.button_box("stress", "Load 50k-Line Stress Test", .Fill, .Fixed { pt: 40.0 }, btn, .LoadStress)
+                }
+                .Mac => {
+                    v.text_box("title", "Nothing to review", .Fill, .Fixed { pt: 30.0 }, title)
+                    v.text_box("body", "Pipe a diff in, or pass a patch file:", .Fill, .Fixed { pt: 20.0 }, body)
+                    v.text_box("pipe", "git diff | bdiff", .Fill, .Fixed { pt: 20.0 }, code)
+                    v.text_box("file", "bdiff change.patch", .Fill, .Fixed { pt: 20.0 }, code)
+                }
+            }
+            if s.note != "" { v.text_box("note", s.note, .Fill, .Fixed { pt: 20.0 }, warn) }
+        }
+    }
+}
+
+priv fn drop_veil(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(BG, 0.82)) })
+    v.stack("veil", ui.Box { w: .Fill, h: .Fill, style: veil }) { mut v =>
+        rect(mut v, 16.0, 16.0, s.vw - 32.0, s.vh - 32.0, ui.Color.from_rgb(BLUE, 0.10), 14.0)
+        text(mut v, "Drop to review", 0.0, s.vh / 2.0 - 16.0, s.vw, 32.0, BLUE, ui.Font.aligned(20.0, ui.FACE_SEMIBOLD, .Center))
+    }
+}

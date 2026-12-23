@@ -1,0 +1,105 @@
+namespace bdiff.parser
+
+priv fn sample() -> str {
+    "commit 1234\nAuthor: someone\n\n    a message\n\ndiff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,3 +1,4 @@ fn main()\n one\n-two\n+TWO\n+2.5\n three\n@@ -10 +11 @@\n-x\n+y\ndiff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\\ No newline at end of file\n"
+}
+
+test "rows are flat, numbered and indexed by file" {
+    let d = parse_diff(sample())
+    assert d.files.len() == 2
+    assert d.rows.len() == 14
+    assert d.files[0].path == "src/a.rs"
+    assert d.files[0].start_row == 0 && d.files[0].row_count == 10
+    assert d.files[0].added_count == 3 && d.files[0].removed_count == 2
+    assert d.files[1].path == "new.txt" && d.files[1].status == .Added
+    assert d.files[1].start_row == 10 && d.files[1].row_count == 4
+    assert d.added == 4 && d.removed == 2
+
+    assert d.rows[0].kind == .FileHeader && d.rows[1].kind == .HunkHeader
+    assert d.rows[2].kind == .Context && d.rows[2].old_no == 1 && d.rows[2].new_no == 1
+    assert d.rows[3].kind == .Removed && d.rows[3].old_no == 2 && d.rows[3].new_no == 0
+    assert d.rows[4].kind == .Added && d.rows[4].new_no == 2 && d.rows[4].old_no == 0
+    assert d.rows[6].kind == .Context && d.rows[6].old_no == 3 && d.rows[6].new_no == 4
+    assert d.row_text(3) == "two" && d.row_text(5) == "2.5"
+    assert d.row_text(7) == "@@ -10 +11 @@"
+    assert d.rows[8].old_no == 10
+    assert d.row_text(13) == "\\ No newline at end of file" && d.rows[13].old_no == 0
+}
+
+test "hunk counts, not prefixes, decide what a body line is" {
+    let d = parse_diff("--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- old comment\n+++ new comment\n same\n")
+    assert d.files.len() == 1
+    assert d.rows.len() == 5
+    assert d.rows[2].kind == .Removed && d.row_text(2) == "-- old comment"
+    assert d.rows[3].kind == .Added && d.row_text(3) == "++ new comment"
+}
+
+test "plain, renamed, deleted, binary and quoted files" {
+    let d = parse_diff("--- old/x.c\t2024-01-01 00:00:00\n+++ new/x.c\t2024-01-02 00:00:00\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/one b/two\nsimilarity index 100%\nrename from one\nrename to two\ndiff --git a/gone b/gone\ndeleted file mode 100644\n--- a/gone\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\ndiff --git a/i.png b/i.png\nBinary files a/i.png and b/i.png differ\ndiff --git \"a/caf\\303\\251.txt\" \"b/caf\\303\\251.txt\"\n--- \"a/caf\\303\\251.txt\"\n+++ \"b/caf\\303\\251.txt\"\n@@ -1 +1 @@\n-a\n+b\n")
+    assert d.files.len() == 5
+    assert d.files[0].path == "new/x.c" && d.files[0].status == .Modified
+    assert d.files[1].path == "two" && d.files[1].status == .Renamed && d.files[1].row_count == 1
+    assert d.files[2].path == "gone" && d.files[2].status == .Deleted
+    assert d.files[3].path == "i.png" && d.files[3].status == .Binary
+    assert d.files[4].path == "café.txt"
+}
+
+test "CRLF, stripped blank context, truncation and garbage" {
+    let d = parse_diff("--- a/w\r\n+++ b/w\r\n@@ -1,3 +1,3 @@\r\n one\r\n\r\n-x\r\n+y\r\n")
+    assert d.files[0].path == "w"
+    assert d.row_text(2) == "one" && d.row_text(3) == "" && d.rows[3].kind == .Context
+    assert d.row_text(5) == "y"
+
+    // The counts promise more than the patch holds; the next file must still be found.
+    let cut = parse_diff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,9 +1,9 @@\n one\ndiff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1 @@\n-1\n+2")
+    assert cut.files.len() == 2 && cut.files[1].path == "b"
+    assert cut.files[1].added_count == 1 && cut.files[0].row_count == 3
+
+    assert parse_diff("").rows.len() == 0
+    assert parse_diff("not a diff\n@@ -1 +1 @@\n-a\n").files.len() == 0
+    assert parse_diff("--- a/x\n+++ b/x\n@@ -99999999999999,1 +1 @@\n-a\n+b\n").rows.len() == 4
+    assert parse_diff("--- a/x\n+++ b/x\n@@ broken\n").rows.len() == 1
+}
+
+test "a patch read through MemFs parses" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/change.patch", sample())?
+        let d = parse_diff(std.sys.Fs.read_text("/change.patch")?)
+        assert d.files.len() == 2 && d.rows.len() == 14
+    }
+}
+
+test "stress: 50,000 rows across 200 files, every row owned by its file" {
+    let d = parse_diff(bdiff.stress.synth_diff(50_000, 200))
+    assert d.rows.len() == 50_000
+    assert d.files.len() == 200
+    let next: u32 = 0
+    for i in 0..d.files.len() {
+        assert d.files[i].start_row == next
+        assert d.rows[next.to_u64()].kind == .FileHeader && d.rows[next.to_u64()].file_idx == i.to_u32()
+        next += d.files[i].row_count
+    }
+    assert next == 50_000
+    let added: u64 = 0
+    let removed: u64 = 0
+    for r in d.rows {
+        if r.kind == .Added { added += 1 }
+        if r.kind == .Removed { removed += 1 }
+    }
+    assert added == d.added && removed == d.removed
+}
+
+/// The budget is a release-build promise; an unoptimized build gets ten times as long.
+test "stress: 50,000 rows parse in under 10 ms" {
+    let best: u64 = std.u64.MAX
+    for _i in 0..7u64 {
+        let text = bdiff.stress.synth_diff(50_000, 200)
+        let t0 = std.perf.now_ns()
+        let d = parse_diff(move text)
+        let took = std.perf.now_ns() - t0
+        assert d.rows.len() == 50_000
+        best = std.num.min(best, took)
+    }
+    provide { std.sys.Host } { std.sys.Stdio.eprintln("parse 50k rows: best ${best / 1000} us") }
+    assert best < 10_000_000
+}

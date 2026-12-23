@@ -1,0 +1,45 @@
+namespace bdiff.input
+
+priv const PATCH: str = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
+
+priv fn bytes(t: str) -> Vec<u8> {
+    let raw: [u8] = t
+    let out: Vec<u8> = []
+    for b in raw { out.push(b) }
+    out
+}
+
+test "a path argument is read from the file system" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        std.sys.Fs.write("/c.patch", bytes(PATCH))?
+        assert read(["/c.patch"])? == Option<str>.Some(PATCH)
+    }
+}
+
+test "bytes that are not UTF-8 do not stop a review" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        std.sys.Fs.write("/c.patch", ['+', 0xE9])?
+        assert read(["/c.patch"])? == Option<str>.Some("+\u{FFFD}")
+    }
+}
+
+test "a missing file fails" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        let failed = try { let _ = read(["/nope"])?; false } catch { std.sys.IoError { .. } => true, TooLarge {} => false }
+        assert failed
+    }
+}
+
+test "stdin is read to the end" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Stdio.CaptureControl.feed_text(PATCH)
+        assert read([])? == Option<str>.Some(PATCH)
+    }
+}
+
+test "a terminal with no arguments shows the empty window" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Stdio.CaptureControl.set_tty(true)
+        assert read([])? is .None
+    }
+}

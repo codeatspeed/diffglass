@@ -1,0 +1,327 @@
+/// The whole app state and its one pure reducer. `on` never reads a clock, a file or the window:
+/// time arrives as `Msg.Frame { now_ns }`, sizes as `Msg.Resize`, and documents through `load`.
+namespace bdiff.state
+
+pub const ROW_H: f64 = 20.0
+pub const TOP_H: f32 = 44.0
+pub const SIDE_W: f32 = 288.0
+pub const SIDE_ROW_H: f32 = 28.0
+pub const SIDE_PAD: f32 = 8.0
+pub const PALETTE_LIMIT: u64 = 10
+pub const PALETTE_ROW_H: f32 = 32.0
+/// Rows drawn past the viewport's bottom edge.
+pub const OVERSCAN: u64 = 4
+
+/// A far jump starts at most this many viewports away, so it reads as motion toward the file
+/// instead of a blur across 40,000 rows, and highlights only rows somebody can see.
+pub const GLIDE_VIEWS: f64 = 12.0
+priv const SPRING: motion.Spring = motion.REFLOW.enter
+/// A frame after a stall (hidden tab, debugger) advances the springs by no more than this.
+priv const MAX_DT_NS: u64 = 50_000_000
+
+@derive(Copy, Eq, Show) pub enum Os { Web, Mac }
+
+@derive(Eq, Show)
+pub enum Msg {
+    Resize { w: f32, h: f32 }
+    /// One display frame; the hosts send it only while `State.moving`.
+    Frame { now_ns: u64 }
+    Wheel { dx: f32, dy: f32 }
+    SideWheel { dy: f32 }
+    SideClick { y: f32 }
+    /// Scrollbar press or drag at `y` points from the top of the track.
+    ThumbDown { y: f32 }
+    ThumbMove { y: f32 }
+    ThumbUp
+    NextFile
+    PrevFile
+    Lines { n: i32 }
+    Pages { n: i32 }
+    Top
+    Bottom
+    PaletteOpen
+    PaletteClose
+    PaletteQuery { text: str }
+    PaletteMove { n: i32 }
+    PaletteAccept
+    PalettePick { at: u64 }
+    LoadStress
+    DragOver { on: bool }
+}
+
+/// One palette result: a file and the bytes of its path the query matched.
+pub struct Hit { pub file: u64, pub marks: Vec<u64> }
+
+pub struct Palette {
+    pub open: bool = false
+    pub query: str = ""
+    pub hits: Vec<Hit> = []
+    pub sel: u64 = 0
+}
+
+pub struct State {
+    pub os: Os
+    pub doc: bdiff.parser.DiffDoc = bdiff.parser.DiffDoc {}
+    pub cache: bdiff.highlight.Cache = bdiff.highlight.Cache.new()
+    pub vw: f32 = 1200.0
+    pub vh: f32 = 800.0
+    /// Where scrolling rests. `scroll_y` adds the glide on top.
+    pub scroll: f64 = 0.0
+    pub scroll_x: f32 = 0.0
+    /// What is left of a jump: starts at the old offset from the target and springs to 0.
+    /// Springing the difference keeps `f32` exact near the target in million-point documents.
+    pub glide: motion.Value = motion.rest(0.0)
+    pub side_scroll: f32 = 0.0
+    /// The sidebar's active-file indicator, in list points.
+    pub marker: motion.Value = motion.rest(0.0)
+    pub active: u64 = 0
+    pub palette: Palette = Palette {}
+    pub dragging: bool = false
+    pub grab_dy: f32 = 0.0
+    pub drag_over: bool = false
+    pub reduced: bool = false
+    /// The stress button was pressed; the host generates, times and loads the diff.
+    pub stress_wanted: bool = false
+    pub parse_us: u64 = 0
+    pub note: str = ""
+    /// Advance of one monospace cell in points, measured by the host; 0 means `draw` measures it.
+    pub cell_w: f32 = 0.0
+    pub no_digits: u64 = 4
+    pub max_line: u64 = 0
+    priv paths: Vec<str> = []
+    priv matcher: fuzzy.Matcher = fuzzy.Matcher.new(.Smart)
+    priv last_ns: u64 = 0
+}
+
+pub fn State.new(os: Os) -> State { State { os } }
+
+pub fn State.has_doc(s: State) -> bool { s.doc.files.len() > 0 }
+pub fn State.view_h(s: State) -> f32 { std.num.max(s.vh - TOP_H, 0.0) }
+pub fn State.content_h(s: State) -> f64 { s.doc.rows.len().to_f64() * ROW_H }
+pub fn State.max_scroll(s: State) -> f64 { std.num.max(s.content_h() - s.view_h().to_f64(), 0.0) }
+
+/// The scroll offset on screen right now.
+pub fn State.scroll_y(s: State) -> f64 {
+    std.num.clamp(s.scroll + s.glide.x.to_f64(), 0.0, s.max_scroll())
+}
+
+/// The rows to draw, `first..last`: exactly the viewport plus `OVERSCAN`.
+pub fn State.window(s: State) -> (u64, u64) {
+    let n = s.doc.rows.len()
+    let first = (s.scroll_y() / ROW_H).to_u64()
+    let count = std.f64.ceil(s.view_h().to_f64() / ROW_H).to_u64() + 1 + OVERSCAN
+    (std.num.min(first, n), std.num.min(first + count, n))
+}
+
+/// Whether a spring is running, so the host must keep sending `Frame`.
+pub fn State.moving(s: State) -> bool { motion.moving(s.glide) || motion.moving(s.marker) }
+
+/// The scrollbar thumb as `(top, height)` inside a track as tall as the viewport.
+pub fn State.thumb(s: State) -> (f32, f32) {
+    let track = s.view_h()
+    let content = s.content_h()
+    if content <= track.to_f64() || track <= 0.0 { return (0.0, 0.0) }
+    let h = std.num.min(std.num.max((track.to_f64() * track.to_f64() / content).to_f32(), 28.0), track)
+    let top = (s.scroll_y() / s.max_scroll()).to_f32() * (track - h)
+    (top, h)
+}
+
+/// The sidebar files on screen, `first..last`.
+pub fn State.side_window(s: State) -> (u64, u64) {
+    let n = s.doc.files.len()
+    let first = (std.num.max(s.side_scroll - SIDE_PAD, 0.0) / SIDE_ROW_H).to_u64()
+    let count = std.f32.ceil(s.view_h() / SIDE_ROW_H).to_u64() + 1
+    (std.num.min(first, n), std.num.min(first + count, n))
+}
+
+priv fn side_max(s: State) -> f32 {
+    std.num.max(s.doc.files.len().to_f32() * SIDE_ROW_H + 2.0 * SIDE_PAD - s.view_h(), 0.0)
+}
+
+/// Replaces the document. `text` moves in and is never copied.
+pub fn State.load(mut s: State, move text: str) {
+    s.doc = bdiff.parser.parse_diff(move text)
+    s.cache.reset()
+    s.scroll = 0.0
+    s.scroll_x = 0.0
+    s.side_scroll = 0.0
+    s.glide = motion.rest(0.0)
+    s.marker = motion.rest(0.0)
+    s.active = 0
+    s.last_ns = 0
+    s.dragging = false
+    s.drag_over = false
+    s.palette = Palette {}
+    s.parse_us = 0
+    s.note = if s.has_doc() { "" } else { "No unified diff found in that input." }
+    s.paths = []
+    for f in s.doc.files { s.paths.push(f.path.clone()) }
+    let max_no: u32 = 0
+    let max_line: u32 = 0
+    for r in s.doc.rows {
+        max_no = std.num.max(max_no, std.num.max(r.old_no, r.new_no))
+        max_line = std.num.max(max_line, r.len)
+    }
+    s.max_line = max_line.to_u64()
+    s.no_digits = 4
+    let rest = max_no / 10_000
+    while rest > 0 { s.no_digits += 1; rest = rest / 10 }
+    s.refresh()
+}
+
+/// Tokenizes what the viewport shows. Runs after every message, so `draw` only reads.
+pub fn State.refresh(mut s: State) {
+    let (first, last) = s.window()
+    s.cache.ensure(s.doc, first, last)
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Resize { w, h } => {
+            s.vw = w
+            s.vh = h
+            s.scroll = std.num.min(s.scroll, s.max_scroll())
+            s.side_scroll = std.num.min(s.side_scroll, side_max(s))
+        }
+        .Frame { now_ns } => frame(mut s, now_ns)
+        .Wheel { dx, dy } => {
+            if dx != 0.0 { s.scroll_x = std.num.clamp(s.scroll_x + dx, 0.0, scroll_x_max(s)) }
+            if dy != 0.0 { scroll_to(mut s, s.scroll_y() + dy.to_f64()) }
+        }
+        .SideWheel { dy } => s.side_scroll = std.num.clamp(s.side_scroll + dy, 0.0, side_max(s))
+        .SideClick { y } => {
+            let at = y + s.side_scroll - SIDE_PAD
+            if at >= 0.0 { jump(mut s, (at / SIDE_ROW_H).to_u64()) }
+        }
+        .ThumbDown { y } => {
+            let (top, h) = s.thumb()
+            if h > 0.0 {
+                s.dragging = true
+                // Grabbing the thumb keeps it under the pointer; pressing the track centers it.
+                s.grab_dy = if y >= top && y <= top + h { y - top } else { h / 2.0 }
+                thumb_to(mut s, y)
+            }
+        }
+        .ThumbMove { y } => { if s.dragging { thumb_to(mut s, y) } }
+        .ThumbUp => s.dragging = false
+        .NextFile => { if s.active + 1 < s.doc.files.len() { jump(mut s, s.active + 1) } }
+        .PrevFile => { if s.active > 0 { jump(mut s, s.active - 1) } }
+        .Lines { n } => scroll_to(mut s, s.scroll_y() + n.to_f64() * ROW_H)
+        .Pages { n } => {
+            let page = std.num.max(s.view_h().to_f64() - 2.0 * ROW_H, ROW_H)
+            scroll_to(mut s, s.scroll_y() + n.to_f64() * page)
+        }
+        .Top => scroll_to(mut s, 0.0)
+        .Bottom => scroll_to(mut s, s.max_scroll())
+        .PaletteOpen => {
+            if s.has_doc() {
+                s.palette = Palette { open: true }
+                search(mut s)
+                cmds.focus(palette_field())
+            }
+        }
+        .PaletteClose => close_palette(mut s, mut cmds)
+        .PaletteQuery { text } => {
+            s.palette.query = move text
+            search(mut s)
+        }
+        .PaletteMove { n } => {
+            let count = s.palette.hits.len()
+            if count > 0 {
+                // Wraps both ways.
+                s.palette.sel = (s.palette.sel + (if n < 0 { count - 1 } else { 1u64 })) % count
+            }
+        }
+        .PaletteAccept => pick(mut s, s.palette.sel, mut cmds)
+        .PalettePick { at } => pick(mut s, at, mut cmds)
+        .LoadStress => s.stress_wanted = true
+        .DragOver { on } => s.drag_over = on
+    }
+    s.refresh()
+}
+
+/// The id of the palette's text field, as `bdiff.view.draw` nests it.
+pub fn palette_field() -> ui.Id {
+    ui.key("root").child("palette").child("panel").child("query")
+}
+
+priv fn scroll_x_max(s: State) -> f32 {
+    let cell = if s.cell_w > 0.0 { s.cell_w } else { 7.8 }
+    std.num.max(s.max_line.to_f32() * cell - (s.vw - SIDE_W) / 2.0, 0.0)
+}
+
+/// Direct manipulation: lands at once, stops any glide, and the active file follows the top row.
+priv fn scroll_to(mut s: State, y: f64) {
+    s.scroll = std.num.clamp(y, 0.0, s.max_scroll())
+    s.glide = motion.rest(0.0)
+    let (first, _) = s.window()
+    if first < s.doc.rows.len() { activate(mut s, s.doc.rows[first].file_idx.to_u64()) }
+}
+
+priv fn thumb_to(mut s: State, y: f32) {
+    let (_, h) = s.thumb()
+    let room = s.view_h() - h
+    if room > 0.0 { scroll_to(mut s, ((y - s.grab_dy) / room).to_f64() * s.max_scroll()) }
+}
+
+/// Springs the diff to file `f`. A second jump mid-flight keeps the position and the speed.
+priv fn jump(mut s: State, f: u64) {
+    if f >= s.doc.files.len() { return }
+    let from = s.scroll_y()
+    s.scroll = std.num.clamp(s.doc.files[f].start_row.to_f64() * ROW_H, 0.0, s.max_scroll())
+    let reach = s.view_h().to_f64() * GLIDE_VIEWS
+    s.glide.x = std.num.clamp(from - s.scroll, 0.0 - reach, reach).to_f32()
+    if s.reduced { s.glide = motion.rest(0.0) }
+    activate(mut s, f)
+}
+
+priv fn activate(mut s: State, f: u64) {
+    if f == s.active { return }
+    s.active = f
+    let y = f.to_f32() * SIDE_ROW_H
+    motion.retarget(mut s.marker, y)
+    if s.reduced { s.marker = motion.rest(y) }
+    // Keep the active file in the list's view; the list itself does not animate.
+    let low = y + SIDE_ROW_H + 2.0 * SIDE_PAD - s.view_h()
+    s.side_scroll = std.num.clamp(std.num.min(std.num.max(s.side_scroll, low), y), 0.0, side_max(s))
+}
+
+priv fn frame(mut s: State, now_ns: u64) {
+    // The first frame of a motion has no predecessor; one 120 Hz frame stands in for it.
+    let dt = if s.last_ns == 0 || now_ns <= s.last_ns { 8_333_333u64 } else { std.num.min(now_ns - s.last_ns, MAX_DT_NS) }
+    let secs = dt.to_f32() / 1000000000.0
+    let a = motion.advance(mut s.glide, SPRING, secs, 0.25)
+    let b = motion.advance(mut s.marker, SPRING, secs, 0.25)
+    s.last_ns = if a || b { now_ns } else { 0 }
+}
+
+/// Ranks paths against the query; an empty query lists files in diff order.
+priv fn search(mut s: State) {
+    s.palette.sel = 0
+    s.palette.hits.clear()
+    if s.palette.query.trim().is_empty() {
+        for i in 0..std.num.min(PALETTE_LIMIT, s.paths.len()) { s.palette.hits.push(Hit { file: i, marks: [] }) }
+        return
+    }
+    let ranked = s.matcher.rank_lines(s.palette.query, s.paths, PALETTE_LIMIT, .Fuzzy)
+    for r in ranked {
+        // Marks are for a plain one-word query; operators and several words still rank.
+        let marks: Vec<u64> = match s.matcher.match_indices(s.palette.query, s.paths[r.index]) {
+            .Some(m) => m.positions.clone()
+            .None => []
+        }
+        s.palette.hits.push(Hit { file: r.index, marks: move marks })
+    }
+}
+
+priv fn pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) {
+    if !s.palette.open || at >= s.palette.hits.len() { return }
+    let f = s.palette.hits[at].file
+    close_palette(mut s, mut cmds)
+    jump(mut s, f)
+}
+
+priv fn close_palette(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.palette = Palette {}
+    cmds.focus(ui.Id.none())
+}
