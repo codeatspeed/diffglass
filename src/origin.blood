@@ -4,7 +4,8 @@ namespace diffglass.origin
 pub enum Origin {
     /// Read once; it cannot be read again.
     Stdin
-    File { path: str }
+    /// `large` is the size of a file that takes long enough to be shown while it is read, or 0.
+    File { path: str, large: u64 }
     Link { pr: diffglass.pr.Pr }
     Git { plan: diffglass.git.Plan }
 }
@@ -16,7 +17,7 @@ pub fn of(args: [str]) -> Option<Origin> needs { std.sys.Fs, std.sys.Stdio } {
         if args[0] == "-" { return .Some(.Stdin) }
         if diffglass.pr.parse_url(args[0]) is .Some(pr) { return .Some(.Link { pr }) }
         if diffglass.pr.is_web_address(args[0]) { return .None }
-        if exists(args[0]) || looks_like_file(args[0]) { return .Some(.File { path: args[0].clone() }) }
+        if exists(args[0]) || looks_like_file(args[0]) { return .Some(.File { path: args[0].clone(), large: large(args[0]) }) }
     }
     match diffglass.git.plan(args, { path => exists(path) }) {
         .Some(plan) => .Some(.Git { plan })
@@ -28,33 +29,47 @@ priv fn exists(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.exists(path)? } catch { _ => false }
 }
 
+/// A smaller file is read in less time than a frame takes, and shows complete at once.
+priv const LARGE: u64 = 2_000_000
+
+priv fn large(path: str) -> u64 needs { std.sys.Fs } {
+    let size = try { std.sys.Fs.stat(path)?.len } catch { _ => 0u64 }
+    // One that is too large for the parser is refused before the window opens.
+    if size > LARGE && size <= diffglass.parser.MAX_INPUT { size } else { 0 }
+}
+
 /// A patch that is not there should be told as a missing file and not as an unknown commit.
 priv fn looks_like_file(t: str) -> bool { t.ends_with(".patch") || t.ends_with(".diff") }
 
-/// Whether the diff may take a while, so that it is shown as it comes. A file is there at once.
-pub fn Origin.arrives(o: Origin) -> bool { !(o is .File { .. }) }
+/// Whether the diff may take a while, so that it is shown as it comes.
+pub fn Origin.arrives(o: Origin) -> bool { match o { .File { large, .. } => large > 0, _ => true } }
 
 /// Sends the diff on in parts, and why it ended. `dir` is a folder to work in that does not exist yet and
 /// is gone afterwards.
 pub fn stream(o: Origin, dir: str, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
     let work = diffglass.arrive.WORK
     let why = match o {
-        .File { path } => {
-            let text = try { (diffglass.input.read([path.clone()])? ?? "").clone() } catch { _ => "" }
-            if diffglass.arrive.send_lines(parts, text) { "" } else { "stopped" }
-        }
-        .Stdin => from_stdin(parts)
+        .File { path, .. } => from_file(path, parts)
+        .Stdin => in_lines(parts, { mut held => try { std.Result<u64, str>.Ok(std.sys.Stdio.read_in(mut held)?) } catch { std.sys.IoError { kind, .. } => std.Result<u64, str>.Err("cannot read stdin: $kind") } })
         .Git { plan } => diffglass.git.read_with(plan, { argv => diffglass.arrive.pipe(argv, work, false, parts, kids) }, { argv => diffglass.arrive.capture(argv, work, kids) })
         .Link { pr } => from_github(pr, dir, parts, kids)
     }
     let _ = parts.send(.End { why: move why })
 }
 
-priv fn from_stdin(parts: std.sync.Channel<diffglass.arrive.Part>) -> str needs { std.sys.Stdio } {
+priv fn from_file(path: str, parts: std.sync.Channel<diffglass.arrive.Part>) -> str needs { std.sys.Fs } {
+    let fd = try { std.sys.Fs.open(path, .Read)? } catch { std.sys.IoError { kind, .. } => return "cannot read it: $kind" }
+    let why = in_lines(parts, { mut held => try { std.Result<u64, str>.Ok(std.sys.Fs.read_some_max(fd, mut held, 262_144)?) } catch { std.sys.IoError { kind, .. } => std.Result<u64, str>.Err("cannot read it: $kind") } })
+    std.sys.Fs.close_quiet(move fd)
+    why
+}
+
+/// Sends on whole lines of what `read` appends, until it appends nothing.
+priv fn in_lines(parts: std.sync.Channel<diffglass.arrive.Part>, read: |mut std.bytes.Bytes| -> std.Result<u64, str>) -> str {
     let held = std.bytes.Bytes.new()
     loop {
         let old = held.len()
-        let n = try { std.sys.Stdio.read_in(mut held)? } catch { std.sys.IoError { kind, .. } => return "cannot read stdin: $kind" }
+        let n = match read(mut held) { .Ok(n) => n, .Err(why) => return why }
         if n == 0 { break }
         let cut = held.len()
         while cut > old && held.view_of()[cut - 1] != '\n' { cut -= 1 }
@@ -95,7 +110,7 @@ priv fn measure(pr: diffglass.pr.Pr, kids: std.sync.Mutex<diffglass.arrive.Kids>
 
 /// The whole text of the diff.
 pub fn read(o: Origin, dir: str, kids: std.sync.Mutex<diffglass.arrive.Kids>) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, diffglass.input.TooLarge, diffglass.pr.Unavailable } {
-    if o is .File { path } { return diffglass.input.read([path.clone()])? ?? "" }
+    if o is .File { path, .. } { return diffglass.input.read([path.clone()])? ?? "" }
     let parts = std.sync.Channel.new<diffglass.arrive.Part>(0)
     kids.with { mut k => k = diffglass.arrive.Kids.new() }
     stream(o, dir, parts, kids)

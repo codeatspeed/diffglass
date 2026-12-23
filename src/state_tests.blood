@@ -1290,6 +1290,40 @@ test "a diff that arrives in parts ends up as if it had been there at once" {
     }
 }
 
+test "room made for a diff beforehand changes nothing about it" {
+    let text = diffglass.stress.synth_diff(4000, 40)
+    let whole = State.new(.Mac)
+    whole.load(text.clone())
+    let s = State.new(.Mac)
+    s.begin()
+    s.expect(text.len())
+    assert !s.has_doc() && s.doc.text == ""
+    let at = next_part(text, 0, 1500)
+    s.more(text[0..at].clone())
+    s.more(text[at..text.len()].clone())
+    s.finish("")
+    same(s, whole)
+    // The next diff begins without it.
+    s.load(text.clone())
+    same(s, whole)
+}
+
+test "a large diff has room for its line numbers before they come" {
+    let s = plain(.Mac)
+    s.begin()
+    s.expect(50_000_000)
+    let cols = s.cols
+    s.more("--- a/a.c\n+++ b/a.c\n@@ -99990 +99990 @@\n-1\n+2\n")
+    s.finish("")
+    assert s.no_digits == 6 && s.cols == cols
+}
+
+test "the settings of macOS are told apart" {
+    assert !diffglass.prefs.reduced_motion(0) && diffglass.prefs.light_windows(0)
+    assert diffglass.prefs.reduced_motion(1) && diffglass.prefs.light_windows(1)
+    assert !diffglass.prefs.reduced_motion(2) && !diffglass.prefs.light_windows(2)
+}
+
 test "what is there can be read while the rest arrives" {
     let text = diffglass.stress.synth_diff(4000, 40)
     let s = plain(.Web)

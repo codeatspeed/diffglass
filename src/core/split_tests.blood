@@ -97,3 +97,15 @@ test "plain text breaks where the general walk would" {
         }
     }
 }
+
+test "lines with tabs end where counting their cells says" {
+    for text in ["\tif (a) return;", "\t\tx", "a\tb\tc", "\t", "ab\t", "\tfoo(bar, baz);\t/* why */", "\tstruct page *p = 中(x);", ""] {
+        for cols in 1..40u64 {
+            // The slow way: no cell may be past the column, unless it is the first one.
+            let c = diffglass.cells.Cells {}
+            let fits = true
+            while c.at < text.len() { let first = c.at == 0; c.step(text); if c.col > cols && !first { fits = false } }
+            assert (diffglass.cells.break_at(text, 0, cols) == text.len()) == fits
+        }
+    }
+}

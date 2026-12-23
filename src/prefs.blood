@@ -1,0 +1,10 @@
+/// What macOS is set to, for what `pkg/ui` does not report.
+namespace diffglass.prefs
+
+pub extern service Mac {
+    /// Bit 0: "Reduce motion" is on. Bit 1: windows are dark.
+    fn settings() -> u32 = "diffglass_mac_settings"
+}
+
+pub fn reduced_motion(settings: u32) -> bool { settings & 1 != 0 }
+pub fn light_windows(settings: u32) -> bool { settings & 2 == 0 }

@@ -46,7 +46,7 @@ priv fn bring(o: diffglass.origin.Origin, tmp: str, dir: str, parts: std.sync.Ch
 }
 
 /// How long reading in may take in one frame, so that there is time left to draw it.
-priv const BUDGET_NS: u64 = 6_000_000
+priv const BUDGET_NS: u64 = 10_000_000
 
 /// Reads in what has arrived. Returns whether anything had.
 priv fn take_in(mut s: diffglass.state.State, dir: str, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
@@ -106,6 +106,8 @@ priv fn run_errands(errands: std.sync.Channel<diffglass.loader.Errand>, back: st
 
 /// A diff that takes no longer is there when the window opens.
 priv const PATIENCE_NS: u64 = 150_000_000
+/// Of a longer one, this many lines are enough to open the window with.
+priv const PLENTY: u64 = 2000
 
 /// Returns the exit status: 1 when macOS would not open a window, or there was no diff to show.
 priv fn mac_window(mut s: diffglass.state.State, dir: str, tmp: str, from: diffglass.loader.Source, o: diffglass.origin.Origin, watch: bool, timing: bool) -> u8 needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
@@ -118,7 +120,8 @@ priv fn mac_window(mut s: diffglass.state.State, dir: str, tmp: str, from: diffg
     let told = std.sync.Channel.new<diffglass.loader.Answer>(0)
     let errands = std.sync.Channel.new<diffglass.loader.Errand>(0)
     let back = std.sync.Channel.new<diffglass.loader.Back>(0)
-    let parts = std.sync.Channel.new<diffglass.arrive.Part>(0)
+    // Few enough that a program or a file waits, and not all of it is held here a second time.
+    let parts = std.sync.Channel.new<diffglass.arrive.Part>(16)
     let kids = std.sync.Mutex.new<diffglass.arrive.Kids>(diffglass.arrive.Kids.new())
     let kids_again = std.sync.Mutex.new<diffglass.arrive.Kids>(diffglass.arrive.Kids.new())
     let work_dir = "$tmp/diffglass-${std.sys.Process.pid()}"
@@ -134,7 +137,7 @@ priv fn mac_window(mut s: diffglass.state.State, dir: str, tmp: str, from: diffg
         let g = fork { bring(o, tmp, work_dir, parts, kids) }
         // GitHub never answers that soon, and the window can say what it waits for.
         let until = std.sys.Clock.now() + (if o is .Link { .. } { 0u64 } else { PATIENCE_NS })
-        while s.loading && std.sys.Clock.now() < until {
+        while s.loading && s.line_count() < PLENTY && std.sys.Clock.now() < until {
             if !take_in(mut s, dir, parts, kids) { std.sys.Clock.sleep(std.time.millis(1)) }
         }
         let hopeless = nothing_came(s, o)
@@ -307,7 +310,7 @@ priv fn name_of(o: diffglass.origin.Origin) -> str {
 priv fn title_of(o: diffglass.origin.Origin) -> str {
     match o {
         .Stdin => "Piped diff"
-        .File { path } => diffglass.view.base_name(path).to_owned()
+        .File { path, .. } => diffglass.view.base_name(path).to_owned()
         .Link { pr } => pr.name()
         .Git { plan } => if plan.what.starts_with("the changes ") { "Changes ${plan.what[12..plan.what.len()]}" } else if plan.what.starts_with("the staged ") { "Staged changes" } else { plan.what.clone() }
     }
@@ -328,8 +331,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     // Laid out for the window that is about to open, the diff need not be laid out again.
     s.vw = WINDOW_W
     s.vh = WINDOW_H
-    s.reduced = diffglass.input.reduced_motion()
-    s.system_light = diffglass.input.light_windows()
+    let settings = provide { diffglass.prefs.Mac } { diffglass.prefs.Mac.settings() }
+    s.reduced = diffglass.prefs.reduced_motion(settings)
+    s.system_light = diffglass.prefs.light_windows(settings)
     let dir = diffglass.store.folder()
     let tmp = std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
     s.recall([diffglass.saved.Entry { name: diffglass.saved.SETTINGS.clone(), text: diffglass.store.read(dir, diffglass.saved.SETTINGS) }])
@@ -356,7 +360,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     s.title = title_of(o)
     s.on_github = if o is .Link { pr } { pr.number > 0 } else { false }
     if o is .Git { .. } { s.empty = "No changes." }
-    if o is .File { path } {
+    if o is .File { path, large: 0 } {
         try {
             let input = diffglass.input.read([path.clone()])? ?? ""
             // Asking git costs a few milliseconds, so ask only for a diff that can use the answer.
@@ -381,6 +385,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         s.fetchable = !(from is .Nowhere)
         // Started by itself outside a repository, it opens empty and says what it can do.
         if what.len() > 0 || !(o is .Git { .. }) || !(from is .Nowhere) { s.begin() }
+        if o is .File { large, .. } { s.expect(large) }
     }
     provide { ui.WindowHost, std.tasks.PoolTasks } { mac_window(mut s, dir, tmp, from, o, watch, std.sys.Env.var_non_empty("DIFFGLASS_TIMING") is .Some(_)) }
 }

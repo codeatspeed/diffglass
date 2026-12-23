@@ -43,15 +43,3 @@ test "a terminal with no arguments shows the empty window" {
         assert read([])? is .None
     }
 }
-
-test "motion is reduced only when macOS says so" {
-    assert reduced_motion_with({ _ => diffglass.pr.Ran { ok: true, out: std.bytes.of_str("1\n") } })
-    assert !reduced_motion_with({ _ => diffglass.pr.Ran { ok: true, out: std.bytes.of_str("0\n") } })
-    assert !reduced_motion_with({ _ => diffglass.pr.Ran {} })
-}
-
-test "windows are light unless macOS says Dark or nothing at all" {
-    assert !light_windows_with({ _ => diffglass.pr.Ran { ok: true, out: std.bytes.of_str("Dark\n") } })
-    assert light_windows_with({ _ => diffglass.pr.Ran { err: "The domain/default pair does not exist" } })
-    assert !light_windows_with({ _ => diffglass.pr.Ran {} })
-}

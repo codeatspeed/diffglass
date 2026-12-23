@@ -364,6 +364,8 @@ pub struct State {
     priv asks: Vec<Ask> = []
     /// More of the diff is on its way. The host says in `progress` how far it is.
     pub loading: bool = false
+    /// There is room for all of the text already.
+    priv expecting: bool = false
     pub progress: str = ""
     priv reader: diffglass.parser.Reader = diffglass.parser.Reader.new(false)
     /// Files that were marked before all of them was here, so what they are saved under is not known yet.
@@ -508,6 +510,7 @@ pub fn State.begin(mut s: State) {
     s.doc = diffglass.parser.DiffDoc {}
     s.reader = diffglass.parser.Reader.new(s.fetchable)
     s.loading = true
+    s.expecting = false
     s.progress = ""
     s.late = []
     s.recalled = 0
@@ -567,6 +570,19 @@ pub fn State.begin(mut s: State) {
     s.note = ""
 }
 
+/// Makes room for a diff of `bytes`, right after `begin`. Rooms that grow leave their old ones behind.
+pub fn State.expect(mut s: State, bytes: u64) {
+    s.expecting = true
+    std.text.reserve(mut s.doc.text, bytes)
+    // More than there are likely to be: what is not used takes no memory.
+    let rows = bytes / 24
+    s.doc.rows.reserve(rows)
+    s.pairs.reserve(rows)
+    s.lines.lines.reserve(rows)
+    // As `grow` does later on, when all lines would have to be laid out again for it.
+    if rows > 100_000 { fit_number(mut s, 100_000); s.cols = s.layout().cols }
+}
+
 /// The next part of the diff that is arriving, up to the end of a line. Returns whether it still fits.
 pub fn State.more(mut s: State, move text: str) -> bool {
     if !s.loading { return true }
@@ -608,7 +624,8 @@ priv fn grow(mut s: State, move text: str, last: bool) {
     let behind = s.doc.rows.len() > base
     let young = old > 0 && s.doc.files[from].row_count < 40
     let folded = s.tree.closed(s.doc.files)
-    if s.doc.text.len() == 0 { s.doc.text = move text }
+    // Unless there is room for all of it already, the first part is the text.
+    if s.doc.text.len() == 0 && !s.expecting { s.doc.text = move text }
     else if text.len() > 0 { try { std.text.push_utf8(mut s.doc.text, text)? } catch { _ => () } }
     s.reader.read(mut s.doc, last)
     let by = (s.doc.base - base).to_u32()

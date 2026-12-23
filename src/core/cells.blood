@@ -80,6 +80,13 @@ pub fn break_at(line: str, from: u64, cols: u64) -> u64 {
         }
         return if mark > 0 { mark } else { full }
     }
+    // Most other code has tabs, and most of its lines fit.
+    let col = plain - from
+    while plain < b.len() && b[plain] < 128 && col <= cols {
+        col += if b[plain] == '\t' { TAB - col % TAB } else { 1 }
+        plain += 1
+    }
+    if plain == b.len() && col <= cols { return plain }
     let c = Cells { at: from, col: 0 }
     let (blank, mark): (u64, u64) = (0, 0)
     while c.at < b.len() {

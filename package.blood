@@ -17,5 +17,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "diffglass_*"]
+        macos: Link { c_sources: ["src/mac/prefs.c"], frameworks: ["CoreFoundation"] }
+        linux: Link { c_sources: ["src/mac/prefs.c"] }
     }
 }
