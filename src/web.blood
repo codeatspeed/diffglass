@@ -57,9 +57,9 @@ fn App.parse(mut a: App) -> u32 {
 /// Bit 0: the stress button was pressed. Bit 1: the palette is open. Bit 2: the search bar is.
 /// Bit 3: the diff has image previews. Bit 4: something moves, so the next display frame paints.
 /// Bit 5: the theme is light. Bit 6: letters go to the file filter or to a note. Bit 7: there is
-/// something to save. Bit 8: there is text for the clipboard.
+/// something to save. Bit 8: there is text for the clipboard. Bit 9: the diff should be read again.
 fn App.status(a: App) -> u32 {
-    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 }) | (if a.s.moving() { 16u32 } else { 0u32 }) | (if a.s.light() { 32u32 } else { 0u32 }) | (if a.s.filter.typing || a.s.draft is .Some(_) { 64u32 } else { 0u32 }) | (if a.s.outbox.len() > 0 { 128u32 } else { 0u32 }) | (if a.s.clip != "" { 256u32 } else { 0u32 })
+    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 }) | (if a.s.moving() { 16u32 } else { 0u32 }) | (if a.s.light() { 32u32 } else { 0u32 }) | (if a.s.filter.typing || a.s.draft is .Some(_) { 64u32 } else { 0u32 }) | (if a.s.outbox.len() > 0 { 128u32 } else { 0u32 }) | (if a.s.clip != "" { 256u32 } else { 0u32 }) | (if a.s.reload_wanted { 512u32 } else { 0u32 })
 }
 
 /// Applies a message that did not come from the view.
@@ -186,6 +186,22 @@ pub fn stage_stress(h: u64) {
 @export("diffglass_parse")
 pub fn parse(h: u64) -> u32 {
     std.hot.try_with_box_mut<App, u32>(h) { mut a => a.parse() } ?? 0
+}
+
+/// Whether the page can read the open diff again; it also says that the page has seen the request.
+@export("diffglass_reloadable")
+pub fn reloadable(h: u64, on: u32) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.reloadable = on != 0; a.s.reload_wanted = false; true }
+}
+
+/// Puts the staged text in the place of the open diff, as a newer version of it.
+@export("diffglass_reload")
+pub fn reload(h: u64) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
+        a.s.reload(std.mem.take(mut a.staged))
+        a.surf.win.invalidate()
+        true
+    }
 }
 
 /// Loads a throwaway diff, so the engine compiles the parser and the highlighter while the page is

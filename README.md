@@ -7,11 +7,23 @@ builds a native macOS window and a zero-import WebAssembly page. Needs Blood 0.0
 
 ```sh
 blood build diffglass.main --release -o diffglass
-git diff | ./diffglass
+./diffglass
 ```
 
-`./diffglass change.patch` opens a file instead, and `./diffglass https://github.com/OWNER/REPO/pull/N`
-a pull request: any that your [`gh`](https://cli.github.com) can read, or any public one without it.
+In a git repository that shows the changes since the last commit, new files included. It also takes:
+
+| | |
+|---|---|
+| `diffglass --staged` | staged changes |
+| `diffglass HEAD~1` | one commit |
+| `diffglass main...HEAD` | a range |
+| `diffglass old.txt new.txt` | two files, or two commits |
+| `diffglass change.patch` | a patch |
+| `diffglass https://github.com/OWNER/REPO/pull/N` | a pull request, or a `/commit/` or `/compare/` link |
+| <code>git diff &#124; diffglass</code> | anything that prints a unified diff |
+
+Links open whatever your [`gh`](https://cli.github.com) can read, or anything public without it. With
+`--watch` the window follows the changes as you or an agent make them.
 
 | Key | |
 |---|---|
@@ -28,6 +40,7 @@ a pull request: any that your [`gh`](https://cli.github.com) can read, or any pu
 | `I` | ignore changes that are only white space |
 | `M` | write a note on the selected lines, or on the change `N` went to |
 | `Y` | copy all notes as one prompt for a coding agent |
+| `R` | read the diff again; your place, viewed files and notes stay |
 | `Cmd+C` | copy the selection, without the diff markers |
 
 Drag over code to select it, or over the line numbers to select whole lines.
@@ -65,7 +78,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 -d dist
 ```
 
 Open `http://localhost:8000` and drop a `.patch` file on the page, or paste a link to a public pull
-request (`?pr=<link>` works too).
+request, commit or comparison (`?pr=<link>` works too).
 
 Building needs `clang` and `wasm-ld` 19 or newer, and compiler-rt's wasm32 builtins (see [REPRO.md](REPRO.md), 2). If your `clang`
 ships without the builtins, take `libclang_rt.builtins.a` for `wasm32-unknown-wasi` from the

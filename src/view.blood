@@ -135,6 +135,7 @@ priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.key(.Char { ch: 'w' }, none, .ToggleWrap)
     v.key(.Char { ch: 'i' }, none, .ToggleSpace)
     v.key(.Char { ch: 't' }, none, .ToggleTheme)
+    v.key(.Char { ch: 'r' }, none, .Reload)
     v.key(.Char { ch: 'm' }, none, .NoteOpen)
     v.key(.Char { ch: 'y' }, none, .NotesCopy)
     v.key(.Char { ch: 'f' }, none, .FilterOpen)
@@ -1049,7 +1050,7 @@ priv fn welcome(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
                 .Web => {
                     v.text_box("title", "Drop a .patch file here", .Fill, .Fixed { pt: 30.0 }, title)
                     v.text_box("body", "It stays in this tab. Nothing is uploaded.", .Fill, .Fixed { pt: 20.0 }, body)
-                    v.text_box("link", "Or paste a link to a public GitHub pull request.", .Fill, .Fixed { pt: 20.0 }, body)
+                    v.text_box("link", "Or paste a link to a public GitHub pull request, commit or comparison.", .Fill, .Fixed { pt: 20.0 }, body)
                     let btn = v.style(ui.Style {
                         bg: .Some(ink(k.blue)), hover_bg: .Some(ink(k.blue_up)), color: .Some(ink(k.on_blue)), radius: 8.0
                         font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.zero(), text_trim: .Cap
@@ -1058,8 +1059,9 @@ priv fn welcome(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
                 }
                 .Mac => {
                     v.text_box("title", "Nothing to review", .Fill, .Fixed { pt: 30.0 }, title)
-                    v.text_box("body", "Pipe a diff in, or pass a patch file or a pull request:", .Fill, .Fixed { pt: 20.0 }, body)
+                    v.text_box("body", "Run it in a git repository, or tell it what to show:", .Fill, .Fixed { pt: 20.0 }, body)
                     v.text_box("pipe", "git diff | diffglass", .Fill, .Fixed { pt: 20.0 }, code)
+                    v.text_box("range", "diffglass main...HEAD", .Fill, .Fixed { pt: 20.0 }, code)
                     v.text_box("file", "diffglass change.patch", .Fill, .Fixed { pt: 20.0 }, code)
                     v.text_box("link", "diffglass https://github.com/OWNER/REPO/pull/N", .Fill, .Fixed { pt: 20.0 }, code)
                 }

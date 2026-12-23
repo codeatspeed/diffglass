@@ -1,0 +1,90 @@
+/// Local git changes as input: which git command shows what the command line asked for, and how to
+/// run it. Nothing here writes to a repository.
+namespace diffglass.git
+
+/// A git command that prints a diff.
+pub struct Plan {
+    pub argv: Vec<str>
+    /// Add files git does not track yet, which `git diff` leaves out.
+    pub untracked: bool = false
+    /// What it shows, for messages.
+    pub what: str
+}
+
+/// New files are shown one command each; past this many the rest is left out.
+pub const MOST_NEW: u64 = 200
+/// What `git diff` compares with before the first commit.
+priv const EMPTY_TREE: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+priv fn git(more: [str]) -> Vec<str> {
+    // The reader's own git settings must not change the format.
+    let out: Vec<str> = ["git", "-c", "core.quotePath=true"]
+    for a in more { out.push(a.clone()) }
+    for a in ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"] { out.push(a.clone()) }
+    out
+}
+
+/// The plan for `args`: nothing for the changes since the last commit, `--staged`, one commit, a range
+/// `a..b` or `a...b`, two commits, or two files. `.None` when they are none of these.
+pub fn plan(args: [str], is_file: |str| -> bool) -> Option<Plan> {
+    if args.len() == 0 { return .Some(Plan { argv: git(["diff", "HEAD"]), untracked: true, what: "the changes since the last commit" }) }
+    if args.len() == 1 && (args[0] == "--staged" || args[0] == "--cached") {
+        return .Some(Plan { argv: git(["diff", "--cached"]), what: "the staged changes" })
+    }
+    // Nothing else may read as an option of git's.
+    for a in args { if a == "" || a.starts_with("-") { return .None } }
+    if args.len() == 1 {
+        let one = args[0].clone()
+        let argv = if one.contains("..") { git(["diff"]) } else { git(["show", "--format=", "-m", "--first-parent"]) }
+        argv.push(one.clone())
+        argv.push("--")
+        return .Some(Plan { argv: move argv, what: move one })
+    }
+    if args.len() != 2 { return .None }
+    let what = "${args[0]} and ${args[1]}"
+    let files = is_file(args[0]) && is_file(args[1])
+    let argv = if files { git(["diff", "--no-index"]) } else { git(["diff"]) }
+    if files { argv.push("--") }
+    argv.push(args[0].clone())
+    argv.push(args[1].clone())
+    if !files { argv.push("--") }
+    .Some(Plan { argv: move argv, what: move what })
+}
+
+/// Runs `p`. `run` gets a program and its arguments and never a shell line.
+pub fn read_with(p: Plan, run: |[str]| -> diffglass.pr.Ran) -> str fails { diffglass.pr.Unavailable } {
+    let r = run(p.argv)
+    if !r.ok && !r.differs && p.untracked && r.err.contains("HEAD") {
+        let argv: Vec<str> = []
+        for a in p.argv { argv.push(if a == "HEAD" { EMPTY_TREE.clone() } else { a.clone() }) }
+        r = run(argv)
+    }
+    if !r.ok && !r.differs {
+        let said = diffglass.pr.first_line(r.err)
+        fail diffglass.pr.Unavailable { why: if said == "" { "git did not answer" } else { move said } }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(r.out)
+    if p.untracked {
+        let top = run(["git", "rev-parse", "--show-toplevel"])
+        let root = std.text.from_utf8_lossy(top.out).trim().clone()
+        let list = run(["git", "-C", root.clone(), "ls-files", "--others", "--exclude-standard", "-z"])
+        let b: [u8] = list.out
+        let (at, n): (u64, u64) = (0, 0)
+        while list.ok && at < b.len() && n < MOST_NEW {
+            let end = std.bytes.find_byte(b, at, b.len(), 0)
+            let argv = git(["-C", root.clone(), "diff", "--no-index"])
+            for a in ["--", "/dev/null"] { argv.push(a.clone()) }
+            argv.push(std.text.from_utf8_lossy(b[at..end]))
+            let one = run(argv)
+            if one.ok || one.differs { out.push_bytes(one.out) }
+            at = end + 1
+            n += 1
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn read(p: Plan) -> str needs { std.sys.Process } fails { diffglass.pr.Unavailable } {
+    read_with(p, { argv => diffglass.pr.run_command(argv) })?
+}

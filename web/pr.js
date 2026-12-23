@@ -1,12 +1,15 @@
-// Public GitHub pull requests for the page. GitHub's API is the only source that lets another site
+// Public GitHub pull requests, commits and comparisons for the page. GitHub's API is the only source that lets another site
 // read a diff; it is asked without credentials, so private repositories need the native app.
 
-const LINK = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9_][\w.-]{0,99})\/([A-Za-z0-9_][\w.-]{0,99})\/pull\/([1-9]\d{0,11})(?:[/?#]\S*)?$/
+const LINK = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9_][\w.-]{0,99})\/([A-Za-z0-9_][\w.-]{0,99})\/(?:pull\/([1-9]\d{0,11})(?:(?:\/(?!commits\/)|[?#])\S*)?|(?:commit|pull\/\d+\/commits)\/([0-9a-f]{4,64})(?:[.?#/]\S*)?|compare\/((?:(?!\.\.)[\w./:-])+\.\.\.(?:(?!\.\.)[\w./:-])+)(?:[?#]\S*)?)$/
 
-/// `{ name, api }` for a pull request link, or `null` for any other text.
+/// `{ name, api }` for a link to a pull request, a commit or a comparison, or `null` for any other text.
 export function pullRequest(text) {
   const m = LINK.exec(String(text).trim())
-  return m && { name: `${m[1]}/${m[2]}#${m[3]}`, repo: `${m[1]}/${m[2]}`, number: +m[3], api: `https://api.github.com/repos/${m[1]}/${m[2]}/pulls/${m[3]}` }
+  if (!m) return null
+  const repo = `${m[1]}/${m[2]}`, spec = m[4] ?? m[5]
+  const path = m[3] ? `pulls/${m[3]}` : m[4] ? `commits/${m[4]}` : `compare/${m[5]}`
+  return { name: m[3] ? `${repo}#${m[3]}` : `${repo}@${spec}`, repo, number: +m[3] || 0, spec, api: `https://api.github.com/repos/${repo}/${path}` }
 }
 
 const REASONS = {
@@ -38,12 +41,16 @@ export function pullRequestFiles(pr, get = fetch) {
   }
   let base = null
   const leftAt = async () => {
+    if (!pr.number) {
+      const it = await (await ask(`${pr.api}?per_page=1`)).json()
+      return it.merge_base_commit?.sha ?? it.parents[0].sha
+    }
     const pull = await (await ask(pr.api)).json()
     const both = await (await ask(`https://api.github.com/repos/${pr.repo}/compare/${pull.base.sha}...${pull.head.sha}?per_page=1`)).json()
     return both.merge_base_commit.sha
   }
   return async (path, old) => {
-    const commit = old ? await (base ??= leftAt()) : `refs/pull/${pr.number}/head`
+    const commit = old ? await (base ??= leftAt()) : pr.number ? `refs/pull/${pr.number}/head` : pr.spec.split('...').at(-1)
     const safe = path.split('/').map(encodeURIComponent).join('/')
     return new Uint8Array(await (await ask(`https://raw.githubusercontent.com/${pr.repo}/${commit}/${safe}`)).arrayBuffer())
   }

@@ -1,0 +1,41 @@
+namespace diffglass.git
+
+/// The arguments that say what to show.
+priv fn told(args: [str], files: bool) -> str {
+    let .Some(p) = plan(args, { _ => files }) else { return "none" }
+    let out = ""
+    for a in p.argv {
+        if a == "git" || a == "-c" || a.starts_with("core.") || a.starts_with("--no-c") || a.starts_with("--no-e") || a.starts_with("--src") || a.starts_with("--dst") { continue }
+        out = if out == "" { a.clone() } else { "$out $a" }
+    }
+    out
+}
+
+test "the command line says which changes" {
+    assert told([], false) == "diff HEAD"
+    assert told(["--staged"], false) == "diff --cached"
+    assert told(["HEAD~1"], false) == "show --format= -m --first-parent HEAD~1 --"
+    assert told(["main...topic"], false) == "diff main...topic --"
+    assert told(["v1", "v2"], false) == "diff v1 v2 --"
+    assert told(["a.txt", "b.txt"], true) == "diff --no-index -- a.txt b.txt"
+}
+
+test "options of git's own are not passed on" {
+    assert told(["--output=x"], false) == "none"
+    assert told(["HEAD", "-O/tmp/x"], false) == "none"
+    assert told(["a", "b", "c"], false) == "none"
+}
+
+test "new files are added to the changes, and a failure is told" {
+    let .Some(p) = plan([], { _ => false }) else { assert false; return }
+    let got = read_with(p, { argv =>
+        let last = argv[argv.len() - 1]
+        if last == "-z" { diffglass.pr.Ran { ok: true, out: [110u8, 0, 109, 0] } }
+        else if last == "--show-toplevel" { diffglass.pr.Ran { ok: true, out: std.bytes.of_str("/r\n") } }
+        else if last == "n" || last == "m" { diffglass.pr.Ran { differs: true, out: std.bytes.of_str("+$last\n") } }
+        else { diffglass.pr.Ran { ok: true, out: std.bytes.of_str("diff\n") } }
+    })?
+    assert got == "diff\n+n\n+m\n"
+    let why = try { read_with(p, { _ => diffglass.pr.Ran { err: "fatal: not a git repository\nmore" } })? } catch { diffglass.pr.Unavailable { why } => why }
+    assert why == "fatal: not a git repository"
+}

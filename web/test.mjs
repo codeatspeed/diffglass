@@ -184,7 +184,7 @@ test('the wheel scrolls down and stops at the end', () => {
 })
 
 test('pull request links become API addresses, and nothing else does', () => {
-  const want = { name: 'some-org/a.repo_1#42', repo: 'some-org/a.repo_1', number: 42, api: 'https://api.github.com/repos/some-org/a.repo_1/pulls/42' }
+  const want = { name: 'some-org/a.repo_1#42', repo: 'some-org/a.repo_1', number: 42, spec: undefined, api: 'https://api.github.com/repos/some-org/a.repo_1/pulls/42' }
   for (const t of ['https://github.com/some-org/a.repo_1/pull/42', ' github.com/some-org/a.repo_1/pull/42/files\n', 'https://www.github.com/some-org/a.repo_1/pull/42?w=1#x'])
     assert.deepEqual(pullRequest(t), want)
   for (const t of ['', 'x', 'https://github.com/a/b/issues/1', 'https://github.com/a/b/pull/0', 'https://github.com/a/b/pull/1x',
@@ -387,4 +387,28 @@ test('the store keeps entries under its own prefix and survives a browser withou
   const none = openStore(() => { throw Error('blocked') })
   none.save('a\x1fb\x1e')
   assert.equal(none.names() + none.read('a'), 'a\x1f\x1e')
+})
+
+test('links to commits and comparisons are read, and nothing that leads elsewhere', () => {
+  const one = pullRequest('https://github.com/a/b/commit/0123abcd?w=1')
+  assert.equal(one.api, 'https://api.github.com/repos/a/b/commits/0123abcd')
+  assert.equal(pullRequest('github.com/a/b/pull/7/commits/0123abcd').api, one.api)
+  assert.equal(pullRequest('github.com/a/b/pull/7/files').number, 7)
+  const both = pullRequest('https://github.com/a/b/compare/v1.0...me:fix/it')
+  assert.equal(both.api, 'https://api.github.com/repos/a/b/compare/v1.0...me:fix/it')
+  assert.equal(both.name, 'a/b@v1.0...me:fix/it')
+  for (const t of ['github.com/a/b/commit/main', 'github.com/a/b/compare/a..b', 'github.com/a/b/compare/a...b...c', 'github.com/a/b/compare/a/../../x...b', 'github.com/a/b/compare/a...']) {
+    assert.equal(pullRequest(t), null, t)
+  }
+})
+
+test('files of a commit come from it and from its parent', async () => {
+  const asked = []
+  const files = pullRequestFiles(pullRequest('github.com/a/b/commit/0123abcd'), async url => {
+    asked.push(url)
+    return url.includes('api') ? Response.json({ parents: [{ sha: 'feed' }] }) : new Response('x')
+  })
+  await files('p.png', false)
+  await files('p.png', true)
+  assert.deepEqual(asked.filter(u => u.includes('raw')), ['https://raw.githubusercontent.com/a/b/0123abcd/p.png', 'https://raw.githubusercontent.com/a/b/feed/p.png'])
 })

@@ -1,13 +1,21 @@
-/// GitHub pull requests as input. `gh` goes first, because it can read whatever its user can; the
+/// GitHub pull requests, commits and comparisons as input. `gh` goes first, because it can read whatever its user can; the
 /// public `.diff` page through `curl` is the fallback for machines without a signed-in `gh`.
 namespace diffglass.pr
 
 /// Every field is checked by `parse_url`, so none can be read as an option or another path.
 @derive(Eq, Show)
-pub struct Pr { pub owner: str, pub repo: str, pub number: u64 }
+pub struct Pr {
+    pub owner: str
+    pub repo: str
+    /// 0 for a commit or a comparison.
+    pub number: u64 = 0
+    /// The id of a commit, or `base...head`.
+    pub spec: str = ""
+}
 
-/// What a command left behind. `ok` means it exited with 0 inside its limits.
-pub struct Ran { pub ok: bool = false, pub out: Vec<u8> = [], pub err: str = "" }
+/// What a command left behind. `ok` means it exited with 0 inside its limits,
+/// `differs` that it exited with 1, as `git diff --no-index` does when there is something to show.
+pub struct Ran { pub ok: bool = false, pub differs: bool = false, pub out: Vec<u8> = [], pub err: str = "" }
 
 /// Why no diff came back, as one sentence for the terminal.
 @derive(Eq, Show)
@@ -15,7 +23,8 @@ pub struct Unavailable { pub why: str }
 
 priv const TIMEOUT_NS: u64 = 60_000_000_000
 
-/// Reads `https://github.com/OWNER/REPO/pull/N`, with or without a scheme, `www.`, or anything
+/// Reads `https://github.com/OWNER/REPO/pull/N`, `/commit/ID`, `/pull/N/commits/ID` and
+/// `/compare/BASE...HEAD`, with or without a scheme, `www.`, or anything
 /// after the number (`/files`, `?w=1`, `#discussion`). `.None` for every other text.
 pub fn parse_url(text: str) -> Option<Pr> {
     let t: view str = text
@@ -31,7 +40,15 @@ pub fn parse_url(text: str) -> Option<Pr> {
     let repo_at = owner_end + 1
     let repo_end = std.bytes.find_byte(b, repo_at, b.len(), '/')
     if !is_name(b[repo_at..repo_end]) { return .None }
-    if !std.bytes.starts_with(b[repo_end..b.len()], "/pull/") { return .None }
+    let rest = b[repo_end..b.len()]
+    let owner = t[at..owner_end].clone()
+    let repo = t[repo_at..repo_end].clone()
+    if std.bytes.starts_with(rest, "/commit/") { return commit_of(move owner, move repo, t[repo_end + 8..b.len()]) }
+    if std.bytes.starts_with(rest, "/compare/") {
+        let spec = t[repo_end + 9..std.bytes.find_byte(b, repo_end, b.len(), '?')]
+        return if is_range(spec) { .Some(Pr { owner: move owner, repo: move repo, spec: spec.clone() }) } else { .None }
+    }
+    if !std.bytes.starts_with(rest, "/pull/") { return .None }
     let i = repo_end + "/pull/".len()
     let first = i
     let number: u64 = 0
@@ -41,7 +58,40 @@ pub fn parse_url(text: str) -> Option<Pr> {
     }
     let ends = i == b.len() || b[i] == '/' || b[i] == '?' || b[i] == '#'
     if number == 0 || !ends { return .None }
-    .Some(Pr { owner: t[at..owner_end].clone(), repo: t[repo_at..repo_end].clone(), number })
+    if std.bytes.starts_with(b[i..b.len()], "/commits/") { return commit_of(move owner, move repo, t[i + 9..b.len()]) }
+    .Some(Pr { owner: move owner, repo: move repo, number })
+}
+
+priv fn commit_of(move owner: str, move repo: str, t: str) -> Option<Pr> {
+    let b: [u8] = t
+    let end: u64 = 0
+    while end < b.len() && b[end] != '/' && b[end] != '?' && b[end] != '#' && b[end] != '.' { end += 1 }
+    if end < 4 || !diffglass.pictures.is_blob_id(t[0..end]) { return .None }
+    .Some(Pr { owner: move owner, repo: move repo, spec: t[0..end].clone() })
+}
+
+/// `base...head`, where both are names of branches, tags or commits, `owner:branch` included.
+priv fn is_range(t: str) -> bool {
+    let b: [u8] = t
+    let dots: u64 = 0
+    for i in 0..b.len() {
+        let c = b[i]
+        let word = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !word && c != '-' && c != '_' && c != '.' && c != '/' && c != ':' { return false }
+        if std.bytes.starts_with(b[i..b.len()], "...") { dots += 1; if i == 0 || i + 3 == b.len() { return false } }
+        // `..` alone would lead out of the address it becomes part of.
+        if c == '.' && i + 1 < b.len() && b[i + 1] == '.' && !(std.bytes.starts_with(b[i..b.len()], "...") || (i > 0 && b[i - 1] == '.')) { return false }
+    }
+    dots == 1 && b.len() < 300 && b[0] != '-' && b[0] != '/'
+}
+
+/// What the link leads to, for messages.
+pub fn Pr.what(p: Pr) -> str { if p.number > 0 { "pull request" } else if p.spec.contains("...") { "comparison" } else { "commit" } }
+
+/// Where GitHub's API has it, from `repos/`.
+priv fn Pr.path(p: Pr) -> str {
+    let kind = if p.number > 0 { "pulls/${p.number}" } else if p.spec.contains("...") { "compare/${p.spec}" } else { "commits/${p.spec}" }
+    "repos/${p.owner}/${p.repo}/$kind"
 }
 
 /// Whether `text` is some web address, which is never meant as a file name.
@@ -57,13 +107,16 @@ priv fn is_name(b: [u8]) -> bool {
     true
 }
 
-pub fn Pr.url(p: Pr) -> str { "https://github.com/${p.owner}/${p.repo}/pull/${p.number}" }
-pub fn Pr.name(p: Pr) -> str { "${p.owner}/${p.repo}#${p.number}" }
+pub fn Pr.url(p: Pr) -> str {
+    let kind = if p.number > 0 { "pull/${p.number}" } else if p.spec.contains("...") { "compare/${p.spec}" } else { "commit/${p.spec}" }
+    "https://github.com/${p.owner}/${p.repo}/$kind"
+}
+pub fn Pr.name(p: Pr) -> str { "${p.owner}/${p.repo}${if p.number > 0 { "#${p.number}" } else { "@${p.spec}" }}" }
 
 /// GitHub answers a number that is an issue with a web page and status 200, so look at the bytes.
 priv fn is_diff(b: [u8]) -> bool { b.len() == 0 || std.bytes.starts_with(b, "diff --") }
 
-priv fn first_line(t: str) -> str {
+pub fn first_line(t: str) -> str {
     let s = t.trim()
     let end = std.bytes.find_byte(s, 0, s.len(), '\n')
     s[0..end].clone()
@@ -71,23 +124,38 @@ priv fn first_line(t: str) -> str {
 
 /// Tries each source in turn; `run` gets a program and its arguments and never a shell line.
 pub fn fetch_with(p: Pr, run: |[str]| -> Ran) -> str fails { Unavailable } {
-    let gh = run(["gh", "pr", "diff", p.url(), "--color", "never"])
+    let gh = if p.number > 0 { run(["gh", "pr", "diff", p.url(), "--color", "never"]) }
+        else { run(["gh", "api", "-H", "Accept: application/vnd.github.diff", p.path()]) }
     if gh.ok && is_diff(gh.out) { return std.text.from_utf8_lossy(gh.out) }
     let web = run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "60", "${p.url()}.diff"])
     if web.ok && is_diff(web.out) { return std.text.from_utf8_lossy(web.out) }
     let said = first_line(gh.err)
     // `gh` words its own failures, a missing sign-in included, better than a guess would.
     let why = if said != "" { "gh: $said" }
-        else if web.ok { "it is not a pull request" }
+        else if web.ok { "it is not a ${p.what()}" }
         else { "it is private or does not exist, or the network is down. Private ones need the GitHub CLI: gh auth login" }
     fail Unavailable { why: move why }
 }
 
-/// The name GitHub gives the newest commit of `p`, forks included.
-pub fn Pr.head(p: Pr) -> str { "refs/pull/${p.number}/head" }
+/// The name GitHub gives the commit `p` ends at, forks included.
+pub fn Pr.head(p: Pr) -> str {
+    if p.number > 0 { return "refs/pull/${p.number}/head" }
+    let b: [u8] = p.spec
+    for i in 0..b.len() { if std.bytes.starts_with(b[i..b.len()], "...") { return p.spec[i + 3..b.len()].clone() } }
+    p.spec.clone()
+}
 
-/// The commit the diff of `p` starts from: where its branch left the base branch.
+/// The commit the diff of `p` starts from: where its branch left the base branch, or a commit's parent.
 pub fn Pr.merge_base(p: Pr, run: |[str]| -> Ran) -> Option<str> {
+    if p.number == 0 {
+        let whole = p.spec.contains("...")
+        let .Some(it) = p.ask(if whole { "compare/${p.spec}?per_page=1" } else { "commits/${p.spec}?per_page=1" }, run) else { return .None }
+        return try {
+            let c = std.json.Cursor.new(it)
+            let sha = if whole { c.field("merge_base_commit")?.field("sha")?.as_str()? } else { c.field("parents")?.index(0)?.field("sha")?.as_str()? }
+            if diffglass.pictures.is_blob_id(sha) { Option<str>.Some(sha) } else { Option<str>.None }
+        } catch { _ => .None }
+    }
     let .Some(pull) = p.ask("pulls/${p.number}", run) else { return .None }
     let ends: Option<(str, str)> = try {
         let c = std.json.Cursor.new(pull)
@@ -145,9 +213,11 @@ pub fn run_command(argv: [str]) -> Ran needs { std.sys.Process } {
     cmd.timeout_ns = TIMEOUT_NS
     try {
         let r = std.sys.run_bytes(cmd, std.sys.MAX_CAPTURE_BYTES)?
-        let ok = r.status == std.sys.Exit.Code { code: 0 } && !r.truncated && !r.timed_out
+        let whole = !r.truncated && !r.timed_out
+        let ok = r.status == std.sys.Exit.Code { code: 0 } && whole
+        let differs = r.status == std.sys.Exit.Code { code: 1 } && whole
         let err = if r.truncated { "the diff is over 128 MiB" } else if r.timed_out { "timed out" } else { std.text.from_utf8_lossy(r.stderr) }
-        Ran { ok, out: move r.stdout, err: move err }
+        Ran { ok, differs, out: move r.stdout, err: move err }
     } catch {
         // Not installed, most often; the next source gets its turn.
         std.sys.IoError { .. } => Ran {}

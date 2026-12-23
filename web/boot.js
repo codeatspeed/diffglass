@@ -8,7 +8,7 @@ import { openStore } from './store.js'
 import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
-const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128, TO_COPY = 256
+const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128, TO_COPY = 256, RELOAD = 512
 // The key codes AppKit sends, which `pkg/ui` uses on every host.
 const CODES = {
   Enter: 13, Escape: 27, ' ': 32,
@@ -17,7 +17,7 @@ const CODES = {
 const HAS_DOC_KEYS = new Set(['f', 'a'])
 const PALETTE_KEYS = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown'])
 const FIND_KEYS = new Set([...PALETTE_KEYS, 'PageUp', 'PageDown'])
-const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 't', 'f', 'm', 'y', 'n', 'p', '/', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 't', 'f', 'm', 'y', 'r', 'n', 'p', '/', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')
@@ -51,6 +51,10 @@ WebAssembly.instantiate = async (bytes, imports) => {
       const status = wasm.diffglass_status(handle)
       document.documentElement.classList.toggle('light', !!(status & LIGHT))
       if (status & TO_SAVE) store.save(take(wasm.diffglass_saves(handle)))
+      if (status & RELOAD) {
+        wasm.diffglass_reloadable(handle, 1)
+        again?.()
+      }
       if (status & TO_COPY) {
         navigator.clipboard?.writeText(take(wasm.diffglass_clip(handle))).catch(() => fail(Error('The browser did not allow copying.')))
       }
@@ -130,12 +134,13 @@ function parse(files = null) {
 }
 
 // Whatever was asked for last wins; a slow download must not replace a newer file.
-let request = 0
+let request = 0, again = null
 function loadStress() {
   request++
   errorBox.hidden = true
   try {
     wasm.diffglass_stage_stress(handle)
+    repeat(null)
     parse()
   } catch (err) {
     fail(err)
@@ -144,7 +149,13 @@ function loadStress() {
   }
 }
 
-async function load(name, read, files = null) {
+// How `R` reads the open diff again, if it can.
+function repeat(run) {
+  again = run
+  wasm.diffglass_reloadable(handle, run ? 1 : 0)
+}
+
+async function load(name, read, files = null, newer = false) {
   const mine = ++request
   errorBox.hidden = true
   try {
@@ -158,13 +169,20 @@ async function load(name, read, files = null) {
     wasm.diffglass_stage(handle, at, bytes.length)
     wasm.blood_free(at, size)
     errorBox.hidden = true
+    if (newer) {
+      pictures.reset(files)
+      wasm.diffglass_reload(handle)
+      repaint()
+      return
+    }
+    repeat(() => load(name, read, files, true))
     parse(files)
   } catch (err) {
     if (mine === request) fail(err)
   }
 }
 
-const loadFile = file => load(file.name, async () => new Uint8Array(await file.arrayBuffer()))
+const loadFile = file => load(file.name, async () => new Uint8Array(await file.arrayBuffer().catch(() => { throw Error(`${file.name} has changed since it was dropped. Drop it again.`) })))
 function loadPullRequest(pr) {
   load(pr.name, () => {
     say(`Loading ${pr.name}…`)
@@ -289,5 +307,5 @@ const asked = new URLSearchParams(location.search).get('pr')
 if (asked) {
   const pr = pullRequest(asked)
   if (pr) loadPullRequest(pr)
-  else fail(Error('That is not a link to a GitHub pull request.'))
+  else fail(Error('That is not a link to a pull request, a commit or a comparison on GitHub.'))
 }

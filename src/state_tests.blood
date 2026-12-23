@@ -773,3 +773,33 @@ test "a note on a selection keeps its side and its file" {
     let .Some(d) = s.draft else { assert false; return }
     assert d.note.file == 0 && d.note.rows.len() == 2 && d.note.from == 1 && d.note.to == 2 && !d.note.old
 }
+
+test "a reload keeps the place, the closed files and the notes" {
+    let head = "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n same\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n"
+    let s = State.new(.Web)
+    s.vh = 100.0
+    s.wrap = false
+    s.load(head.clone())
+    send(mut s, .NextFile)
+    let _ = settle(mut s)
+    send(mut s, .NextChange)
+    send(mut s, .NoteOpen)
+    send(mut s, .NoteText { text: "hm" })
+    send(mut s, .NoteSave)
+    send(mut s, .PrevFile)
+    send(mut s, .ToggleViewed)
+    let _ = settle(mut s)
+    assert s.viewed[0] && s.active == 1 && s.notes.len() == 1
+    // The first file is as it was, one came in between, and the note's lines moved down.
+    s.reload("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n same\n-a\n+b\n--- a/w\n+++ b/w\n@@ -1 +1 @@\n-1\n+2\n--- a/y\n+++ b/y\n@@ -1 +1,2 @@\n+new\n-c\n+d\n")
+    assert s.viewed[0] && s.closed[0] && !s.closed[1]
+    assert s.active == 2 && s.doc.files[s.active].path == "y"
+    assert s.notes.len() == 1 && s.notes[0].file == 2 && s.notes[0].text == "hm"
+    assert s.doc.row_text(s.notes[0].rows[0].to_u64()) == "c"
+    // The viewed file changed, so it opens again, and the note's lines are gone.
+    s.reload("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n same\n-a\n+B\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-q\n+r\n")
+    assert !s.viewed[0] && !s.closed[0]
+    assert s.notes.len() == 1 && s.notes[0].rows.len() == 0
+    s.reload("")
+    assert !s.has_doc() && s.note != ""
+}

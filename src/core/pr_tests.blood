@@ -16,6 +16,23 @@ test "links are read in every form people copy" {
     assert pr().name() == "some-org/a.repo_1#42"
 }
 
+test "commits and comparisons are links too" {
+    let one = parse_url("https://github.com/a/b/commit/0123abc.diff")
+    assert one == Option<Pr>.Some(Pr { owner: "a", repo: "b", spec: "0123abc" })
+    assert parse_url("github.com/a/b/pull/7/commits/0123abc#x") == one
+    let both = parse_url("https://github.com/a/b/compare/v1.0...me:fix/it?w=1") ?? pr()
+    assert both.spec == "v1.0...me:fix/it" && both.name() == "a/b@v1.0...me:fix/it" && both.what() == "comparison"
+    assert both.url() == "https://github.com/a/b/compare/v1.0...me:fix/it"
+    assert (parse_url("https://github.com/a/b/compare/main...v1.2") ?? pr()).head() == "v1.2"
+    for t in ["https://github.com/a/b/commit/main", "https://github.com/a/b/compare/a..b", "https://github.com/a/b/compare/a...b...c", "https://github.com/a/b/compare/a...", "https://github.com/a/b/compare/a/../../x...b"] {
+        assert parse_url(t) is .None
+    }
+    let got = fetch_with(Pr { owner: "a", repo: "b", spec: "0123abc" }, { argv =>
+        if argv[0] == "gh" && argv[argv.len() - 1] == "repos/a/b/commits/0123abc" { Ran { ok: true, out: std.bytes.of_str(DIFF) } } else { Ran {} }
+    })?
+    assert got == DIFF
+}
+
 test "anything else is not a link" {
     for t in [
         "", "change.patch", "github.com", "github.com/", "github.com/a", "github.com/a/b", "github.com/a/b/pull/",

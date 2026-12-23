@@ -109,6 +109,24 @@ pub fn Tree.toggle(mut t: Tree, line: u64) {
     t.lay_out()
 }
 
+/// The paths of the closed folders, to close them again in another tree.
+pub fn Tree.closed(t: Tree, files: [diffglass.parser.FileEntry]) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in t.nodes { if n.dir && !n.open { out.push(files[n.file.to_u64()].path[0..n.to.to_u64()].clone()) } }
+    out
+}
+
+pub fn Tree.close(mut t: Tree, files: [diffglass.parser.FileEntry], paths: [str]) {
+    if paths.len() == 0 { return }
+    for i in 0..t.nodes.len() {
+        let n = t.nodes[i]
+        if !n.dir { continue }
+        let path: view str = files[n.file.to_u64()].path[0..n.to.to_u64()]
+        for p in paths { if p == path { t.nodes[i].open = false } }
+    }
+    t.lay_out()
+}
+
 pub fn Tree.set_all(mut t: Tree, open: bool) {
     for i in 0..t.nodes.len() { if t.nodes[i].dir { t.nodes[i].open = open } }
     t.lay_out()

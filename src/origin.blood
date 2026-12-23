@@ -1,0 +1,44 @@
+/// Where the diff on screen came from, so that it can be read again.
+namespace diffglass.origin
+
+pub enum Origin {
+    /// Read once; it cannot be read again.
+    Stdin
+    File { path: str }
+    Link { pr: diffglass.pr.Pr }
+    Git { plan: diffglass.git.Plan }
+}
+
+/// What the command line asks for, `.None` when it makes no sense.
+pub fn of(args: [str]) -> Option<Origin> needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() == 0 && !std.sys.Stdio.is_tty(0) { return .Some(.Stdin) }
+    if args.len() == 1 {
+        if args[0] == "-" { return .Some(.Stdin) }
+        if diffglass.pr.parse_url(args[0]) is .Some(pr) { return .Some(.Link { pr }) }
+        if diffglass.pr.is_web_address(args[0]) { return .None }
+        if exists(args[0]) || looks_like_file(args[0]) { return .Some(.File { path: args[0].clone() }) }
+    }
+    match diffglass.git.plan(args, { path => exists(path) }) {
+        .Some(plan) => .Some(.Git { plan })
+        .None => .None
+    }
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { _ => false }
+}
+
+/// A patch that is not there should be told as a missing file and not as an unknown commit.
+priv fn looks_like_file(t: str) -> bool { t.ends_with(".patch") || t.ends_with(".diff") }
+
+/// The text of the diff.
+pub fn read(o: Origin) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, diffglass.input.TooLarge, diffglass.pr.Unavailable } {
+    match o {
+        .Stdin => diffglass.input.read(["-"])? ?? ""
+        .File { path } => diffglass.input.read([path.clone()])? ?? ""
+        .Link { pr } => diffglass.pr.fetch(pr)?
+        .Git { plan } => diffglass.git.read(plan)?
+    }
+}
+
+pub fn Origin.again(o: Origin) -> bool { !(o is .Stdin) }
