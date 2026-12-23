@@ -82,6 +82,12 @@ pub enum Msg {
     PalettePick { at: u64 }
     /// Switches between one column and side by side.
     ToggleSplit
+    /// Long lines go on below, or run out of sight.
+    ToggleWrap
+    /// Changes that are only white space show, or read as unchanged.
+    ToggleSpace
+    /// The width of a code cell, once the native host has measured it.
+    Cell { w: f32 }
     /// Closes or opens the active file.
     ToggleFile
     /// Closes every file, or opens them all when none is open.
@@ -141,6 +147,8 @@ pub struct State {
     pub glide: motion.Value = motion.rest(0.0)
     /// `glide` came from a wheel, not from a jump.
     priv notched: bool = false
+    /// The icon of every file.
+    priv file_icons: Vec<u32> = []
     pub tree: diffglass.tree.Tree = diffglass.tree.Tree {}
     pub stats_open: bool = true
     pub side_scroll: f32 = 0.0
@@ -158,6 +166,13 @@ pub struct State {
     pub note: str = ""
     /// Side by side.
     pub split: bool = true
+    /// Long lines wrap.
+    pub wrap: bool = true
+    /// Changes in white space alone read as unchanged; `mates` pairs their rows (see `space`).
+    pub no_space: bool = false
+    priv mates: Vec<u32> = []
+    /// What `lines` was wrapped at.
+    priv cols: u64 = 0
     /// The lines that scroll, for this layout and the open files.
     pub lines: diffglass.split.Lines = diffglass.split.Lines {}
     /// For every file: only its header shows, and the reader is done with it.
@@ -241,6 +256,29 @@ pub fn State.pane_row(s: State, side: Side, line: u64) -> u32 {
     }
 }
 
+/// The bytes of `row` a line shows on `side`.
+pub fn State.part(s: State, side: Side, line: u64) -> (u64, u64) {
+    let l = s.lines.lines[line]
+    let (row, from) = if side == .New { (l.right, l.right_at.to_u64()) } else { (l.left, l.left_at.to_u64()) }
+    if row == diffglass.split.NONE { return (0, 0) }
+    let len = s.doc.rows[row.to_u64()].len.to_u64()
+    if line + 1 < s.line_count() {
+        let next = s.lines.lines[line + 1]
+        let (row_2, from_2) = if side == .New { (next.right, next.right_at) } else { (next.left, next.left_at) }
+        if row_2 == row { return (from, from_2.to_u64()) }
+    }
+    (from, len)
+}
+
+/// Whether `row` changed nothing but white space, and that is not to show.
+pub fn State.calm(s: State, row: u64) -> bool { row < s.mates.len() && s.mates[row] < diffglass.space.NEAR }
+/// Whether the changed words of `row` were found against the row it stands next to.
+pub fn State.marked(s: State, row: u64) -> bool { row >= s.mates.len() || s.mates[row] == diffglass.space.NONE }
+/// The number `row` had in the old file; an unchanged row is known by its new one.
+pub fn State.old_no(s: State, row: u64) -> u32 {
+    if s.calm(row) && s.doc.rows[row].kind == .Added { s.doc.rows[s.mates[row].to_u64()].old_no } else { s.doc.rows[row].old_no }
+}
+
 /// The scrollbar thumb as `(top, height)` inside a track as tall as the viewport.
 pub fn State.thumb(s: State) -> (f32, f32) {
     let track = s.view_h()
@@ -277,11 +315,25 @@ pub fn State.load(mut s: State, move text: str) {
     s.doc = if s.fetchable { diffglass.parser.parse_pictures(move text) } else { diffglass.parser.parse_diff(move text) }
     s.closed = []
     s.viewed = []
+    s.file_icons = []
     for f in 0..s.doc.files.len() {
         s.closed.push(diffglass.generated.is_generated(s.doc, f))
         s.viewed.push(false)
+        s.file_icons.push(diffglass.icons.of(s.doc.files[f].path))
     }
-    s.lines = diffglass.split.lay_out(s.doc, s.split, s.closed)
+    let max_no: u32 = 0
+    let max_line: u32 = 0
+    for r in s.doc.rows {
+        max_no = std.num.max(max_no, std.num.max(r.old_no, r.new_no))
+        max_line = std.num.max(max_line, r.len)
+    }
+    s.max_line = max_line.to_u64()
+    s.no_digits = 4
+    let rest = max_no / 10_000
+    while rest > 0 { s.no_digits += 1; rest = rest / 10 }
+    s.mates = if s.no_space { diffglass.space.mates(s.doc) } else { [] }
+    s.lines = diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.mates)
+    s.cols = s.layout().cols
     s.cache.reset()
     s.scroll = 0.0
     s.scroll_x = 0.0
@@ -304,16 +356,6 @@ pub fn State.load(mut s: State, move text: str) {
     s.note = if s.has_doc() { "" } else { "No unified diff found in that input." }
     s.paths = []
     for f in s.doc.files { s.paths.push(f.path.clone()) }
-    let max_no: u32 = 0
-    let max_line: u32 = 0
-    for r in s.doc.rows {
-        max_no = std.num.max(max_no, std.num.max(r.old_no, r.new_no))
-        max_line = std.num.max(max_line, r.len)
-    }
-    s.max_line = max_line.to_u64()
-    s.no_digits = 4
-    let rest = max_no / 10_000
-    while rest > 0 { s.no_digits += 1; rest = rest / 10 }
     s.refresh()
 }
 
@@ -333,6 +375,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Resize { w, h } => {
             s.vw = w
             s.vh = h
+            rewrap(mut s)
             s.scroll = std.num.min(s.scroll, s.max_scroll())
             s.side_scroll = std.num.min(s.side_scroll, side_max(s))
         }
@@ -443,6 +486,23 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             // Space must page the diff again, not press the button that was just clicked.
             cmds.focus(ui.Id.none())
         }
+        .ToggleWrap => {
+            s.wrap = !s.wrap
+            s.scroll_x = 0.0
+            lay_out(mut s)
+            cmds.focus(ui.Id.none())
+        }
+        .ToggleSpace => {
+            s.no_space = !s.no_space
+            s.mates = if s.no_space { diffglass.space.mates(s.doc) } else { [] }
+            s.change = Rows {}
+            lay_out(mut s)
+            cmds.focus(ui.Id.none())
+        }
+        .Cell { w } => {
+            s.cell_w = w
+            rewrap(mut s)
+        }
         .FindOpen => {
             if s.has_doc() {
                 s.finding = true
@@ -527,17 +587,28 @@ priv fn top_row(s: State) -> u64 {
 }
 
 /// The line that shows `row`, or the header of the closed file it is in.
-priv fn row_line(s: State, row: u64) -> u64 {
+priv fn row_line(s: State, wanted: u64) -> u64 {
+    let row = wanted
     let f = s.doc.rows[row].file_idx.to_u64()
     let line = file_line(s, f)
     if s.closed[f] { return line }
+    // In one column, a row that only lost its blanks shows as its mate.
+    if !s.split && s.calm(row) && s.doc.rows[row].kind == .Removed { row = s.mates[row].to_u64() }
     while line + 1 < s.lines.lines.len() && s.lines.lines[line].left.to_u64() != row && s.lines.lines[line].right.to_u64() != row { line += 1 }
     line
 }
 
-/// Scrolls just enough to have `row` in view, a third of the way down when it was out of view.
-priv fn reveal(mut s: State, row: u64) {
-    let y = row_line(s, row).to_f64() * ROW_H
+/// Scrolls just enough to have byte `at` of `row` in view, a third of the way down when it was out
+/// of view.
+priv fn reveal(mut s: State, row: u64, at: u64) {
+    let line = row_line(s, row)
+    let side: Side = if s.lines.lines[line].left.to_u64() == row { .Old } else { .New }
+    while line + 1 < s.line_count() && s.pane_row(side, line + 1).to_u64() == row {
+        let (_, end) = s.part(side, line)
+        if at < end { break }
+        line += 1
+    }
+    let y = line.to_f64() * ROW_H
     let view = s.view_h().to_f64()
     // The search bar covers the first rows.
     let head = (if s.finding { 3.0 } else { 1.0 }) * ROW_H
@@ -559,7 +630,7 @@ pub fn State.tree_icons(s: State) -> Vec<IconSpot> {
         let n = s.tree.nodes[s.tree.shown[i].to_u64()]
         if n.dir { continue }
         out.push(IconSpot {
-            icon: diffglass.icons.of(s.doc.files[n.file.to_u64()].path)
+            icon: s.file_icons[n.file.to_u64()]
             x: tree_x(n.depth), y: SIDE_PAD - s.side_scroll + i.to_f32() * SIDE_ROW_H + (SIDE_ROW_H - ICON) / 2.0
         })
     }
@@ -571,6 +642,12 @@ pub fn tree_x(depth: u32) -> f32 { 18.0 + std.num.min(depth, 8u32).to_f32() * 14
 
 /// The width of the line numbers of one side.
 pub fn State.numbers_w(s: State) -> f32 { s.no_digits.to_f32() * 6.7 + 12.0 }
+/// How the lines are to be laid out in the window as it is.
+priv fn State.layout(s: State) -> diffglass.split.Layout {
+    let column = s.picture_w() / (if s.split { 2.0 } else { 1.0 }) - s.gutter_w() - 12.0
+    diffglass.split.Layout { split: s.split, cols: if s.wrap { std.num.max((std.num.max(column, 0.0) / cell_or_guess(s)).to_u64(), 16u64) } else { 0u64 } }
+}
+
 /// The width left of the code: line numbers and the marker.
 pub fn State.gutter_w(s: State) -> f32 { s.numbers_w() * (if s.split { 1.0 } else { 2.0 }) + 22.0 }
 
@@ -582,7 +659,7 @@ pub fn State.header_icons(s: State) -> Vec<IconSpot> {
         let r = s.doc.rows[s.line_row(i)]
         if r.kind != .FileHeader { continue }
         let y = (i.to_f64() * ROW_H - s.scroll_y()).to_f32()
-        out.push(IconSpot { icon: diffglass.icons.of(s.doc.files[r.file_idx.to_u64()].path), x: s.gutter_w() + NAME_X - ICON - 5.0, y: y + (ROW_H.to_f32() - ICON) / 2.0 })
+        out.push(IconSpot { icon: s.file_icons[r.file_idx.to_u64()], x: s.gutter_w() + NAME_X - ICON - 5.0, y: y + (ROW_H.to_f32() - ICON) / 2.0 })
     }
     out
 }
@@ -706,7 +783,8 @@ priv fn show_match(mut s: State, at: u64) {
     let m = s.find.matches[at]
     let f = s.doc.rows[m.row.to_u64()].file_idx.to_u64()
     if s.closed[f] && s.doc.rows[m.row.to_u64()].kind != .FileHeader { set_closed(mut s, f, false) }
-    reveal(mut s, m.row.to_u64())
+    reveal(mut s, m.row.to_u64(), m.start.to_u64())
+    if s.wrap { return }
     // Sideways, only when the match is outside the column.
     let cell = cell_or_guess(s)
     let c = diffglass.cells.Cells {}
@@ -722,7 +800,7 @@ priv fn show_match(mut s: State, at: u64) {
 /// A changed row in an open file.
 priv fn is_change(s: State, row: u64) -> bool {
     let r = s.doc.rows[row]
-    (r.kind == .Added || r.kind == .Removed) && !s.closed[r.file_idx.to_u64()]
+    (r.kind == .Added || r.kind == .Removed) && !s.closed[r.file_idx.to_u64()] && !s.calm(row)
 }
 
 /// Goes to the next or previous run of changed rows, from the last one visited or the top row.
@@ -744,7 +822,7 @@ priv fn step_change(mut s: State, forward: bool) {
     }
     let end = at
     while end < n && is_change(s, end) { end += 1 }
-    reveal(mut s, at)
+    reveal(mut s, at, 0)
     s.change = Rows { from: at, to: end }
 }
 
@@ -762,7 +840,9 @@ pub fn State.side_text(s: State, side: Side, line: u64) -> view str {
     if row == diffglass.split.NONE { return "" }
     let r = s.doc.rows[row.to_u64()]
     if r.kind == .FileHeader { return s.doc.files[r.file_idx.to_u64()].path }
-    s.doc.row_text(row.to_u64())
+    let (from, to) = s.part(side, line)
+    let start = r.start.to_u64()
+    s.doc.text[start + from..start + to]
 }
 
 priv fn spot_at(s: State, side: Side, col: f32, y: f32) -> Spot {
@@ -827,7 +907,10 @@ pub fn State.selected_text(s: State) -> str {
         if s.selected(x.side, line) is .Some(part) {
             let (from, to, more) = part
             out.push_str(s.side_text(x.side, line)[from..to])
-            if more { out.push_byte('\n') }
+            // A wrapped row is one line of text, and its shorter neighbour has none to add.
+            let (begin, end) = s.part(x.side, line)
+            let len = s.doc.rows[row.to_u64()].len.to_u64()
+            if more && end >= len && (begin < len || len == 0) { out.push_byte('\n') }
         }
     }
     out.to_str() catch { std.Malformed { .. } => "" }
@@ -836,11 +919,15 @@ pub fn State.selected_text(s: State) -> str {
 priv fn cell_or_guess(s: State) -> f32 { if s.cell_w > 0.0 { s.cell_w } else { 7.8 } }
 
 priv fn scroll_x_max(s: State) -> f32 {
+    if s.wrap { return 0.0 }
     let cell = cell_or_guess(s)
     // Half a column of slack, so the end of the longest line is easy to read.
     let column = (s.vw - SIDE_W) / (if s.split { 2.0 } else { 1.0 })
     std.num.max(s.max_line.to_f32() * cell - column / 2.0, 0.0)
 }
+
+/// Lays the lines out again when they no longer fit the window.
+priv fn rewrap(mut s: State) { if s.has_doc() && s.layout().cols != s.cols { lay_out(mut s) } }
 
 /// Lines the document up again and keeps the row at the top of the viewport where it is.
 priv fn lay_out(mut s: State) {
@@ -849,7 +936,8 @@ priv fn lay_out(mut s: State) {
     let at = std.num.min((y / ROW_H).to_u64(), s.line_count() - 1)
     let into = y - at.to_f64() * ROW_H
     let row = s.line_row(at)
-    s.lines = diffglass.split.lay_out(s.doc, s.split, s.closed)
+    s.lines = diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.mates)
+    s.cols = s.layout().cols
     // Lines mean something else now.
     s.clear_selection()
     s.scroll = std.num.clamp(row_line(s, row).to_f64() * ROW_H + into, 0.0, s.max_scroll())

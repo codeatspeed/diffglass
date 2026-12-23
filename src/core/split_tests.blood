@@ -1,7 +1,7 @@
 namespace diffglass.split
 
 priv fn lines(text: str) -> Vec<Line> {
-    let s = lay_out(diffglass.parser.parse_diff(text.clone()), true, [])
+    let s = lay_out(diffglass.parser.parse_diff(text.clone()), diffglass.split.Layout {}, [], [])
     move s.lines
 }
 
@@ -25,7 +25,7 @@ test "a missing-newline marker stays on its own side" {
 
 test "every row appears once per side it belongs to, in order" {
     let doc = diffglass.parser.parse_diff(diffglass.stress.synth_diff(50_000, 200))
-    let s = lay_out(doc, true, [])
+    let s = lay_out(doc, diffglass.split.Layout {}, [], [])
     assert s.file_starts.len() == 200
     for f in 0..200u64 {
         let l = s.lines[s.file_starts[f].to_u64()]
@@ -54,12 +54,46 @@ test "an empty document has no lines" {
 test "a closed file keeps its header, in both layouts" {
     let doc = diffglass.parser.parse_diff(diffglass.stress.synth_diff(300, 3))
     for split in [true, false] {
-        let all = lay_out(doc, split, [])
-        let s = lay_out(doc, split, [false, true, false])
+        let all = lay_out(doc, Layout { split }, [], [])
+        let s = lay_out(doc, Layout { split }, [false, true, false], [])
         let gone = all.file_starts[2] - all.file_starts[1] - 1
         assert s.lines.len() + gone.to_u64() == all.lines.len() && s.file_starts[2] == s.file_starts[1] + 1
         assert s.lines[s.file_starts[2].to_u64()].left == doc.files[2].start_row
-        assert lay_out(doc, split, [true, true, true]).lines.len() == 3
+        assert lay_out(doc, Layout { split }, [true, true, true], []).lines.len() == 3
     }
-    assert lay_out(doc, false, []).lines.len() == doc.rows.len()
+    assert lay_out(doc, Layout { split: false }, [], []).lines.len() == doc.rows.len()
+}
+
+test "wide rows go on over more lines, both sides together" {
+    let doc = diffglass.parser.parse_diff("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-one two three\n+one\n \tabcdefghijkl\n")
+    let l = lay_out(doc, Layout { cols: 8 }, [], [])
+    assert l.lines.len() == 6
+    assert l.lines[2] == Line { left: 2, right: 3 }
+    // The right side has run out, so it starts at its end.
+    assert l.lines[3] == Line { left: 2, right: 3, left_at: 8, right_at: 3 }
+    assert l.lines[4] == Line { left: 4, right: 4 } && l.lines[5] == Line { left: 4, right: 4, left_at: 5, right_at: 5 }
+    assert lay_out(doc, Layout { cols: 16 }, [], []).lines.len() == 4
+}
+
+test "a break falls after a word when there is one in reach" {
+    assert diffglass.cells.break_at("one two three", 0, 8) == 8
+    assert diffglass.cells.break_at("one two three", 8, 8) == 13
+    assert diffglass.cells.break_at("abcdefghijkl", 0, 8) == 8
+    assert diffglass.cells.break_at("中中中", 0, 3) == 3 && diffglass.cells.break_at("中", 0, 1) == 3
+}
+
+test "plain text breaks where the general walk would" {
+    // The wide character at the end sends the whole line down the slow path.
+    let text = "fn frame(mut s: State, now_ns: u64) { let dt = if s.last_ns == 0 { 8_333_333u64 } }"
+    let slow = "$text中"
+    for cols in 4..60u64 {
+        let at: u64 = 0
+        while at + cols < text.len() {
+            let next = diffglass.cells.break_at(text, at, cols)
+            let c = diffglass.cells.Cells { at, col: 0 }
+            assert next > at && c.seek(text, next) <= cols
+            if at + cols < text.len() { assert next == diffglass.cells.break_at(slow, at, cols) }
+            at = next
+        }
+    }
 }

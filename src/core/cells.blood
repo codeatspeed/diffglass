@@ -60,3 +60,34 @@ pub fn word_at(line: str, at: u64) -> (u64, u64) {
 pub fn is_word(c: u8) -> bool {
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128
 }
+
+/// Where a line that starts at byte `from` of `line` ends when it is `cols` cells wide: after the
+/// last blank in its second half, or else the last punctuation there, or else wherever it is full.
+pub fn break_at(line: str, from: u64, cols: u64) -> u64 {
+    let b: [u8] = line
+    // Nearly all code is plain ASCII, where a byte is a cell.
+    let full = std.num.min(from + cols, b.len())
+    let plain = from
+    while plain < full && b[plain] < 128 && b[plain] != '\t' { plain += 1 }
+    if plain == full {
+        if full == b.len() { return full }
+        let at = full
+        let mark: u64 = 0
+        while at > from && (at - from) * 2 > cols {
+            if b[at - 1] == ' ' { return at }
+            if mark == 0 && !is_word(b[at - 1]) { mark = at }
+            at -= 1
+        }
+        return if mark > 0 { mark } else { full }
+    }
+    let c = Cells { at: from, col: 0 }
+    let (blank, mark): (u64, u64) = (0, 0)
+    while c.at < b.len() {
+        let before = c.at
+        c.step(line)
+        if c.col > cols && before > from { return if blank > 0 { blank } else if mark > 0 { mark } else { before } }
+        if c.col * 2 > cols && b[before] == ' ' { blank = c.at }
+        if c.col * 2 > cols && !is_word(b[before]) { mark = c.at }
+    }
+    b.len()
+}

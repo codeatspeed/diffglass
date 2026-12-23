@@ -200,7 +200,7 @@ pub fn set_parse_us(h: u64, us: u32) {
 /// The advance of one code cell, measured by the page in the font it will draw with.
 @export("diffglass_set_cell")
 pub fn set_cell(h: u64, w: f32) {
-    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.cell_w = w; a.surf.win.invalidate(); true }
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.send(.Cell { w }); true }
 }
 
 /// Gathers the selected text and returns its length in bytes; `diffglass_copied` reads it.

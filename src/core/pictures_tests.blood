@@ -57,7 +57,7 @@ test "images get preview rows only when their contents can be had" {
     assert d.pictures[1].old.load == .Absent && d.pictures[1].new.load == .Unasked
     assert d.files[2].added_count == 1 && d.files[2].row_count == ROWS + 3
     assert d.files[3].old_path == "old.jpg" && d.files[3].path == "new.jpg"
-    let lines = diffglass.split.lay_out(d, true, [])
+    let lines = diffglass.split.lay_out(d, diffglass.split.Layout {}, [], [])
     assert lines.lines.len() == d.rows.len()
 }
 

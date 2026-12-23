@@ -22,6 +22,8 @@ a pull request: any that your [`gh`](https://cli.github.com) can read, or any pu
 | `Cmd+F` or `/` | search the diff; `Enter` and `Shift+Enter` step through it |
 | `Cmd+K` | jump to a file by name |
 | `S` | one column, or side by side as at the start |
+| `W` | wrap long lines, or let them run on |
+| `I` | ignore changes that are only white space |
 | `Cmd+C` | copy the selection, without the diff markers |
 
 Drag over code to select it, or over the line numbers to select whole lines.

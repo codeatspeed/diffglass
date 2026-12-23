@@ -3,6 +3,7 @@ namespace diffglass.state
 priv fn loaded(rows: u64, files: u64) -> State {
     let s = State.new(.Web)
     s.split = false
+    s.wrap = false
     s.load(diffglass.stress.synth_diff(rows, files))
     s
 }
@@ -228,6 +229,7 @@ test "split view keeps the top row, and scrolls and jumps by its own lines" {
 
 test "a diff opens side by side" {
     let s = State.new(.Mac)
+    s.wrap = false
     s.load(diffglass.stress.synth_diff(500, 5))
     assert s.split && s.lines.file_starts.len() == 5 && s.content_h() == s.lines.lines.len().to_f64() * ROW_H
     send(mut s, .ToggleSplit)
@@ -253,6 +255,7 @@ priv const SMALL: str = "--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n
 priv fn small() -> State {
     let s = State.new(.Web)
     s.split = false
+    s.wrap = false
     s.cell_w = 8.0
     s.load(SMALL.clone())
     s
@@ -619,4 +622,51 @@ test "generated files start closed, and search opens them" {
     assert s.closed[0] && !s.closed[1]
     send(mut s, .FindQuery { text: "needle" })
     assert !s.closed[0] && s.find_at == .Some(0)
+}
+
+priv const LONG: str = "--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n-aaaa bbbb cccc dddd eeee ffff gggg hhhh\n+short\n same\n-\tx\n+  x\n"
+
+priv fn narrow() -> State {
+    let s = State.new(.Web)
+    s.cell_w = 8.0
+    // Two columns of 20 cells.
+    s.vw = SIDE_W + 12.0 + 2.0 * (4.0 * 6.7 + 12.0 + 22.0 + 12.0 + 20.0 * 8.0 + 1.0)
+    s.load(LONG.clone())
+    s
+}
+
+test "long lines wrap to the window, and copy as one line" {
+    let s = narrow()
+    // Header, hunk, two lines for the long row, one for each of the others.
+    assert s.line_count() == 6
+    assert s.part(.Old, 2) == (0, 20) && s.part(.Old, 3) == (20, 39) && s.part(.New, 3) == (5, 5)
+    assert s.side_text(.Old, 3) == "eeee ffff gggg hhhh" && s.side_text(.New, 3) == ""
+    send(mut s, .SelectDown { side: .Old, col: 5.0, y: 45.0, end: 400.0, clicks: 1, extend: false })
+    send(mut s, .SelectMove { col: 4.0, y: 85.0 })
+    assert s.selected_text() == "bbbb cccc dddd eeee ffff gggg hhhh\nsame"
+    send(mut s, .SelectDown { side: .New, col: 0.0, y: 45.0, end: 400.0, clicks: 1, extend: false })
+    send(mut s, .SelectMove { col: 4.0, y: 85.0 })
+    assert s.selected_text() == "short\nsame"
+    send(mut s, .Resize { w: 1600.0, h: 800.0 })
+    assert s.line_count() == 5
+    send(mut s, .Resize { w: 700.0, h: 800.0 })
+    assert s.line_count() > 5
+    send(mut s, .ToggleWrap)
+    assert s.line_count() == 5
+}
+
+test "hidden white space reads as unchanged and n goes past it" {
+    let s = narrow()
+    send(mut s, .ToggleSpace)
+    assert s.calm(5) && s.calm(6) && !s.calm(2) && s.old_no(6) == 3
+    send(mut s, .NextChange)
+    assert s.change == Rows { from: 2, to: 4 }
+    send(mut s, .NextChange)
+    assert s.change == Rows { from: 2, to: 4 }
+    send(mut s, .ToggleSplit)
+    // The removed row is gone in one column, and searching for it finds its mate.
+    send(mut s, .FindQuery { text: "x" })
+    assert s.find_at is .Some(_) && s.scroll_y() == 0.0
+    send(mut s, .ToggleSpace)
+    assert !s.calm(5)
 }

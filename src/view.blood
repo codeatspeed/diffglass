@@ -9,6 +9,9 @@ priv const PALETTE_TOP: f32 = 96.0
 priv const FIND_W: f32 = 132.0
 priv const SPLIT_W: f32 = 92.0
 priv const SEARCH_W: f32 = 98.0
+/// The buttons for wrapping and white space, which a narrow window leaves to their keys.
+priv const EXTRA_W: f32 = 174.0
+priv const ROOMY: f32 = 860.0
 
 priv const BG: u32 = 0x0D0F13
 priv const PANEL: u32 = 0x13161C
@@ -37,6 +40,9 @@ priv fn tone_ink(t: syntax.Tone) -> u32 {
         _ => TEXT
     }
 }
+
+/// The advance of one code cell.
+pub fn cell_width(mut v: ui.View<diffglass.state.Msg>) -> f32 { v.measure_text("0000000000", mono(CODE_PT)) / 10.0 }
 
 pub fn draw(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let root = v.style(ui.Style { bg: .Some(ink(BG)), pad: ui.Insets.zero(), clip_children: true })
@@ -86,6 +92,8 @@ priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.key(.Char { ch: 'j' }, none, .NextFile)
     v.key(.Char { ch: 'k' }, none, .PrevFile)
     v.key(.Char { ch: 's' }, none, .ToggleSplit)
+    v.key(.Char { ch: 'w' }, none, .ToggleWrap)
+    v.key(.Char { ch: 'i' }, none, .ToggleSpace)
     v.key(.Char { ch: 'v' }, none, .ToggleViewed)
     v.key(.Char { ch: 'c' }, none, .ToggleFile)
     v.key(.Char { ch: 'C' }, ui.Mods { shift: true }, .ToggleFiles)
@@ -329,7 +337,7 @@ priv fn top_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
         rect(mut v, 0.0, h - 1.0, w, 1.0, ink(LINE), 0.0)
         v.stack("stats", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let f = s.doc.files[s.active]
-            let room = w - FIND_W - SPLIT_W - SEARCH_W
+            let room = w - FIND_W - SPLIT_W - SEARCH_W - (if w >= ROOMY { EXTRA_W } else { 0.0 })
             let x = room - 8.0
             // The open file's own counts; the whole diff's are under the file tree.
             if f.removed_count > 0 {
@@ -349,6 +357,17 @@ priv fn top_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             border_w: 1.0, border: .Some(ink(LINE)), radius: 6.0
             font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
         })
+        if w >= ROOMY {
+            let on = v.style(ui.Style {
+                bg: .Some(ui.Color.from_rgb(BLUE, 0.20)), hover_bg: .Some(ui.Color.from_rgb(BLUE, 0.28)), color: .Some(ink(TEXT))
+                border_w: 1.0, border: .Some(ui.Color.from_rgb(BLUE, 0.5)), radius: 6.0
+                font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
+            })
+            v.row("extra_box", ui.Box { w: .Fixed { pt: EXTRA_W }, h: .Fill, gap: 8.0, pad: ui.Insets { left: 8.0, top: 8.0, bottom: 8.0 } }) { mut v =>
+                v.button_box("wrap", "Wrap  W", .Fixed { pt: 72.0 }, .Fill, if s.wrap { on } else { btn }, .ToggleWrap)
+                v.button_box("space", "No space  I", .Fill, .Fill, if s.no_space { on } else { btn }, .ToggleSpace)
+            }
+        }
         v.col("split_box", ui.Box { w: .Fixed { pt: SPLIT_W }, h: .Fill, pad: ui.Insets { left: 8.0, top: 8.0, bottom: 8.0 } }) { mut v =>
             v.button_box("split", if s.split { "Unified  S" } else { "Split  S" }, .Fill, .Fill, btn, .ToggleSplit)
         }
@@ -525,7 +544,7 @@ priv fn pane(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, key:
                     rect(mut v, 0.0, y, gutter_w, ROW, ink(PANEL), 0.0)
                     continue
                 }
-                gutter_row(mut v, s.doc.rows[at.to_u64()], side, y, gutter_w, g)
+                gutter_row(s, mut v, i, at.to_u64(), side, y, gutter_w, g)
                 if at.to_u64() >= s.change.from && at.to_u64() < s.change.to { rect(mut v, 0.0, y, 3.0, ROW, ink(BLUE), 0.0) }
             }
             if side == .New { rect(mut v, 0.0, 0.0, 1.0, s.view_h(), ink(LINE), 0.0) }
@@ -538,7 +557,7 @@ priv fn pane(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, key:
                     rect(mut v, 0.0, y, code_w, ROW, ink(PANEL), 0.0)
                     continue
                 }
-                code_row(s, mut v, at.to_u64(), side, y, code_w, g)
+                code_row(s, mut v, i, at.to_u64(), side, y, code_w, g)
                 if s.selected(side, i) is .Some(part) {
                     let (from, to, more) = part
                     let line = s.side_text(side, i)
@@ -569,23 +588,32 @@ priv fn column(x: f32, gutter_w: f32, x0: f32, cell: f32) -> f32 {
     if x < gutter_w || cell <= 0.0 { -1.0 } else { (x - x0) / cell }
 }
 
-priv fn gutter_row(mut v: ui.View<diffglass.state.Msg>, r: diffglass.parser.DiffRow, side: diffglass.state.Side, y: f32, w: f32, g: Grid) {
-    rect(mut v, 0.0, y, w, ROW, row_fill(r.kind, true), 0.0)
-    if r.old_no > 0 && side != .New { text(mut v, "${r.old_no}", 0.0, y, g.no_w, ROW, FAINT, mono_right(11.0)) }
+/// A changed row, or an unchanged one when only its white space changed and that is not to show.
+priv fn kind_of(s: diffglass.state.State, row: u64) -> diffglass.parser.RowKind { if s.calm(row) { .Context } else { s.doc.rows[row].kind } }
+
+priv fn gutter_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, line: u64, row: u64, side: diffglass.state.Side, y: f32, w: f32, g: Grid) {
+    let r = s.doc.rows[row]
+    let kind = kind_of(s, row)
+    rect(mut v, 0.0, y, w, ROW, row_fill(kind, true), 0.0)
+    // A row that goes on has its number on its first line.
+    let (from, _) = s.part(side, line)
+    if from > 0 { return }
+    let old_no = s.old_no(row)
+    if old_no > 0 && side != .New { text(mut v, "$old_no", 0.0, y, g.no_w, ROW, FAINT, mono_right(11.0)) }
     if r.new_no > 0 && side != .Old {
         let x = if side == .Both { g.no_w } else { 0.0 }
-        text(mut v, "${r.new_no}", x, y, g.no_w, ROW, if r.kind == .Added { GREEN } else { FAINT }, mono_right(11.0))
+        text(mut v, "${r.new_no}", x, y, g.no_w, ROW, if kind == .Added { GREEN } else { FAINT }, mono_right(11.0))
     }
-    match r.kind {
+    match kind {
         .Added => text(mut v, "+", w - 13.0, y, 10.0, ROW, GREEN, g.font)
         .Removed => text(mut v, "-", w - 13.0, y, 10.0, ROW, RED, g.font)
         _ => ()
     }
 }
 
-priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, i: u64, side: diffglass.state.Side, y: f32, w: f32, g: Grid) {
+priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, at_line: u64, i: u64, side: diffglass.state.Side, y: f32, w: f32, g: Grid) {
     let r = s.doc.rows[i]
-    let fill = row_fill(r.kind, false)
+    let fill = row_fill(kind_of(s, i), false)
     if fill.a > 0.0 { rect(mut v, 0.0, y, w, ROW, fill, 0.0) }
     match r.kind {
         // Side by side, a header is written once: its name on the left, its note on the right.
@@ -612,22 +640,23 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
         .Preview => ()
         .HunkHeader => { if side != .New { text(mut v, fitted(s.doc.row_text(i), w - 12.0, g.cell), 6.0, y, w, ROW, 0x7D93B8, mono(12.0)) } }
         _ => {
-            let line = s.doc.row_text(i)
+            let line = s.side_text(side, at_line)
+            let (begin, _) = s.part(side, at_line)
             let x0 = 6.0 - s.scroll_x
             let marks = s.cache.marks(i)
-            if marks.len() > 0 {
+            if marks.len() > 0 && s.marked(i) {
                 let tint = if r.kind == .Added { ui.Color.from_rgb(0x2EA065, 0.42) } else { ui.Color.from_rgb(0xE5484D, 0.42) }
                 let run = diffglass.cells.Cells {}
-                for m in marks { band(mut run, mut v, line, m.start.to_u64(), m.end.to_u64(), x0, y, g.cell, w, tint) }
+                for m in marks { band(mut run, mut v, line, begin, m.start.to_u64(), m.end.to_u64(), x0, y, g.cell, w, tint) }
             }
             let (from, to) = s.find.of_row(i)
             let hit = diffglass.cells.Cells {}
             for m in from..to {
                 let at = s.find.matches[m].start.to_u64()
                 let now = s.find_at == .Some(m)
-                band(mut hit, mut v, line, at, at + s.find.query.len(), x0, y, g.cell, w, ui.Color.from_rgb(AMBER, if now { 0.75 } else { 0.32 }))
+                band(mut hit, mut v, line, begin, at, at + s.find.query.len(), x0, y, g.cell, w, ui.Color.from_rgb(AMBER, if now { 0.75 } else { 0.32 }))
             }
-            code_line(mut v, line, s.cache.spans(i), y, x0, g.cell, w, g.font)
+            code_line(mut v, line, begin, s.cache.spans(i), y, x0, g.cell, w, g.font)
         }
     }
 }
@@ -682,20 +711,21 @@ priv fn blank(b: [u8], from: u64, to: u64) -> bool {
     true
 }
 
-/// Tints bytes `start..end` of a line.
+/// Tints bytes `start..end` of a row on the line that shows it from byte `begin`.
 priv fn band(
-    mut c: diffglass.cells.Cells, mut v: ui.View<diffglass.state.Msg>, line: str, start: u64, end: u64,
+    mut c: diffglass.cells.Cells, mut v: ui.View<diffglass.state.Msg>, line: str, begin: u64, start: u64, end: u64,
     x0: f32, y: f32, cell: f32, width: f32, tint: ui.Color,
 ) {
-    let left = std.num.max(x0 + c.seek(line, start).to_f32() * cell, 0.0)
-    let right = std.num.min(x0 + c.seek(line, end).to_f32() * cell, width)
+    if end <= begin || start >= begin + line.len() { return }
+    let left = std.num.max(x0 + c.seek(line, start.saturating_sub(begin)).to_f32() * cell, 0.0)
+    let right = std.num.min(x0 + c.seek(line, end - begin).to_f32() * cell, width)
     if right > left { rect(mut v, left, y + 1.0, right - left, ROW - 2.0, tint, 3.0) }
 }
 
 /// Draws one line of code as colored runs on a cell grid, skipping what is scrolled or clipped
-/// away. Positions come from cell counts, so tabs align and only visible text reaches the GPU.
+/// away. `spans` count from `begin` bytes before the line. Positions come from cell counts, so tabs align and only visible text reaches the GPU.
 fn code_line(
-    mut v: ui.View<diffglass.state.Msg>, line: str, spans: [syntax.Span],
+    mut v: ui.View<diffglass.state.Msg>, line: str, begin: u64, spans: [syntax.Span],
     y: f32, x0: f32, cell: f32, width: f32, font: ui.Font,
 ) {
     if cell <= 0.0 { return }
@@ -708,13 +738,13 @@ fn code_line(
     let at: u64 = 0
     let k: u64 = 0
     while at < n && col < to_cell {
-        while k < spans.len() && spans[k].end <= at { k += 1 }
+        while k < spans.len() && spans[k].end <= begin + at { k += 1 }
         let color = if k < spans.len() { tone_ink(spans[k].tone) } else { TEXT }
-        let stop = if k < spans.len() { std.num.min(spans[k].end, n) } else { n }
+        let stop = if k < spans.len() { std.num.min(spans[k].end - begin, n) } else { n }
         // Neighbours of one color share a run, and blanks take any color: every run is a draw call.
-        while k + 1 < spans.len() && stop < n && (tone_ink(spans[k + 1].tone) == color || blank(b, stop, spans[k + 1].end)) {
+        while k + 1 < spans.len() && stop < n && (tone_ink(spans[k + 1].tone) == color || blank(b, stop, spans[k + 1].end - begin)) {
             k += 1
-            stop = std.num.min(spans[k].end, n)
+            stop = std.num.min(spans[k].end - begin, n)
         }
         // One run: ASCII up to a tab, or a single wider character, so the grid cannot drift.
         while at < stop && col < to_cell {
@@ -723,24 +753,24 @@ fn code_line(
                 at += 1
                 continue
             }
-            let begin = at
+            let first = at
             let begin_col = col
             if b[at] >= 128 {
                 let ch = std.text.decode_char(line, at)
                 at += ch.len
-                col += std.text.str_width(line[begin..at])
+                col += std.text.str_width(line[first..at])
             } else {
                 let limit = std.num.min(stop, at + (to_cell - col))
                 while at < limit && b[at] != '\t' && b[at] < 128 { at += 1 }
-                col += at - begin
+                col += at - first
                 if col <= from_cell { continue }
                 if begin_col < from_cell {
-                    begin += from_cell - begin_col
+                    first += from_cell - begin_col
                     begin_col = from_cell
                 }
             }
-            if col <= from_cell || col == begin_col || blank(b, begin, at) { continue }
-            text(mut v, line[begin..at], x0 + begin_col.to_f32() * cell, y, (col - begin_col).to_f32() * cell + 2.0, ROW, color, font)
+            if col <= from_cell || col == begin_col || blank(b, first, at) { continue }
+            text(mut v, line[first..at], x0 + begin_col.to_f32() * cell, y, (col - begin_col).to_f32() * cell + 2.0, ROW, color, font)
         }
     }
 }

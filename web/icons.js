@@ -5,7 +5,7 @@ const MOST = 4096, SIZE = 16
 
 export function showIcons(canvas, repaint) {
   const ink = canvas.getContext('2d'), art = []
-  let at = 0, last = ''
+  let at = 0, last = new Float32Array(0), dpr = 0, drawn = []
 
   function image(wasm, h, icon) {
     if (art[icon]) return art[icon]
@@ -17,7 +17,7 @@ export function showIcons(canvas, repaint) {
     // A size of its own, so the browser rasterizes it sharp; the set only gives a view box.
     const text = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, from, n)).replace('<svg ', `<svg width='64' height='64' `)
     wasm.blood_free(from, n)
-    img.onload = () => { last = ''; repaint() }
+    img.onload = () => { last = new Float32Array(0); repaint() }
     img.src = `data:image/svg+xml,${encodeURIComponent(text)}`
     return img
   }
@@ -28,15 +28,16 @@ export function showIcons(canvas, repaint) {
       at ||= wasm.blood_alloc(MOST * 4, 16) >>> 0
       if (!at) return
       const n = wasm.diffglass_icons(h, at, MOST)
-      const v = new Float32Array(wasm.memory.buffer, at, n).slice()
-      const dpr = devicePixelRatio, now = `${v} ${dpr} ${innerWidth} ${innerHeight}`
-      if (now === last) return
-      last = now
-      const w = Math.round(innerWidth * dpr), height = Math.round(innerHeight * dpr)
-      if (canvas.width !== w || canvas.height !== height) { canvas.width = w; canvas.height = height }
-      ink.setTransform(1, 0, 0, 1, 0, 0)
-      ink.clearRect(0, 0, w, height)
+      const seen = new Float32Array(wasm.memory.buffer, at, n)
+      const w = Math.round(innerWidth * devicePixelRatio), height = Math.round(innerHeight * devicePixelRatio)
+      const resized = canvas.width !== w || canvas.height !== height || dpr !== devicePixelRatio
+      if (!resized && n === last.length && seen.every((x, i) => x === last[i])) return
+      const v = last = seen.slice()
+      dpr = devicePixelRatio
+      if (resized) { canvas.width = w; canvas.height = height; drawn = [] }
       ink.setTransform(dpr, 0, 0, dpr, 0, 0)
+      for (const [x, y] of drawn) ink.clearRect(x - 1, y - 1, SIZE + 2, SIZE + 2)
+      drawn = []
       for (let area = 0, i = 8; i < n; area++) {
         ink.save()
         ink.beginPath()
@@ -46,7 +47,10 @@ export function showIcons(canvas, repaint) {
         for (; i < end; i += 3) {
           const img = image(wasm, h, v[i])
           // Whole device pixels keep the edges sharp while scrolling.
-          if (img.complete && img.naturalWidth) ink.drawImage(img, Math.round(v[i + 1] * dpr) / dpr, Math.round(v[i + 2] * dpr) / dpr, SIZE, SIZE)
+          const x = Math.round(v[i + 1] * dpr) / dpr, y = Math.round(v[i + 2] * dpr) / dpr
+          if (!img.complete || !img.naturalWidth) continue
+          ink.drawImage(img, x, y, SIZE, SIZE)
+          drawn.push([x, y])
         }
         ink.restore()
       }

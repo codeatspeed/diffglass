@@ -1,5 +1,6 @@
 /// The lines on screen: which row stands on the left and which on the right of every line. In one
-/// column both name the same row. A closed file keeps only its header.
+/// column both name the same row. A closed file keeps only its header, and a row too wide for its
+/// column goes on over several lines.
 /// Like the parser's output it is one flat array of indices, so scrolling stays an array lookup.
 namespace diffglass.split
 
@@ -8,12 +9,26 @@ pub const NONE: u32 = 4294967295u32
 
 /// One line as indices into `DiffDoc.rows`. Headers and context name the same row twice.
 @derive(Copy, Eq, Show)
-pub struct Line { pub left: u32, pub right: u32 }
+pub struct Line {
+    pub left: u32
+    pub right: u32
+    /// Where in its row each side starts. A side that ran out of text starts at its row's end.
+    pub left_at: u32 = 0
+    pub right_at: u32 = 0
+}
 
 pub struct Lines {
     pub lines: Vec<Line> = []
     /// The line of each file's header.
     pub file_starts: Vec<u32> = []
+}
+
+@derive(Copy, Eq, Show)
+pub struct Layout {
+    /// Side by side.
+    pub split: bool = true
+    /// Cells in a column; rows wider than that wrap. 0 never wraps.
+    pub cols: u64 = 0
 }
 
 /// "\ No newline at end of file": it belongs to the row above it, on that row's side.
@@ -23,35 +38,82 @@ priv fn is_marker(r: diffglass.parser.DiffRow) -> bool {
 
 /// With `split`, pairs each run of removed rows with the added rows right after it, first with
 /// first; the longer run goes on against an empty side. `closed` has a flag per file, or is empty.
-pub fn lay_out(doc: diffglass.parser.DiffDoc, split: bool, closed: [bool]) -> Lines {
+/// `mates` comes from `space.mates`, or is empty: rows that are mates stand on one line.
+pub fn lay_out(doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates: [u32]) -> Lines {
     let out = Lines {}
     let n = doc.rows.len()
     out.lines.reserve(n)
     let i: u64 = 0
     while i < n {
         let r = doc.rows[i]
-        if split && (r.kind == .Removed || r.kind == .Added) {
+        if (how.split || mates.len() > 0) && (r.kind == .Removed || r.kind == .Added) {
             let left = i
             while i < n && (doc.rows[i].kind == .Removed || (i > left && is_marker(doc.rows[i]))) { i += 1 }
             let right = i
             while i < n && (doc.rows[i].kind == .Added || (i > right && is_marker(doc.rows[i]))) { i += 1 }
-            for k in 0..std.num.max(right - left, i - right) {
-                out.lines.push(Line {
-                    left: if left + k < right { (left + k).to_u32() } else { NONE }
-                    right: if right + k < i { (right + k).to_u32() } else { NONE }
-                })
+            let (l, r) = (left, right)
+            while l < right || r < i {
+                // Up to the next pair of mates, changes stand as they always do.
+                let (l_end, r_end) = (l, r)
+                while l_end < right && !paired(mates, l_end) { l_end += 1 }
+                while r_end < i && !paired(mates, r_end) { r_end += 1 }
+                if how.split {
+                    for k in 0..std.num.max(l_end - l, r_end - r) {
+                        push(mut out, doc, if l + k < l_end { (l + k).to_u32() } else { NONE }, if r + k < r_end { (r + k).to_u32() } else { NONE }, how.cols)
+                    }
+                } else {
+                    for at in l..l_end { push(mut out, doc, at.to_u32(), at.to_u32(), how.cols) }
+                    for at in r..r_end { push(mut out, doc, at.to_u32(), at.to_u32(), how.cols) }
+                }
+                if l_end < right && r_end < i { push(mut out, doc, if how.split { l_end.to_u32() } else { r_end.to_u32() }, r_end.to_u32(), how.cols) }
+                l = l_end + 1
+                r = r_end + 1
             }
             continue
         }
-        out.lines.push(Line { left: i.to_u32(), right: i.to_u32() })
+        if r.kind == .FileHeader { out.file_starts.push(out.lines.len().to_u32()) }
+        push(mut out, doc, i.to_u32(), i.to_u32(), how.cols)
         i += 1
         if r.kind == .FileHeader {
-            out.file_starts.push(out.lines.len().to_u32() - 1)
             let f = r.file_idx.to_u64()
             if f < closed.len() && closed[f] { i = (doc.files[f].start_row + doc.files[f].row_count).to_u64() }
         }
     }
     out
+}
+
+priv fn paired(mates: [u32], row: u64) -> bool { row < mates.len() && mates[row] < diffglass.space.NEAR }
+
+/// Whether a row fits `cols` cells. A character never takes more cells than bytes, but a tab does.
+priv fn fits(doc: diffglass.parser.DiffDoc, row: u32, cols: u64) -> bool {
+    if row == NONE || cols == 0 { return true }
+    let r = doc.rows[row.to_u64()]
+    if r.kind == .FileHeader || r.kind == .HunkHeader || r.kind == .Preview { return true }
+    let len = r.len.to_u64()
+    if len * diffglass.cells.TAB <= cols { return true }
+    if len > cols { return false }
+    let text: view str = doc.row_text(row.to_u64())
+    std.bytes.find_byte(text, 0, len, '\t') == len || diffglass.cells.break_at(text, 0, cols) == len
+}
+
+priv fn push(mut out: Lines, doc: diffglass.parser.DiffDoc, left: u32, right: u32, cols: u64) {
+    if fits(doc, left, cols) && (left == right || fits(doc, right, cols)) {
+        out.lines.push(Line { left, right })
+        return
+    }
+    let (a, b): (u64, u64) = (0, 0)
+    loop {
+        out.lines.push(Line { left, right, left_at: a.to_u32(), right_at: b.to_u32() })
+        a = after(doc, left, a, cols)
+        b = if left == right { a } else { after(doc, right, b, cols) }
+        if a >= width(doc, left) && b >= width(doc, right) { break }
+    }
+}
+
+priv fn width(doc: diffglass.parser.DiffDoc, row: u32) -> u64 { if row == NONE { 0 } else { doc.rows[row.to_u64()].len.to_u64() } }
+
+priv fn after(doc: diffglass.parser.DiffDoc, row: u32, at: u64, cols: u64) -> u64 {
+    if at >= width(doc, row) { width(doc, row) } else { diffglass.cells.break_at(doc.row_text(row.to_u64()), at, cols) }
 }
 
 /// The first row of a line, reading left to right.

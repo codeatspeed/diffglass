@@ -2,6 +2,8 @@
 /// at `diffglass.web` instead, so none of this reaches the `.wasm`.
 namespace diffglass
 
+priv const WINDOW_W: f32 = 1280.0
+priv const WINDOW_H: f32 = 820.0
 priv const USAGE: str = "usage: git diff | diffglass\n       diffglass <file.patch>\n       diffglass https://github.com/OWNER/REPO/pull/N\n"
 
 priv fn work(jobs: std.sync.Channel<diffglass.loader.Job>, done: std.sync.Channel<diffglass.loader.Done>, from: diffglass.loader.Source, base: std.sync.Mutex<str>) needs { std.sys.Process, std.sys.Fs } {
@@ -65,14 +67,15 @@ priv fn mac_window(mut s: diffglass.state.State, from: diffglass.loader.Source) 
 priv fn window_loop(mut s: diffglass.state.State, jobs: std.sync.Channel<diffglass.loader.Job>, done: std.sync.Channel<diffglass.loader.Done>) -> bool needs { ui.WindowHost } {
     let r = ui.app.Runner.open<ui.app.Main, diffglass.state.Msg>()
     defer { r.close() }
+    let cell: f32 = 0.0
     while r.next(mut s,
         { s, mut sh =>
-            sh.window(ui.app.MAIN, "Diffglass", 1280.0, 820.0)
+            sh.window(ui.app.MAIN, "Diffglass", WINDOW_W, WINDOW_H)
             sh.on_change { i => .Resize { w: i.w, h: i.h } }
             // Paced by the display: presenting blocks until a Metal drawable is free.
             if s.moving() { sh.frame() } else if s.pictures_pending() { sh.every("pictures", std.time.millis(30), .PictureWait) }
         },
-        { _, s, mut v => diffglass.view.draw(s, mut v) },
+        { _, s, mut v => if s.cell_w == 0.0 { cell = diffglass.view.cell_width(mut v) }; diffglass.view.draw(s, mut v) },
         { mut s, move m, mut c => diffglass.state.on(mut s, move m, mut c) },
     ) {
         if r.open_error_count() > 0 { break }
@@ -89,6 +92,11 @@ priv fn window_loop(mut s: diffglass.state.State, jobs: std.sync.Channel<diffgla
         for id in s.released { let _ = r.with_window(ui.app.MAIN) { mut sh => sh.release_image(ui.ImageId { raw: id }) } }
         s.released.clear()
         load_icons(mut s, mut r)
+        if s.cell_w == 0.0 && cell > 0.0 {
+            let none = ui.Cmds.new<diffglass.state.Msg>()
+            diffglass.state.on(mut s, .Cell { w: cell }, mut none)
+            r.invalidate(ui.app.MAIN)
+        }
         if s.moving() {
             let none = ui.Cmds.new<diffglass.state.Msg>()
             diffglass.state.on(mut s, .Frame { now_ns: r.now_ns() }, mut none)
@@ -110,6 +118,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         return 1
     }
     let s = diffglass.state.State.new(.Mac)
+    // Laid out for the window that is about to open, the diff need not be laid out again.
+    s.vw = WINDOW_W
+    s.vh = WINDOW_H
     s.reduced = diffglass.input.reduced_motion()
     let link = if args.len() > 0 { diffglass.pr.parse_url(args[0]) } else { Option<diffglass.pr.Pr>.None }
     if link is .None && args.len() > 0 && diffglass.pr.is_web_address(args[0]) {
