@@ -21,12 +21,13 @@ priv struct Sketch { lo: u64, hi: u64, n: u32, sum: u64 }
 /// empty; mates are pairs.
 pub fn pairs(doc: diffglass.parser.DiffDoc, mates: [u32]) -> Vec<u32> {
     let out: Vec<u32> = Vec.with_capacity<u32>(doc.base)
-    extend(mut out, doc, mates, 0)
+    let _ = extend(mut out, doc, mates, 0)
     out
 }
 
-/// Works out the pairs from row `from` on again.
-pub fn extend(mut out: Vec<u32>, doc: diffglass.parser.DiffDoc, mates: [u32], from: u64) {
+/// Works out the pairs from row `from` on again. Returns the row to start from when more rows follow: more
+/// of the last edit may come, and then its lines may go together in another way.
+pub fn extend(mut out: Vec<u32>, doc: diffglass.parser.DiffDoc, mates: [u32], from: u64) -> u64 {
     let n = doc.base
     out.truncate(from)
     for _i in out.len()..n { out.push(NONE) }
@@ -34,28 +35,32 @@ pub fn extend(mut out: Vec<u32>, doc: diffglass.parser.DiffDoc, mates: [u32], fr
     let b: Vec<Sketch> = []
     let best: Vec<u32> = []
     let i = from
+    let open = n
     while i < n {
         if doc.rows[i].kind != .Removed { i += 1; continue }
-        let left = i
-        while i < n && doc.rows[i].kind == .Removed { i += 1 }
-        let mid = i
-        while i < n && doc.rows[i].kind == .Added { i += 1 }
-        if i == mid { continue }
+        let e = doc.edit_from(i, n)
+        i = e.end
+        // One that is too long already gets no pairs, however it goes on.
+        let long = mates.len() == 0 && (e.left_end - e.left) * (e.end - e.right) > MOST
+        if (e.end == n || (e.end + 1 == n && doc.rows[e.end].is_marker())) && !long { open = e.left }
+        if e.end == e.right { continue }
         if mates.len() == 0 {
-            stretch(doc, left, mid, mid, i, mut a, mut b, mut best, mut out)
+            stretch(doc, e.left, e.left_end, e.right, e.end, mut a, mut b, mut best, mut out)
             continue
         }
-        for at in left..i { out[at] = if at < mates.len() && mates[at] < ALONE { mates[at] } else { ALONE } }
-        let (l, r) = (left, mid)
-        while l < mid || r < i {
+        for at in e.left..e.left_end { out[at] = if at < mates.len() && mates[at] < ALONE { mates[at] } else { ALONE } }
+        for at in e.right..e.end { out[at] = if at < mates.len() && mates[at] < ALONE { mates[at] } else { ALONE } }
+        let (l, r) = (e.left, e.right)
+        while l < e.left_end || r < e.end {
             let (l_end, r_end) = (l, r)
-            while l_end < mid && out[l_end] >= ALONE { l_end += 1 }
-            while r_end < i && out[r_end] >= ALONE { r_end += 1 }
+            while l_end < e.left_end && out[l_end] >= ALONE { l_end += 1 }
+            while r_end < e.end && out[r_end] >= ALONE { r_end += 1 }
             stretch(doc, l, l_end, r, r_end, mut a, mut b, mut best, mut out)
             l = l_end + 1
             r = r_end + 1
         }
     }
+    open
 }
 
 /// Pairs removed rows `l..l_end` with added rows `r..r_end`.

@@ -1,0 +1,671 @@
+/// What must hold for every diff, said without looking at how the app finds what changed and what moved.
+/// `verify` goes through all diffs up to a size, which proves the laws for those, and tries larger ones
+/// at random. Every law is also shown to fail when the answer is wrong.
+namespace diffglass.laws
+
+priv const NONE: u32 = diffglass.space.NONE
+
+/// What the app says about a diff.
+priv struct Seen {
+    doc: diffglass.parser.DiffDoc
+    mates: Vec<u32>
+    pairs: Vec<u32>
+    pale: Vec<bool> = []
+    /// Row `i` owns `marks[from[i]..from[i + 1]]`.
+    marks: Vec<diffglass.words.Mark> = []
+    from: Vec<u64> = []
+    moves: diffglass.moved.Moves
+    lines: Vec<diffglass.split.Line>
+    column: Vec<diffglass.split.Line>
+    /// A row shows the same however it is reached.
+    steady: bool = true
+}
+
+/// What a planted bug does to the answer.
+@derive(Copy, Eq)
+priv enum Bug { None, HidesNew, LosesMark, SplitsLetter, CrossesPairs, LosesLine, MovesTooFar, MovesTwice, ForgetsMove }
+
+priv fn see(diff: str, space: bool) -> Seen {
+    let doc = diffglass.parser.parse_diff(diff.clone())
+    let mates: Vec<u32> = if space { diffglass.space.mates(doc) } else { [] }
+    let pairs = diffglass.pair.pairs(doc, mates)
+    let moves = diffglass.moved.Moves.new()
+    moves.start(doc, [])
+    while moves.running() { moves.step(doc) }
+    let lines = diffglass.split.lay_out(doc, diffglass.split.Layout { alike: true }, [], pairs).lines
+    let column = diffglass.split.lay_out(doc, diffglass.split.Layout { split: false }, [], mates).lines
+    let s = Seen { doc, mates, pairs, moves, lines, column }
+    let scratch = diffglass.tokens.Scratch.new()
+    for row in 0..s.doc.base {
+        let at = s.marks.len()
+        s.from.push(at)
+        let pale = diffglass.tokens.compare(s.doc, s.pairs, row, mut scratch, mut s.marks)
+        s.pale.push(pale)
+        let fresh = diffglass.tokens.Scratch.new()
+        let again: Vec<diffglass.words.Mark> = []
+        if diffglass.tokens.compare(s.doc, s.pairs, row, mut fresh, mut again) != pale || again.len() != s.marks.len() - at { s.steady = false; continue }
+        for k in 0..again.len() { if again[k] != s.marks[at + k] { s.steady = false } }
+    }
+    s.from.push(s.marks.len())
+    s
+}
+
+priv fn Seen.changed(s: Seen, row: u64) -> bool { s.doc.rows[row].kind == .Removed || s.doc.rows[row].kind == .Added }
+/// Bright without marks: said to be new, or gone, as a whole.
+priv fn Seen.whole(s: Seen, row: u64) -> bool { !s.pale[row] && s.from[row] == s.from[row + 1] }
+
+priv fn blank(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' }
+
+/// Every edit, and for every row the place it is in: edits with nothing between them are in one place.
+priv fn edits(doc: diffglass.parser.DiffDoc, mut run: Vec<u64>) -> Vec<diffglass.parser.Edit> {
+    let out: Vec<diffglass.parser.Edit> = []
+    for _i in 0..doc.base { run.push(0) }
+    let i: u64 = 0
+    while i < doc.base {
+        if doc.rows[i].kind != .Removed && doc.rows[i].kind != .Added { i += 1; continue }
+        let left = i
+        while i < doc.base && doc.rows[i].kind == .Removed { i += 1 }
+        let left_end = i
+        // "\ No newline at end of file" says something about the row above it.
+        if i > left && i < doc.base && doc.row_text(i).starts_with("\\ No newline") { i += 1 }
+        let right = i
+        while i < doc.base && doc.rows[i].kind == .Added { i += 1 }
+        out.push(diffglass.parser.Edit { left, left_end, right, end: i })
+        let near = left > 0 && (run[left - 1] > 0 || (left > 1 && doc.rows[left - 1].is_marker() && run[left - 2] > 0))
+        let place = if near { std.num.max(run[left - 1], if left > 1 { run[left - 2] } else { 0 }) } else { out.len() }
+        for k in left..i { run[k] = place }
+    }
+    out
+}
+
+/// Adds what shows on `row` and is said to be on the other side too: all of it but its marks.
+priv fn Seen.calm(s: Seen, row: u64, mut out: Vec<u8>) {
+    let b: [u8] = s.doc.row_text(row)
+    let at: u64 = 0
+    for k in s.from[row]..s.from[row + 1] {
+        for i in at..std.num.min(s.marks[k].start.to_u64(), b.len()) { if !blank(b[i]) { out.push(b[i]) } }
+        at = s.marks[k].end.to_u64()
+    }
+    for i in std.num.min(at, b.len())..b.len() { if !blank(b[i]) { out.push(b[i]) } }
+}
+
+priv fn ink(doc: diffglass.parser.DiffDoc, row: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let b: [u8] = doc.row_text(row)
+    for c in b { if !blank(c) { out.push(c) } }
+    out
+}
+
+/// Whether `few` is in `many`, in order.
+priv fn within(few: [u8], many: [u8]) -> bool {
+    let k: u64 = 0
+    for c in many { if k < few.len() && few[k] == c { k += 1 } }
+    k == few.len()
+}
+
+// ── Laws ──────────────────────────────────────────────────────────────────────────────────────
+
+/// Marks are parts of their row, in order, apart, and of whole characters. A pale row has none.
+priv fn marks_are_parts(s: Seen) -> bool {
+    for row in 0..s.doc.base {
+        let text: view str = s.doc.row_text(row)
+        let b: [u8] = text
+        let last: u64 = 0
+        for k in s.from[row]..s.from[row + 1] {
+            let (start, end) = (s.marks[k].start.to_u64(), s.marks[k].end.to_u64())
+            if start >= end || end > b.len() || (k > s.from[row] && start <= last) { return false }
+            if (b[start] & 0xC0) == 0x80 || (end < b.len() && (b[end] & 0xC0) == 0x80) { return false }
+            last = end
+        }
+        if (s.pale[row] || !s.changed(row)) && s.from[row] != s.from[row + 1] { return false }
+        if s.pale[row] && !s.changed(row) { return false }
+    }
+    true
+}
+
+/// Nothing new is hidden: what is not marked, on a pale row or beside marks, is on the other side too.
+priv fn nothing_is_hidden(s: Seen, all: Vec<diffglass.parser.Edit>) -> bool {
+    for e in all {
+        let (old, new): (Vec<u8>, Vec<u8>) = ([], [])
+        let (old_all, new_all): (Vec<u8>, Vec<u8>) = ([], [])
+        let given_up = false
+        for row in e.left..e.left_end {
+            if s.whole(row) { given_up = true } else { s.calm(row, mut old) }
+            for c in ink(s.doc, row) { old_all.push(c) }
+        }
+        for row in e.right..e.end {
+            if s.whole(row) { given_up = true } else { s.calm(row, mut new) }
+            for c in ink(s.doc, row) { new_all.push(c) }
+        }
+        if !within(old, new_all) || !within(new, old_all) { return false }
+        // With no row given up, both sides say that the same code stayed.
+        if !given_up && old != new { return false }
+    }
+    true
+}
+
+/// The code of rows `first..last` as words and signs, whatever its line breaks.
+priv fn code(doc: diffglass.parser.DiffDoc, first: u64, last: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for row in first..last {
+        let b: [u8] = doc.row_text(row)
+        for i in 0..b.len() {
+            if blank(b[i]) { continue }
+            if i == 0 || !diffglass.cells.is_word(b[i]) || !diffglass.cells.is_word(b[i - 1]) { out.push(0) }
+            out.push(b[i])
+        }
+    }
+    out
+}
+
+/// Code that is on both sides, and only broken into other lines, is not shown as a change. Where indentation
+/// counts it may be one, but then the indentation is what is marked. Quotes and comments are left out: the
+/// same letters are another thing inside them.
+priv fn layout_is_no_change(s: Seen, all: Vec<diffglass.parser.Edit>) -> bool {
+    let b: [u8] = s.doc.text
+    for i in 0..b.len() { if b[i] == '"' || b[i] == '\'' || b[i] == '`' || b[i] == '#' || (b[i] == '/' && (b[i + 1] == '/' || b[i + 1] == '*')) { return true } }
+    for e in all {
+        // Blank lines that only came or went are new or gone.
+        if e.left == e.left_end || e.right == e.end || code(s.doc, e.left, e.left_end) != code(s.doc, e.right, e.end) { continue }
+        let strict = diffglass.tokens.indents(s.doc.files[s.doc.rows[e.left].file_idx.to_u64()].path)
+        for row in e.left..e.end {
+            if !s.changed(row) || s.pale[row] { continue }
+            if !strict || s.from[row + 1] != s.from[row] + 1 { return false }
+            let m = s.marks[s.from[row]]
+            let b: [u8] = s.doc.row_text(row)
+            if m.start != 0 { return false }
+            for k in 0..m.end.to_u64() { if !blank(b[k]) { return false } }
+        }
+    }
+    true
+}
+
+/// Pairs go both ways, from a removed row to an added one of the same run, and do not cross.
+priv fn pairs_are_ordered(pairs: [u32], all: Vec<diffglass.parser.Edit>) -> bool {
+    for e in all {
+        let last = e.right
+        for row in e.left..e.left_end {
+            if pairs[row] >= diffglass.pair.ALONE { continue }
+            let to = pairs[row].to_u64()
+            if to < last || to >= e.end || pairs[to].to_u64() != row { return false }
+            last = to + 1
+        }
+        for row in e.right..e.end {
+            if pairs[row] < diffglass.pair.ALONE && (pairs[row].to_u64() < e.left || pairs[pairs[row].to_u64()].to_u64() != row) { return false }
+        }
+    }
+    true
+}
+
+/// Every row is on screen once, on its own side and in order, and pairs stand on one line. In one column, a
+/// row that only changed its blanks shows once.
+priv fn lines_show_all(s: Seen) -> bool {
+    let (old, new): (u64, u64) = (0, 0)
+    for l in s.lines {
+        let (a, b) = (l.left, l.right)
+        if a != NONE {
+            while old < s.doc.base && s.doc.rows[old].kind == .Added { old += 1 }
+            // A marker of the new side is not on the left.
+            while old < a.to_u64() && old < s.doc.base && s.doc.rows[old].is_marker() { old += 1; while old < s.doc.base && s.doc.rows[old].kind == .Added { old += 1 } }
+            if a.to_u64() != old { return false }
+            old += 1
+        }
+        if b != NONE {
+            while new < s.doc.base && s.doc.rows[new].kind == .Removed { new += 1 }
+            while new < b.to_u64() && new < s.doc.base && s.doc.rows[new].is_marker() { new += 1; while new < s.doc.base && s.doc.rows[new].kind == .Removed { new += 1 } }
+            if b.to_u64() != new { return false }
+            new += 1
+        }
+        if a != NONE && s.doc.rows[a.to_u64()].kind == .Removed && s.pairs[a.to_u64()] < diffglass.pair.ALONE && s.pairs[a.to_u64()] != b { return false }
+    }
+    while old < s.doc.base && (s.doc.rows[old].kind == .Added || s.doc.rows[old].is_marker()) { old += 1 }
+    while new < s.doc.base && (s.doc.rows[new].kind == .Removed || s.doc.rows[new].is_marker()) { new += 1 }
+    if old != s.doc.base || new != s.doc.base { return false }
+    let shown: Vec<bool> = []
+    for _i in 0..s.doc.base { shown.push(false) }
+    for l in s.column {
+        if l.left != l.right || shown[l.left.to_u64()] { return false }
+        shown[l.left.to_u64()] = true
+    }
+    for row in 0..s.doc.base {
+        let twin = s.doc.rows[row].kind == .Removed && row < s.mates.len() && s.mates[row] < diffglass.space.NEAR
+        if shown[row] == twin { return false }
+    }
+    true
+}
+
+priv fn closes(b: [u8]) -> bool { b.len() == 0 || b[0] == '}' || b[0] == ')' || b[0] == ']' }
+priv fn letters(b: [u8]) -> u64 {
+    let n: u64 = 0
+    for c in b { if diffglass.cells.is_word(c) { n += 1 } }
+    n
+}
+
+/// A move is a block that was removed in one place and added in another: the same lines but for blanks, long
+/// enough to mean something, with no row in two of them. Its label and the way to the next one are right.
+priv fn moves_are_moves(s: Seen, run: [u64]) -> bool {
+    let used: Vec<u32> = []
+    for _i in 0..s.doc.base { used.push(NONE) }
+    let (last, moved): (u64, u64) = (0, 0)
+    for m in s.moves.all {
+        if m.to.to_u64() < last || (m.to + m.n).to_u64() > s.doc.base || (m.from + m.n).to_u64() > s.doc.base { return false }
+        last = (m.to + m.n).to_u64()
+        moved += m.n.to_u64()
+        let (lines, size): (u64, u64) = (0, 0)
+        for k in 0..m.n.to_u64() {
+            let (a, b) = (m.from.to_u64() + k, m.to.to_u64() + k)
+            let text = ink(s.doc, b)
+            if s.doc.rows[a].kind != .Removed || s.doc.rows[b].kind != .Added || ink(s.doc, a) != text || run[a] == run[b] { return false }
+            if used[a] != NONE || used[b] != NONE { return false }
+            used[a] = m.to
+            used[b] = m.to
+            if text.len() > 0 { lines += 1 }
+            size += letters(text)
+        }
+        if lines < 3 || size < 20 || closes(ink(s.doc, m.to.to_u64())) || ink(s.doc, last - 1).len() == 0 { return false }
+    }
+    if s.moves.lines != moved { return false }
+    for row in 0..s.doc.base {
+        if (if s.moves.of(row) is .Some(m) { m.to } else { NONE }) != used[row] { return false }
+        let next: Option<u64> = .None
+        for m in s.moves.all { for at in [m.from.to_u64(), m.to.to_u64()] { if at >= row && (if next is .Some(x) { at < x } else { true }) { next = .Some(at) } } }
+        if s.moves.at_or_after(row) != next { return false }
+    }
+    true
+}
+
+/// The longest goes first: when the same block was removed and added in several places, no two places are
+/// passed over for shorter blocks. So no move is missed, and a copy of a part does not cut a move short.
+/// What was added again right where it was stayed there, and a copy of it elsewhere is only new.
+priv fn the_longest_goes_first(s: Seen, run: [u64]) -> bool {
+    let inks: Vec<Vec<u8>> = []
+    let length: Vec<u32> = []
+    for row in 0..s.doc.base { inks.push(ink(s.doc, row)); length.push(0) }
+    for m in s.moves.all { for k in 0..m.n { length[(m.from + k).to_u64()] = m.n; length[(m.to + k).to_u64()] = m.n } }
+    for m in s.moves.stayed {
+        for k in 0..m.n {
+            let (a, b) = ((m.from + k).to_u64(), (m.to + k).to_u64())
+            if run[a] != run[b] || inks[a] != inks[b] || length[a] > 0 || length[b] > 0 { return false }
+            length[a] = m.n
+            length[b] = m.n
+        }
+    }
+    for m in s.moves.all {
+        for row in 0..s.doc.base {
+            let k: u64 = 0
+            while k < m.n.to_u64() && row + k < s.doc.base && run[row + k] == run[m.from.to_u64()] && s.doc.rows[row + k].kind == .Added && length[row + k] == 0 && inks[row + k] == inks[m.from.to_u64() + k] { k += 1 }
+            if k == m.n.to_u64() { return false }
+        }
+    }
+    for a in 0..s.doc.base {
+        if s.doc.rows[a].kind != .Removed || closes(inks[a]) { continue }
+        for b in 0..s.doc.base {
+            if s.doc.rows[b].kind != .Added || inks[a] != inks[b] { continue }
+            let (n, lines, size, most): (u64, u64, u64, u64) = (0, 0, 0, 0)
+            let longest: u32 = 0
+            while a + n < s.doc.base && b + n < s.doc.base && s.doc.rows[a + n].kind == .Removed && s.doc.rows[b + n].kind == .Added && inks[a + n] == inks[b + n] {
+                let x = letters(inks[b + n])
+                size += x
+                most = std.num.max(most, x)
+                if inks[b + n].len() > 0 { lines += 1 }
+                longest = std.num.max(longest, std.num.max(length[a + n], length[b + n]))
+                n += 1
+                if lines >= 3 && size >= 20 && most >= 4 && inks[b + n - 1].len() > 0 && longest.to_u64() < n { return false }
+            }
+        }
+    }
+    true
+}
+
+/// A diff that arrives `size` lines at a time ends up as one that was there at once.
+priv fn parts_make_the_whole(diff: str, s: Seen, size: u64) -> bool {
+    for how in [diffglass.split.Layout { alike: true }, diffglass.split.Layout { split: false }] {
+        let doc = diffglass.parser.DiffDoc {}
+        let reader = diffglass.parser.Reader.new(false)
+        let (mates, pairs): (Vec<u32>, Vec<u32>) = ([], [])
+        let lines = diffglass.split.Lines.new()
+        let b: [u8] = diff
+        let (at, paired): (u64, u64) = (0, 0)
+        let done = false
+        while !done {
+            done = at == b.len()
+            let end = at
+            for _k in 0..size { if end < b.len() { end = std.num.min(std.bytes.find_byte(b, end, b.len(), '\n') + 1, b.len()) } }
+            doc.text.push(diff[at..end])
+            at = end
+            reader.read(mut doc, done)
+            let row = lines.next_row()
+            if s.mates.len() > 0 { diffglass.space.extend(mut mates, doc, row) }
+            paired = diffglass.pair.extend(mut pairs, doc, mates, std.num.min(row, paired))
+            if how.split { diffglass.split.extend(mut lines, doc, how, [], pairs, reader.adds()) } else { diffglass.split.extend(mut lines, doc, how, [], mates, reader.adds()) }
+        }
+        if mates != s.mates || pairs != s.pairs || lines.lines != (if how.split { s.lines } else { s.column }) { return false }
+    }
+    true
+}
+
+/// The laws that `diff` breaks.
+priv fn broken(diff: str, bug: Bug, parts: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for space in [false, true] {
+        let s = see(diff, space)
+        if parts > 0 && !parts_make_the_whole(diff, s, parts) { out.push("parts make the whole") }
+        s.spoil(bug)
+        let run: Vec<u64> = []
+        let all = edits(s.doc, mut run)
+        if !marks_are_parts(s) { out.push("marks are parts") }
+        if !nothing_is_hidden(s, all) { out.push("nothing is hidden") }
+        if !layout_is_no_change(s, all) { out.push("layout is no change") }
+        if !pairs_are_ordered(s.pairs, all) || (space && !pairs_are_ordered(s.mates, all)) { out.push("pairs are ordered") }
+        if !lines_show_all(s) { out.push("lines show all") }
+        let sound = moves_are_moves(s, run)
+        if !sound { out.push("moves are moves") }
+        if sound && s.doc.base < 100 && !the_longest_goes_first(s, run) { out.push("the longest goes first") }
+        if !s.steady { out.push("a row shows the same however it is reached") }
+    }
+    out
+}
+
+/// Plants a bug in the answer, where there is a place for it.
+priv fn Seen.spoil(mut s: Seen, bug: Bug) {
+    match bug {
+        .None => ()
+        .HidesNew => { for row in 0..s.doc.base { if s.changed(row) && s.whole(row) { s.pale[row] = true; return } } }
+        .LosesMark => {
+            if s.marks.len() == 0 { return }
+            s.marks.truncate(s.marks.len() - 1)
+            for k in 0..s.from.len() { s.from[k] = std.num.min(s.from[k], s.marks.len()) }
+            // The row still says that only a part of it changed.
+            for row in 0..s.doc.base { if s.changed(row) && s.from[row] == s.marks.len() && s.whole(row) { s.pale[row] = true; return } }
+        }
+        .SplitsLetter => { for k in 0..s.marks.len() { if s.marks[k].end > s.marks[k].start + 1 { s.marks[k].end -= 1; return } } }
+        .CrossesPairs => {
+            for a in 0..s.pairs.len() {
+                for b in a + 1..s.pairs.len() {
+                    if s.doc.rows[a].kind != .Removed || s.doc.rows[b].kind != .Removed || s.pairs[a] >= diffglass.pair.ALONE || s.pairs[b] >= diffglass.pair.ALONE { continue }
+                    let (x, y) = (s.pairs[a], s.pairs[b])
+                    s.pairs[a] = y
+                    s.pairs[b] = x
+                    s.pairs[x.to_u64()] = b.to_u32()
+                    s.pairs[y.to_u64()] = a.to_u32()
+                    return
+                }
+            }
+        }
+        .LosesLine => { if s.lines.len() > 0 { s.lines.truncate(s.lines.len() - 1) } }
+        .MovesTooFar => { if s.moves.all.len() > 0 { s.moves.all[0].n += 1 } }
+        .MovesTwice => { if s.moves.all.len() > 0 { s.moves.all.push(s.moves.all[0]) } }
+        .ForgetsMove => { s.moves = diffglass.moved.Moves.new() }
+    }
+}
+
+// ── Every diff up to a size ───────────────────────────────────────────────────────────────────
+
+// A diff is a number here: 1, then four bits for every line. A million of them are cheap to keep.
+
+/// The lines in it.
+priv fn count(s: u64) -> u64 { let n: u64 = 0; let x = s; while x > 1 { x = x >> 4; n += 1 }; n }
+priv fn digit(s: u64, i: u64) -> u64 { (s >> (4 * (count(s) - 1 - i))) & 15 }
+
+/// The text of a diff of one file. A line is what it starts with and its text.
+priv fn text_of(path: str, lines: Vec<(u8, str)>) -> str {
+    let (old, new): (u64, u64) = (0, 0)
+    for (kind, _) in lines {
+        if kind == '-' || kind == ' ' { old += 1 }
+        if kind == '+' || kind == ' ' { new += 1 }
+    }
+    let out = "--- a/$path\n+++ b/$path\n@@ -1,$old +1,$new @@\n"
+    for (kind, text) in lines { out.push(match kind { '-' => "-", '+' => "+", '\\' => "\\", _ => " " }); out.push(text); out.push("\n") }
+    out
+}
+
+priv const END: str = " No newline at end of file"
+
+/// One edit of up to `most` lines a side, either of which may lack its last newline.
+@derive(Copy)
+priv struct Edits { python: bool = false, most: u64, bug: Bug = .None }
+
+/// 0 to 4 removes a line, 6 to 10 adds one; 5 and 11 say that the last newline is missing.
+priv fn edit_text(d: u64) -> (u8, str) {
+    if d == 5 || d == 11 { return ('\\', END.clone()) }
+    let texts = ["a", "b", "a b", " (a", ""]
+    (if d < 5 { '-' } else { '+' }, texts[d % 6].clone())
+}
+
+impl verify.Model<u64, u64> for Edits {
+    fn init(_m: Self, mut out: Vec<u64>) { out.push(1) }
+    fn actions(m: Self, s: u64, mut out: Vec<u64>) { for d in 0..12u64 { if verify.Model.step(m, s, d) is .Some(_) { out.push(d) } } }
+    fn step(m: Self, s: u64, d: u64) -> Option<u64> {
+        let n = count(s)
+        let (old, new): (u64, u64) = (0, 0)
+        for i in 0..n { let x = digit(s, i); if x < 5 { old += 1 } else if x > 5 && x < 11 { new += 1 } }
+        let last = if n == 0 { 15 } else { digit(s, n - 1) }
+        let fits = if d < 5 { (n == 0 || last < 5) && old < m.most } else if d == 5 { last < 5 } else if d < 11 { last != 11 && new < m.most } else { last > 5 && last < 11 }
+        if fits { .Some(s << 4 | d) } else { .None }
+    }
+    fn check(m: Self, s: u64, mut out: Vec<verify.FailureId>) {
+        if s == 1 { return }
+        let lines: Vec<(u8, str)> = []
+        for i in 0..count(s) { lines.push(edit_text(digit(s, i))) }
+        for law in broken(text_of(if m.python { "a.py" } else { "a.rs" }, lines), m.bug, 1) { out.push(verify.FailureId.invariant(law, .Custom("law"))) }
+    }
+}
+impl verify.Named<u64> for Edits {
+    fn action_name(_m: Self, d: u64) -> str { let (kind, text) = edit_text(d); "${kind.to_u32()} $text" }
+}
+
+/// Up to `most` lines that are removed, added or stay, in every order: out of two, one of which only
+/// closes something, or out of three that are `apart`.
+@derive(Copy)
+priv struct Blocks { most: u64, apart: bool = false, bug: Bug = .None }
+
+priv fn block_text(d: u64) -> (u8, str) {
+    match d {
+        0 => ('-', "let first = compute(1);")
+        1 => ('+', "let first = compute(1);")
+        2 => ('-', "}")
+        3 => ('+', "  }")
+        4 => (' ', "x")
+        5 => ('-', "let second = first + 1;")
+        6 => ('+', "let second = first + 1;")
+        7 => ('-', "return second;")
+        _ => ('+', "\treturn second;")
+    }
+}
+
+impl verify.Model<u64, u64> for Blocks {
+    fn init(_m: Self, mut out: Vec<u64>) { out.push(1) }
+    fn actions(m: Self, s: u64, mut out: Vec<u64>) { for d in 0..9u64 { if verify.Model.step(m, s, d) is .Some(_) { out.push(d) } } }
+    fn step(m: Self, s: u64, d: u64) -> Option<u64> { if (if m.apart { d != 2 && d != 3 } else { d < 5 }) && count(s) < m.most { .Some(s << 4 | d) } else { .None } }
+    fn check(m: Self, s: u64, mut out: Vec<verify.FailureId>) {
+        let (old, new): (u64, u64) = (0, 0)
+        let lines: Vec<(u8, str)> = []
+        for i in 0..count(s) {
+            let d = digit(s, i)
+            let line = block_text(d)
+            if line.0 == '-' { old += 1 } else if line.0 == '+' { new += 1 }
+            lines.push(move line)
+        }
+        // Fewer than three lines on a side are no move, and `Edits` has those.
+        if old < 3 || new < 3 { return }
+        for law in broken(text_of("a.rs", lines), m.bug, 0) { out.push(verify.FailureId.invariant(law, .Custom("law"))) }
+    }
+}
+impl verify.Named<u64> for Blocks {
+    fn action_name(_m: Self, d: u64) -> str { let (kind, text) = block_text(d); "${kind.to_u32()} $text" }
+}
+
+/// Parts of one block of five lines, removed and added in many places. 0 to 5 removes a part, 6 to 11 adds
+/// one, and 12 says that the next stands right below it, with nothing between them.
+@derive(Copy)
+priv struct Copies { most: u64, bug: Bug = .None }
+
+priv const PARTS: [(u64, u64); 6] = [(0, 5), (0, 4), (1, 4), (0, 3), (1, 3), (2, 3)]
+priv const BLOCK: [str; 5] = ["fn first_of_all() {", "let one = compute(1);", "let two = one + 1;", "send(one, two);", "return two;"]
+
+impl verify.Model<u64, u64> for Copies {
+    fn init(_m: Self, mut out: Vec<u64>) { out.push(1) }
+    fn actions(m: Self, s: u64, mut out: Vec<u64>) { for d in 0..13u64 { if verify.Model.step(m, s, d) is .Some(_) { out.push(d) } } }
+    fn step(m: Self, s: u64, d: u64) -> Option<u64> {
+        if d > 12 || count(s) >= m.most || (d == 12 && (s == 1 || s & 15 == 12)) { .None } else { .Some(s << 4 | d) }
+    }
+    fn check(m: Self, s: u64, mut out: Vec<verify.FailureId>) {
+        let lines: Vec<(u8, str)> = []
+        let (old, new) = (false, false)
+        for i in 0..count(s) {
+            let d = digit(s, i)
+            if d == 12 { continue }
+            if i > 0 && digit(s, i - 1) != 12 { lines.push((' ', "x")) }
+            if d < 6 { old = true } else { new = true }
+            let (first, n) = PARTS[d % 6]
+            for k in first..first + n { lines.push((if d < 6 { '-' } else { '+' }, if d < 6 { BLOCK[k].clone() } else { "  ${BLOCK[k]}" })) }
+        }
+        if !old || !new || s & 15 == 12 { return }
+        for law in broken(text_of("a.rs", lines), m.bug, 0) { out.push(verify.FailureId.invariant(law, .Custom("law"))) }
+    }
+}
+impl verify.Named<u64> for Copies {
+    fn action_name(_m: Self, d: u64) -> str {
+        if d == 12 { return "right below" }
+        let (first, n) = PARTS[d % 6]
+        "${if d < 6 { "remove" } else { "add" }} $first+$n"
+    }
+}
+
+test "the laws hold for one block in many places" {
+    let _ = verify.spec<Copies, u64, u64>(Copies { most: 5 }).explore(.{ name: "copies" })
+}
+
+test "the laws hold for every edit of up to three lines a side" {
+    let sp = verify.spec<Edits, u64, u64>(Edits { most: 3 })
+    let space = sp.explore(.{ name: "edits" })
+    assert space.states_len() > 90_000
+}
+
+test "the laws hold for every edit of up to two lines a side in Python" {
+    let _ = verify.spec<Edits, u64, u64>(Edits { python: true, most: 2 }).explore(.{ name: "edits in Python" })
+}
+
+test "the laws hold for every way in which up to eight lines can move" {
+    let _ = verify.spec<Blocks, u64, u64>(Blocks { most: 8 }).explore(.{ name: "blocks" })
+}
+
+priv fn edits_with(bug: Bug) -> verify.Proof<u64> { verify.spec<Edits, u64, u64>(Edits { most: 2, bug }).try_explore(.{ name: "edits" }).verdict }
+priv fn blocks_with(bug: Bug) -> verify.Proof<u64> { verify.spec<Blocks, u64, u64>(Blocks { most: 7, apart: bug == .ForgetsMove, bug }).try_explore(.{ name: "blocks" }).verdict }
+
+test "the laws hold for every way in which up to seven different lines can move" {
+    let _ = verify.spec<Blocks, u64, u64>(Blocks { most: 7, apart: true }).explore(.{ name: "blocks apart" })
+}
+
+test "every law fails for an answer that is wrong" {
+    verify.assert_all_break([
+        verify.breaks("a new line is pale", edits_with(.HidesNew), op: .Some("nothing is hidden")),
+        verify.breaks("a mark is lost", edits_with(.LosesMark), op: .Some("nothing is hidden")),
+        verify.breaks("pairs cross", edits_with(.CrossesPairs), op: .Some("pairs are ordered")),
+        verify.breaks("a line is not shown", edits_with(.LosesLine), op: .Some("lines show all")),
+        verify.breaks("a move is too long", blocks_with(.MovesTooFar), op: .Some("moves are moves")),
+        verify.breaks("a move is there twice", blocks_with(.MovesTwice), op: .Some("moves are moves")),
+        verify.breaks("a move is not found", blocks_with(.ForgetsMove), op: .Some("the longest goes first")),
+    ])
+    assert broken("--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-go(one, é)\n+go(one, è)\n", .SplitsLetter, 0).len() > 0
+}
+
+// ── Larger ones, at random ────────────────────────────────────────────────────────────────────
+
+priv const PATHS: [str; 10] = ["a.rs", "a.ts", "a.py", "a.css", "a.go", "a.md", "a.html", "a.yaml", "a.sh", "a.txt"]
+priv const TOKENS: [str; 32] = ["a", "b", "total", "count", "x1", "1.5", "(", ")", "{", "}", ",", ";", "=", "==", "<=", "-", "->", ".", " ", "  ", "\t", "\"", "'", "`", "//", "/*", "*/", "#", "\\", "é", "日本", "🙂"]
+priv const WHOLE: [str; 9] = ["fn first_of_all() {", "    let one = compute(1);", "return the_whole_answer;", "}", "", "  }", "if", "let another_line = 2;", "\tlet one = compute(1);"]
+
+priv fn some_line(mut t: std.Tape) -> str {
+    let out = ""
+    for _i in 0..t.pick(9) { out.push(TOKENS[t.pick(32)]) }
+    out
+}
+
+/// Shows the diff when a law is broken, and says whether none is.
+priv fn holds(mut t: std.Tape, diff: str, parts: u64) -> bool {
+    let laws = broken(diff, .None, parts)
+    t.show("diff", diff)
+    for law in laws { t.show("broken", law) }
+    laws.len() == 0
+}
+
+priv fn edit_of(mut t: std.Tape, old: Vec<str>, new: Vec<str>) -> str {
+    let lines: Vec<(u8, str)> = []
+    for x in old { lines.push(('-', x.clone())) }
+    if old.len() > 0 && t.bool() { lines.push(('\\', END.clone())) }
+    for x in new { lines.push(('+', x.clone())) }
+    if new.len() > 0 && t.bool() { lines.push(('\\', END.clone())) }
+    text_of(PATHS[t.pick(10)], lines)
+}
+
+test "the laws hold for edits of any text" (seed: u64) {
+    verify.property(seed: seed + 1, trials: 400, name: "any text") { mut t =>
+        let old = t.vec<str>(10) { mut t => some_line(mut t) }
+        let new = t.vec<str>(10) { mut t => some_line(mut t) }
+        let parts = t.pick(6)
+        let diff = edit_of(mut t, old, new)
+        holds(mut t, diff, parts)
+    }
+}
+
+test "the laws hold for blocks that come and go in several files" (seed: u64) {
+    verify.property(seed: seed + 1, trials: 400, name: "blocks") { mut t =>
+        let diff = ""
+        for _f in 0..1 + t.pick(3) {
+            let lines: Vec<(u8, str)> = []
+            for _i in 0..1 + t.pick(14) {
+                let kind: u8 = match t.pick(5) { 0 | 1 => '-', 2 | 3 => '+', _ => ' ' }
+                lines.push((kind, if t.pick(8) == 0 { some_line(mut t) } else { WHOLE[t.pick(9)].clone() }))
+            }
+            diff.push(text_of(PATHS[t.pick(10)], lines))
+        }
+        let parts = t.pick(6)
+        holds(mut t, diff, parts)
+    }
+}
+
+/// `words` with line breaks here and there.
+priv fn laid_out(mut t: std.Tape, words: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for i in 0..words.len() {
+        line.push(words[i])
+        if i + 1 == words.len() || t.pick(4) == 0 {
+            out.push(line.clone())
+            line = ["", " ", "    "][t.pick(3)].clone()
+        } else { line.push(" ") }
+    }
+    out
+}
+
+test "the laws hold for the same code in other lines" (seed: u64) {
+    verify.property(seed: seed + 1, trials: 400, name: "laid out anew") { mut t =>
+        let signs = ["a", "b", "draw", "width", "(", ")", ",", ".", "{", "}", "7"]
+        let words = t.vec<str>(24) { mut t => signs[t.pick(11)].clone() }
+        let old = laid_out(mut t, words)
+        let new = laid_out(mut t, words)
+        let diff = edit_of(mut t, old, new)
+        holds(mut t, diff, 1)
+    }
+}
+
+/// Lines that repeat, and every `own`-th one that is nowhere else.
+priv fn many(n: u64, step: u64, own: u64) -> Vec<str> {
+    let texts = ["let total = count + 1;", "draw(width, height);", "}", "", "return the_answer(total);", "if ready {", "// what it does", "let name = \"a b\";"]
+    let out: Vec<str> = []
+    for i in 0..n { out.push(if i % own == own - 1 { "let only_${own}_$i = $i;" } else { texts[(i * step) % 8].clone() }) }
+    out
+}
+
+test "the laws hold around the sizes at which edits are no longer compared as a whole" (seed: u64) {
+    verify.property(seed: seed + 1, trials: 12, shrink_replays: 40, name: "long") { mut t =>
+        let sizes: [u64; 13] = [1, 2, 60, 99, 100, 101, 127, 128, 129, 254, 255, 256, 257]
+        let (n, m) = (sizes[t.pick(13)], sizes[t.pick(13)])
+        let old = many(n, 1 + t.pick(7), 2 + t.pick(8))
+        let new = many(m, 1 + t.pick(7), 2 + t.pick(8))
+        let parts = [0u64, 7, 100][t.pick(3)]
+        let diff = edit_of(mut t, old, new)
+        holds(mut t, diff, parts)
+    }
+}

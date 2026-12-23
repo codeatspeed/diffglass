@@ -22,6 +22,32 @@ pub struct DiffRow {
     pub flat: bool = false
 }
 
+/// Whether a row is "\ No newline at end of file". It belongs to the row above it, on that row's side, so
+/// between removed and added rows it does not end the run of changes.
+pub fn DiffRow.is_marker(r: DiffRow) -> bool { r.kind == .Context && r.old_no == 0 && r.new_no == 0 }
+
+/// One edit: rows `left..left_end` were removed and rows `right..end` added in their place.
+@derive(Copy, Eq, Show)
+pub struct Edit { pub left: u64, pub left_end: u64, pub right: u64, pub end: u64 }
+
+/// The edit that begins with the removed row `left`; looks at no row from `most` on.
+pub fn DiffDoc.edit_from(d: DiffDoc, left: u64, most: u64) -> Edit {
+    let left_end = left
+    while left_end < most && d.rows[left_end].kind == .Removed { left_end += 1 }
+    let right = left_end
+    if right + 1 < most && right > left && d.rows[right].is_marker() && d.rows[right + 1].kind == .Added { right += 1 }
+    let end = right
+    while end < most && d.rows[end].kind == .Added { end += 1 }
+    Edit { left, left_end, right, end }
+}
+
+/// The row right above added row `i` when that one was removed.
+pub fn DiffDoc.removed_above(d: DiffDoc, i: u64) -> Option<u64> {
+    if i > 0 && d.rows[i - 1].kind == .Removed { return .Some(i - 1) }
+    if i > 1 && d.rows[i - 1].is_marker() && d.rows[i - 2].kind == .Removed { return .Some(i - 2) }
+    .None
+}
+
 /// Rows that were not in the diff: `row..row + n` stand under row `after`.
 @derive(Copy, Eq, Show)
 pub struct Insert {

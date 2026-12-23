@@ -1235,6 +1235,86 @@ test "o steps to moved code and across, and the mark can be put away" {
     assert !t.show_moved
 }
 
+/// Two blocks that moved, one of them also copied, and one that was only indented where it was.
+priv fn scattered() -> State {
+    let a = ["fn first_of_all() {", "    let one = compute(1);", "    return one;", "}"]
+    let b = ["fn another_thing() {", "    let two = compute(2);", "    return two;", "}"]
+    let c = ["let quite_alone = 3;", "let second_alone = 4;", "let third_alone = 5;"]
+    let text = "--- a/a.rs\n+++ b/a.rs\n@@ -1,15 +1,12 @@\n x\n"
+    for l in a { text.push("-$l\n") }
+    text.push("+fresh();\n x\n")
+    for l in b { text.push("-$l\n") }
+    text.push(" x\n")
+    for l in c { text.push("-$l\n") }
+    for l in c { text.push("+  $l\n") }
+    text.push(" x\n+new_line();\n")
+    for l in b { text.push("+$l\n") }
+    text.push("--- a/b.rs\n+++ b/b.rs\n@@ -1,2 +1,13 @@\n x\n")
+    for l in a { text.push("+$l\n") }
+    text.push(" x\n")
+    for l in a { text.push("+$l\n") }
+    for l in c { text.push("+$l\n") }
+    let s = plain(.Web)
+    s.load(move text)
+    s
+}
+
+test "o goes through every move, both places of each, and around" {
+    let s = scattered()
+    assert s.moves.all.len() == 2
+    for _round in 0..2 {
+        let seen: Vec<Rows> = []
+        for _i in 0..4 {
+            send(mut s, .OtherEnd)
+            for x in seen { assert x != s.change }
+            seen.push(s.change)
+        }
+        // From the top: what was removed first, where it went, and then the other.
+        assert s.doc.row_text(seen[0].from) == "fn first_of_all() {" && s.doc.rows[seen[0].from].kind == .Removed
+        assert s.doc.row_text(seen[1].from) == "fn first_of_all() {" && s.doc.rows[seen[1].from].kind == .Added
+        assert s.doc.row_text(seen[2].from) == "fn another_thing() {" && s.doc.rows[seen[2].from].kind == .Removed
+        assert s.doc.row_text(seen[3].from) == "fn another_thing() {" && s.doc.rows[seen[3].from].kind == .Added
+    }
+}
+
+test "o finds moved code in the middle of the change that was stepped to" {
+    let s = scattered()
+    while s.doc.row_text(s.change.from) != "new_line();" { send(mut s, .NextChange) }
+    send(mut s, .OtherEnd)
+    assert s.doc.row_text(s.change.from) == "fn another_thing() {" && s.doc.rows[s.change.from].kind == .Added
+    send(mut s, .OtherEnd)
+    assert s.doc.rows[s.change.from].kind == .Removed
+}
+
+test "switching how changes show, in any order, leaves what a fresh start with those settings shows" {
+    let text = "${scattered().doc.text}--- a/c.py\n+++ b/c.py\n@@ -1,4 +1,5 @@\n-if a:\n-    go(one, two)\n-  x = 1\n+if a:\n+    go(one,\n+       two, three)\n+    x = 1\n z\n"
+    for path in 0..256u32 {
+        let s = plain(.Web)
+        s.load(text.clone())
+        let fresh = plain(.Web)
+        for k in 0..4u32 {
+            match (path >> (2 * k)) & 3 {
+                0 => { send(mut s, .ToggleSyntax); fresh.syntax = !fresh.syntax }
+                1 => { send(mut s, .ToggleSpace); fresh.no_space = !fresh.no_space }
+                2 => { send(mut s, .ToggleSplit); fresh.split = !fresh.split }
+                _ => { send(mut s, .ToggleMoved); fresh.show_moved = !fresh.show_moved }
+            }
+        }
+        fresh.load(text.clone())
+        assert s.syntax == fresh.syntax && s.no_space == fresh.no_space && s.split == fresh.split && s.show_moved == fresh.show_moved
+        assert s.lines.lines == fresh.lines.lines && s.mates == fresh.mates && s.pairs == fresh.pairs && s.moves.all == fresh.moves.all
+        for row in 0..s.doc.base {
+            s.cache.ensure(s.doc, s.pairs, row, row + 1)
+            fresh.cache.ensure(fresh.doc, fresh.pairs, row, row + 1)
+            assert s.pale(row) == fresh.pale(row) && s.calm(row) == fresh.calm(row) && s.marked(row) == fresh.marked(row) && s.cache.marks(row) == fresh.cache.marks(row)
+            assert s.move_of(row) == fresh.move_of(row)
+            // Line by line, nothing is pale; and what only changed its blanks is not to show as a change.
+            assert s.syntax || !s.pale(row)
+            assert s.no_space || !s.calm(row)
+        }
+    }
+}
+
 test "a large diff finds its moves over some frames, and then rests" {
     let s = loaded(80000, 40)
     assert s.moving() && s.moves.lines == 0
@@ -1267,7 +1347,7 @@ priv fn same(a: State, b: State) {
     assert a.lines.lines == b.lines.lines && a.lines.file_starts == b.lines.file_starts
     assert a.tree.nodes == b.tree.nodes && a.tree.shown == b.tree.shown && a.tree.place == b.tree.place
     assert a.closed == b.closed && a.viewed == b.viewed && a.file_icons == b.file_icons && a.paths == b.paths
-    assert a.max_line == b.max_line && a.no_digits == b.no_digits && a.mates == b.mates && a.moves.all == b.moves.all
+    assert a.max_line == b.max_line && a.no_digits == b.no_digits && a.mates == b.mates && a.pairs == b.pairs && a.moves.all == b.moves.all
     assert !a.loading && a.note == b.note
 }
 

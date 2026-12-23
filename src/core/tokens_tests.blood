@@ -42,7 +42,7 @@ test "one changed word is marked where it went" {
 
 test "indentation is a change only where it means something" {
     assert seen("a.rs", "-go(x);\n+    go(x);\n") == "~go(x);\n~    go(x);\n"
-    assert seen("a.py", "-go(x)\n+    go(x)\n") == "go(x)\n[    ]go(x)\n"
+    assert seen("a.py", "-go(x)\n+    go(x)\n") == "~go(x)\n[    ]go(x)\n"
     assert seen("a.py", "-go(x,y)\n+go(x, y)\n") == "~go(x,y)\n~go(x, y)\n"
 }
 
@@ -69,6 +69,24 @@ test "a bright line without marks is new or gone as a whole" {
     // One call in place of another: neither has marks, and dots and brackets do not make them alike.
     assert t.contains("\n      .collect();\n") && t.contains("\n    .chain([\n")
     assert t.contains("\n      \"detect-cjs\",\n") && t.contains("~      \"byonm\",\n")
+}
+
+test "in Python, a call spread over lines says why it is bright" {
+    assert seen("a.py", "-    draw(a, b)\n+    draw(\n+        a,\n+        b)\n") == "~    draw(a, b)\n~    draw(\n[        ]a,\n[        ]b)\n"
+}
+
+test "a file without a last newline is compared like any other" {
+    let end = "\\ No newline at end of file\n"
+    assert seen("a.rs", "-go(a, b);\n${end}+go(a, c);\n$end") == "go(a, [b]);\ngo(a, [c]);\n"
+    assert seen("a.rs", "-go(a,\n-   b);\n${end}+go(a, b);\n") == "~go(a,\n~   b);\n~go(a, b);\n"
+}
+
+test "the same code is the same, however its brackets fall" {
+    assert seen("a.rs", "-a\n-a\n-(\n-(\n+a\n+a (\n+(\n") == "~a\n~a\n~(\n~(\n~a\n~a (\n~(\n"
+}
+
+test "a bracket next to something new is not new" {
+    assert seen("a.rs", "-go(one)\n+go(\n+  one,\n+  two\n+)\n").starts_with("~go(one)\n")
 }
 
 test "a long edit is compared pair by pair" {

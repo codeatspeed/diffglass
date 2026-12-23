@@ -292,6 +292,8 @@ pub struct State {
     /// together (see `pair`).
     pub syntax: bool = true
     priv pairs: Vec<u32> = []
+    /// The row from which on `pairs` may change when more of the diff arrives.
+    priv paired: u64 = 0
     /// What `lines` was wrapped at.
     priv cols: u64 = 0
     /// The lines that scroll, for this layout and the open files.
@@ -317,6 +319,8 @@ pub struct State {
     priv find_from: u64 = 0
     /// Rows of the change `n` or `p` went to, `start..end`; empty when there is none.
     pub change: Rows = Rows {}
+    /// The first row of `change`, when it is the second place of a move that was stepped to.
+    priv crossed: Option<u64> = .None
     pub selection: Option<Selection> = .None
     pub selecting: bool = false
     /// Points the pointer is past the top (negative) or bottom edge while selecting, and its column.
@@ -543,6 +547,7 @@ pub fn State.begin(mut s: State) {
     s.moves = diffglass.moved.Moves.new()
     s.mates = []
     s.pairs = []
+    s.paired = 0
     s.lines = diffglass.split.Lines.new()
     s.cols = s.layout().cols
     s.cache.reset()
@@ -564,6 +569,7 @@ pub fn State.begin(mut s: State) {
     s.find = diffglass.find.Find.new()
     s.find_at = .None
     s.change = Rows {}
+    s.crossed = .None
     s.clear_selection()
     s.copy_wanted = false
     s.parse_us = 0
@@ -660,9 +666,10 @@ priv fn grow(mut s: State, move text: str, last: bool) {
         if judged { s.lines.back_to(s.doc, from) }
         let row = s.lines.next_row()
         // New rows may be what the ones right before them changed into.
-        s.cache.forget(std.num.min(row, base.saturating_sub(2 * diffglass.words.REACH)))
+        let again = std.num.min(row, s.paired)
+        s.cache.forget(std.num.min(if s.syntax { again } else { row }, base.saturating_sub(2 * diffglass.words.REACH)))
         if s.no_space { diffglass.space.extend(mut s.mates, s.doc, row) }
-        if s.syntax { diffglass.pair.extend(mut s.pairs, s.doc, s.mates, row) }
+        if s.syntax { s.paired = diffglass.pair.extend(mut s.pairs, s.doc, s.mates, again) }
         if old > 0 && s.layout().cols != s.cols {
             // Longer line numbers left less room for the lines.
             let at = pin(s)
@@ -1027,6 +1034,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.mates = if s.no_space { diffglass.space.mates(s.doc) } else { [] }
             pair_up(mut s)
             s.change = Rows {}
+    s.crossed = .None
             lay_out(mut s)
             cmds.focus(ui.Id.none())
         }
@@ -1573,17 +1581,31 @@ priv fn cross(mut s: State, row: u64) {
     s.change = Rows { from: there, to: there + m.n.to_u64() }
 }
 
+/// Goes to moved code, then to its other place, then to the next that moved, and around.
 priv fn other_end(mut s: State) {
-    if s.change.to > s.change.from && !(s.move_of(s.change.from) is .None) { cross(mut s, s.change.from); return }
     if !s.show_moved { return }
-    // From the top of the page on, then around.
-    let from = if s.change.to > s.change.from { s.change.to } else { top_row(s) }
+    let here = s.change.to > s.change.from
+    let from = if here { s.change.from } else { top_row(s) }
+    if here && s.move_of(from) is .Some(m) {
+        if s.crossed != .Some(from) { cross(mut s, from); s.crossed = .Some(s.change.from); return }
+        // Both places were shown. The next one is looked for from where this one was first met.
+        from = ((if s.doc.rows[from].kind == .Added { m.from } else { m.to }) + m.n).to_u64()
+        let at = s.moves.first_from(from) ?? s.moves.first_from(0) ?? return
+        show_move(mut s, at)
+        return
+    }
     let at = s.moves.at_or_after(from) ?? s.moves.at_or_after(0) ?? return
+    show_move(mut s, at)
+}
+
+/// Shows the moved block that starts at row `at`.
+priv fn show_move(mut s: State, at: u64) {
     let .Some(m) = s.move_of(at) else { return }
     let f = s.doc.rows[at].file_idx.to_u64()
     if s.closed[f] { set_closed(mut s, f, false) }
     reveal(mut s, at, 0)
     s.change = Rows { from: at, to: at + m.n.to_u64() }
+    s.crossed = .None
 }
 
 // ── Selection ─────────────────────────────────────────────────────────────────────────────────
@@ -2115,7 +2137,8 @@ priv fn fit_number(mut s: State, no: u32) {
 // ── What is kept between runs ─────────────────────────────────────────────────────────────────
 
 priv fn pair_up(mut s: State) {
-    s.pairs = if s.syntax { diffglass.pair.pairs(s.doc, s.mates) } else { [] }
+    s.pairs = []
+    s.paired = if s.syntax { diffglass.pair.extend(mut s.pairs, s.doc, s.mates, 0) } else { 0 }
     s.cache.reset()
 }
 
@@ -2207,6 +2230,7 @@ priv fn scroll_to(mut s: State, y: f64) {
     s.notched = false
     // After scrolling away, `n` and `p` go on from what is on screen.
     s.change = Rows {}
+    s.crossed = .None
     s.thread_at = .None
     let (first, _) = s.window()
     if first < s.line_count() { activate(mut s, s.doc.rows[s.line_row(first)].file_idx.to_u64()) }
@@ -2223,6 +2247,7 @@ priv fn jump(mut s: State, f: u64) {
     if f >= s.doc.files.len() { return }
     let from = s.scroll_y()
     s.change = Rows {}
+    s.crossed = .None
     s.notched = false
     s.scroll = std.num.clamp(file_line(s, f).to_f64() * ROW_H, 0.0, s.max_scroll())
     let reach = s.view_h().to_f64() * GLIDE_VIEWS

@@ -39,11 +39,6 @@ pub struct Layout {
     pub alike: bool = false
 }
 
-/// "\ No newline at end of file": it belongs to the row above it, on that row's side.
-priv fn is_marker(r: diffglass.parser.DiffRow) -> bool {
-    r.kind == .Context && r.old_no == 0 && r.new_no == 0
-}
-
 /// With `split`, pairs each run of removed rows with the added rows right after it, first with
 /// first; the longer run goes on against an empty side. `closed` has a flag per file, or is empty.
 /// `mates` comes from `space.mates` or `pair.pairs`, or is empty: rows that are mates stand on one line.
@@ -93,9 +88,9 @@ pub fn extend(mut out: Lines, doc: diffglass.parser.DiffDoc, how: Layout, closed
         let r = doc.rows[i]
         if (how.split || mates.len() > 0) && (r.kind == .Removed || r.kind == .Added) {
             let left = i
-            while i < n && (doc.rows[i].kind == .Removed || (i > left && is_marker(doc.rows[i]))) { i += 1 }
+            while i < n && (doc.rows[i].kind == .Removed || (i > left && doc.rows[i].is_marker())) { i += 1 }
             let right = i
-            while i < n && (doc.rows[i].kind == .Added || (i > right && is_marker(doc.rows[i]))) { i += 1 }
+            while i < n && (doc.rows[i].kind == .Added || (i > right && doc.rows[i].is_marker())) { i += 1 }
             let (l, r) = (left, right)
             while l < right || r < i {
                 // Up to the next pair of mates, changes stand as they always do.
@@ -151,7 +146,7 @@ pub fn Lines.renumber(mut l: Lines, from: u32, by: u32) {
 /// has no other side to wait for stays as it is, so a new file of any length costs no more than its rows.
 priv fn Lines.settle(mut l: Lines, doc: diffglass.parser.DiffDoc, left: u64, right: u64, end: u64, mates: bool, more: bool) {
     let last = end - 1
-    while last > left && is_marker(doc.rows[last]) { last -= 1 }
+    while last > left && doc.rows[last].is_marker() { last -= 1 }
     let alone = if last >= right { last - right >= right - left && (!mates || left == right) } else { !more }
     if !alone { return }
     let first = l.open_line.to_u64()

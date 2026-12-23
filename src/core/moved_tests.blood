@@ -27,6 +27,25 @@ test "indenting in place and short or common lines are no moves" {
     assert found("").all.len() == 0
 }
 
+test "a new last newline does not make indented lines moved ones" {
+    assert found("--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n-alpha beta gamma\n-delta epsilon\n-zeta eta theta\n\\ No newline at end of file\n+  alpha beta gamma\n+  delta epsilon\n+  zeta eta theta\n").all.len() == 0
+}
+
+test "a copy of a part does not cut a move short, and what stayed is not called moved" {
+    let (a, b, c, d) = ("fn first_of_all() {", "let one = compute(1);", "send(one);", "return one;")
+    let head = "--- a/x\n+++ b/x\n@@ -1,99 +1,99 @@\n"
+    // Rows 2 to 4 are the copy, 6 to 9 the block, 11 to 14 where it went.
+    let m = found("${head}+$a\n+$b\n+$c\n x\n-$a\n-$b\n-$c\n-$d\n x\n+$a\n+$b\n+$c\n+$d\n")
+    assert m.all == [Move { from: 6, to: 11, n: 4 }]
+    // Indented where it was, and copied to another place: it is still there.
+    m = found("${head}-$a\n-$b\n-$c\n+  $a\n+  $b\n+  $c\n x\n+$a\n+$b\n+$c\n")
+    assert m.all.len() == 0 && m.lines == 0
+    // Twice removed and twice added: the first goes with the first.
+    let (old, new) = ("-$a\n-$b\n-$c\n x\n", "+$a\n+$b\n+$c\n x\n")
+    m = found("$head$old$old$new$new")
+    assert m.all == [Move { from: 2, to: 10, n: 3 }, Move { from: 6, to: 14, n: 3 }]
+}
+
 test "a block does not start with the end of another" {
     let m = found("--- a/x\n+++ b/x\n@@ -1,6 +1 @@\n-}\n-\n-fn first() {\n-    let total = compute()\n-}\n a\n--- a/y\n+++ b/y\n@@ -1 +1,6 @@\n a\n+}\n+\n+fn first() {\n+    let total = compute()\n+}\n")
     assert m.all.len() == 1 && m.all[0].from == 4 && m.all[0].n == 3

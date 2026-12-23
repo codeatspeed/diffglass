@@ -55,6 +55,10 @@ line by line everywhere.
 Moved code has its own color. A label says where it came from or went to. Click the label to go there. Diffglass
 finds moves of three lines or more. You can turn this off in the settings.
 
+Press `O` to go to moved code, again to see its other place, and again for the next move. If the same code was removed or added in
+many places, the longest blocks are matched first. Each block has one other place. Further copies show as new code. Code that
+was only indented where it was did not move.
+
 ## Notes
 
 Press `M` to write a note. Click a note to change or delete it. Press `Y` to copy all notes as one prompt. The prompt contains the

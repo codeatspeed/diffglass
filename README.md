@@ -25,7 +25,7 @@ Then run it in any git repository:
 diffglass
 ```
 
-To try it without installing, run `npx diffglass`.
+To try it without installing, open the [playground](https://codeatspeed.github.io/diffglass/playground/).
 
 | Your computer | What opens |
 |---|---|
@@ -178,7 +178,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 -d dist    # then open http://local
 
 ```sh
 blood check
-blood test src/core
+blood test src/core --release      # goes through every small diff, which is slow without --release
 blood test src/state_tests.blood   # on Linux, add --engine vm (REPRO.md, 1)
 blood test src/view_tests.blood    # on Linux, add --engine vm
 node --test web/test.mjs   # after web/build.sh

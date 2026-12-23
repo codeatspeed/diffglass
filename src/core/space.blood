@@ -25,19 +25,18 @@ pub fn extend(mut out: Vec<u32>, doc: diffglass.parser.DiffDoc, from: u64) {
     let i = from
     while i < n {
         if doc.rows[i].kind != .Removed { i += 1; continue }
-        let left = i
-        while i < n && doc.rows[i].kind == .Removed { i += 1 }
-        let mid = i
-        while i < n && doc.rows[i].kind == .Added { i += 1 }
-        if i > mid { run(doc, left, mid, i, mut out) }
+        let e = doc.edit_from(i, n)
+        i = e.end
+        if e.end > e.right { run(doc, e, mut out) }
     }
 }
 
-priv fn run(doc: diffglass.parser.DiffDoc, left: u64, mid: u64, end: u64, mut out: Vec<u32>) {
+priv fn run(doc: diffglass.parser.DiffDoc, e: diffglass.parser.Edit, mut out: Vec<u32>) {
+    let (left, mid) = (e.left, e.right)
     let a: Vec<u64> = []
     let b: Vec<u64> = []
-    for i in left..mid { a.push(sum(doc.source_text(i))) }
-    for i in mid..end { b.push(sum(doc.source_text(i))) }
+    for i in left..e.left_end { a.push(sum(doc.source_text(i))) }
+    for i in mid..e.end { b.push(sum(doc.source_text(i))) }
     let any = false
     let (from, a_end, b_end): (u64, u64, u64) = (0, a.len(), b.len())
     while from < a_end && from < b_end && a[from] == b[from] { join(mut out, left + from, mid + from); from += 1; any = true }
@@ -61,7 +60,10 @@ priv fn run(doc: diffglass.parser.DiffDoc, left: u64, mid: u64, end: u64, mut ou
             else if best[(i + 1) * w + j] >= best[i * w + j + 1] { i += 1 } else { j += 1 }
         }
     }
-    if any { for at in left..end { if out[at] == NONE { out[at] = NEAR } } }
+    if any {
+        for at in left..e.left_end { if out[at] == NONE { out[at] = NEAR } }
+        for at in mid..e.end { if out[at] == NONE { out[at] = NEAR } }
+    }
 }
 
 priv fn join(mut out: Vec<u32>, a: u64, b: u64) {

@@ -38,15 +38,17 @@ pub fn partner(doc: diffglass.parser.DiffDoc, i: u64) -> Option<u64> {
     if kind == .Removed {
         let end = i + 1
         while end < doc.rows.len() && end - i < REACH && doc.rows[end].kind == .Removed { end += 1 }
-        // Every row from the run's end to the partner has to be an added one.
+        if end + 1 < doc.rows.len() && doc.rows[end].is_marker() { end += 1 }
+        // Every row from there to the partner has to be an added one.
         for at in end..=end + k {
             if at >= doc.rows.len() || doc.rows[at].kind != .Added { return .None }
         }
         return .Some(end + k)
     }
-    let start = first
-    while start > 0 && first - start < REACH && doc.rows[start - 1].kind == .Removed { start -= 1 }
-    if first - start >= REACH || start + k >= first { return .None }
+    let .Some(last) = doc.removed_above(first) else { return .None }
+    let start = last
+    while start > 0 && last - start < REACH && doc.rows[start - 1].kind == .Removed { start -= 1 }
+    if last + 1 - start >= REACH || start + k > last { return .None }
     .Some(start + k)
 }
 
