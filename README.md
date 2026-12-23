@@ -45,27 +45,58 @@ yourself, see [Building from source](#building-from-source).
 
 ## Speed
 
-Measured on an Apple M2 with a 60 Hz display. Run them yourself: they are in [`bench/`](bench).
+Medians on an Apple M2 with a 60 Hz display. The inputs are real and public: patches from kernel.org, files from Deno and TypeScript.
+**[Run them yourself](bench)**: three commands fetch the same inputs and tools, checked by hash and version. That page also says how it is measured
+and what it does not show, and has [every single sample](bench/results).
 
-From the command to the first screen of code, for a patch file (`python3 bench/files.py`), medians:
+**Opening a patch**, from the command to the first screen of changes:
 
-| | 50,000 lines | 1,000,000 lines | Memory for the latter |
-|---|---|---|---|
-| **Diffglass** | **158 ms** | **245 ms** | **223 MB** |
-| hunk 0.26 | 702 ms | 4,717 ms | 3,855 MB |
-| delta 0.19, which prints all of it | 1,533 ms | 29,353 ms | |
+| | 1,127 lines | 619,179 lines | 1,466,983 lines | Memory for the last |
+|---|---|---|---|---|
+| **Diffglass** | **278 ms** | **332 ms** | **457 ms** | **314 MB** |
+| hunk | 326 ms | 2,980 ms | 6,742 ms | 4,013 MB |
+| delta, which prints all of it | 62 ms | 12,669 ms | 32,548 ms | 58 MB |
 
-From opening the address of a public pull request to the first changes on screen, in a fresh Chrome (`node bench/web.mjs`),
-as the median and range of three runs:
+**Comparing two versions of a file.** The lower ones print everything and end, so a small diff is done before any window can open:
 
-| | [vite #3588](https://github.com/vitejs/vite/pull/3588) | [deno #12369](https://github.com/denoland/deno/pull/12369) |
+| | 11,698 lines | 52,220 lines |
 |---|---|---|
-| **Diffglass** | **565 ms** (565–1152) | **690 ms** (571–1156) |
-| GitHub | 1,769 ms (1605–2468) | 2,036 ms (1585–3014) |
-| DiffsHub | 2,554 ms (2194–5064) | 2,886 ms (2083–3260) |
+| **Diffglass** | **283 ms** | **335 ms** |
+| hunk, with a patch from git | 305 ms | 553 ms |
+| hunk, comparing them itself | 430 ms | 31,403 ms |
+| Visual Studio Code | 1,995 ms | 4,224 ms |
+| delta | 103 ms | 2,541 ms |
+| difftastic | 2,247 ms | 309 ms¹ |
+| bdiff | 4 ms | 8 ms |
+| git diff | 17 ms | 61 ms |
 
-Diffglass has no public address yet, so its page came from the same computer with 40 ms of delay and 50 Mbit/s added. The diff
-itself came from GitHub every time. While scrolling fast, Diffglass had no late frame; the others had one or none in two seconds.
+¹ It compares files of this size by lines. Below that it compares syntax trees, which is more work than anyone else here does.
+
+**As a page on your own computer**, from the command to the first changes in Chrome, and the longest frame while scrolling fast:
+
+| | 1,127 lines | 619,179 lines | 1,466,983 lines | Longest frame for the last |
+|---|---|---|---|---|
+| **Diffglass --web** | **157 ms** | **177 ms** | **191 ms** | **17 ms** |
+| difit | 242 ms | 1,948 ms | 3,992 ms | 317 ms |
+
+**A public pull request**, from opening its address to the first changes, as the median and range of five loads:
+
+| | [vite #15000](https://github.com/vitejs/vite/pull/15000)<br>+61 −3 | [vite #3588](https://github.com/vitejs/vite/pull/3588)<br>+2,993 −2,114 | [deno #12369](https://github.com/denoland/deno/pull/12369)<br>+2,972 −5,118 |
+|---|---|---|---|
+| **Diffglass** | **573 ms (558–1,260)** | **569 ms (563–1,129)** | **577 ms (575–999)** |
+| GitHub | 825 ms (526–1,628) | 900 ms (491–1,601) | 904 ms (539–3,126) |
+| DiffsHub | 1,590 ms (1,289–2,013) | 2,326 ms (1,867–2,544) | 2,003 ms (1,424–2,602) |
+
+Diffglass has no public address yet, so here its page came from the same computer with 40 ms of delay and 50 Mbit/s added. The diff
+itself came from GitHub every time. All three scroll about equally smoothly at this size.
+
+**Installed with npm:**
+
+| | On disk | Packages |
+|---|---|---|
+| **Diffglass** | **6 MB** | **1** |
+| hunk | 231 MB | 35 |
+| difit | 237 MB | 324 |
 
 ## Using it
 
