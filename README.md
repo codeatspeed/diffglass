@@ -11,7 +11,8 @@ git diff | ./bdiff
 ```
 
 `./bdiff change.patch` opens a file instead. Building needs a `clang` based on LLVM 19 or newer.
-The native window is untested so far.
+File, pipe and empty input, the keyboard, the palette, scrolling, the scrollbar, the sidebar and
+resizing all work in the native window.
 
 ## Browser
 
@@ -28,7 +29,7 @@ Open `http://localhost:8000` and drop a `.patch` file on the page. Building need
 ```sh
 blood check
 blood test src/core
-blood test src/state_tests.blood --engine vm
-blood test src/view_tests.blood --engine vm
+blood test src/state_tests.blood   # on Linux, add --engine vm (REPRO.md, 1)
+blood test src/view_tests.blood    # on Linux, add --engine vm
 node --test web/test.mjs   # after web/build.sh
 ```
