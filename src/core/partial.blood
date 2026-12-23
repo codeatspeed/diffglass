@@ -1,0 +1,257 @@
+/// Comparisons GitHub does not make a diff of, because they are too large. Git makes it here instead:
+/// it fetches the two versions without the contents of any file, which already says what changed,
+/// and then only the contents of changed files, some at a time. The first ones show within seconds.
+namespace diffglass.partial
+
+/// The two versions, as git can fetch them.
+@derive(Eq, Show)
+pub struct Ends { pub base: str, pub head: str, pub big: bool = false }
+
+/// GitHub counts up to 10,000. It takes long to refuse a comparison of this many commits, if it does
+/// not give up.
+priv const BIG: u64 = 5000
+/// Files of the first parts: few, so that they are there soon.
+priv const FIRST: [u64; 3] = [60, 240, 600]
+priv const EACH: u64 = 1000
+/// Parts asked for before the ones ahead of them are out.
+priv const AHEAD: u64 = 8
+
+priv fn is_id(t: str) -> bool { t.len() == 40 && diffglass.pictures.is_blob_id(t) }
+
+/// Asks GitHub what `p` goes from and to.
+pub fn ends(p: diffglass.pr.Pr, run: |[str]| -> diffglass.pr.Ran) -> Option<Ends> {
+    if p.number > 0 {
+        let base = p.merge_base(run) ?? ""
+        return if is_id(base) { .Some(Ends { base: move base, head: p.head() }) } else { .None }
+    }
+    if !p.spec.contains("...") {
+        let .Some(it) = p.ask("commits/${p.spec}?per_page=1", run) else { return .None }
+        return try {
+            let c = std.json.Cursor.new(it)
+            let (head, base) = (c.field("sha")?.as_str()?, c.field("parents")?.index(0)?.field("sha")?.as_str()?)
+            if is_id(head) && is_id(base) { Option<Ends>.Some(Ends { base: move base, head: move head }) } else { Option<Ends>.None }
+        } catch { _ => .None }
+    }
+    // The second page has no files on it, which take GitHub longest.
+    let .Some(it) = p.ask("compare/${p.spec}?per_page=1&page=2", run) else { return .None }
+    let found: Option<Ends> = try {
+        let c = std.json.Cursor.new(it)
+        let base = c.field("merge_base_commit")?.field("sha")?.as_str()?
+        let commits = c.field("total_commits")?.as_u64()?
+        if is_id(base) { Option<Ends>.Some(Ends { base: move base, head: p.head(), big: commits >= BIG }) } else { Option<Ends>.None }
+    } catch { _ => .None }
+    let .Some(e) = move found else { return .None }
+    let b: [u8] = e.head
+    let colon = std.bytes.find_byte(b, 0, b.len(), ':')
+    let short = e.head.len() < 40 && diffglass.pictures.is_blob_id(e.head)
+    if colon == b.len() && !short { return .Some(move e) }
+    // A branch of a fork, or an id that is not whole: git needs the whole id.
+    let there = if colon < b.len() { diffglass.pr.Pr { owner: e.head[0..colon].clone(), repo: p.repo.clone(), spec: "x" } } else { p.clone() }
+    let name = e.head[(if colon < b.len() { colon + 1 } else { 0u64 })..b.len()].clone()
+    if there.ask("commits/$name?per_page=1", run) is .Some(commit) {
+        let id = try { std.json.Cursor.new(commit).field("sha")?.as_str()? } catch { _ => "" }
+        if is_id(id) { e.head = move id; return .Some(move e) }
+    }
+    // A name that only looks like an id.
+    if colon == b.len() { .Some(move e) } else { .None }
+}
+
+/// The settings of the empty repository in which the diff is made. It only knows where to ask; the
+/// token of a signed-in `gh` opens private ones, and nothing asks for a password.
+pub fn config(p: diffglass.pr.Pr) -> str {
+    "[core]\n\trepositoryformatversion = 1\n\tbare = true\n\taskPass = true\n[extensions]\n\tpartialClone = origin\n[remote \"origin\"]\n\turl = https://github.com/${p.owner}/${p.repo}.git\n\tpromisor = true\n\tpartialclonefilter = blob:none\n[credential \"https://github.com\"]\n\thelper = !gh auth git-credential\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n"
+}
+
+/// The changed files of `git diff --raw -z -M100%`, a renamed one with both of its paths.
+pub fn changed(raw: [u8]) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let at: u64 = 0
+    while at < raw.len() && raw[at] == ':' {
+        let end = std.bytes.find_byte(raw, at, raw.len(), 0)
+        let kind = at
+        for i in at..end { if raw[i] == ' ' { kind = i + 1 } }
+        let two = kind < end && (raw[kind] == 'R' || raw[kind] == 'C')
+        let paths: Vec<str> = []
+        at = end + 1
+        for _i in 0..(if two { 2u64 } else { 1u64 }) {
+            if at >= raw.len() { break }
+            let stop = std.bytes.find_byte(raw, at, raw.len(), 0)
+            paths.push(std.text.from_utf8_lossy(raw[at..stop]))
+            at = stop + 1
+        }
+        if paths.len() > 0 { out.push(move paths) }
+    }
+    out
+}
+
+/// Where each part ends in a list of `n` files.
+pub fn cuts(n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at: u64 = 0
+    while at < n {
+        at = std.num.min(at + (if out.len() < FIRST.len() { FIRST[out.len()] } else { EACH }), n)
+        out.push(at)
+    }
+    out
+}
+
+priv const BASE: str = "refs/diffglass/base"
+priv const HEAD: str = "refs/diffglass/head"
+
+priv fn part_of(dir: str, files: [Vec<str>]) -> Vec<str> {
+    let argv: Vec<str> = []
+    for a in ["git", "--literal-pathspecs", "-C", dir.clone(), "-c", "core.quotePath=true", "diff", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", BASE, HEAD, "--"] { argv.push(a.clone()) }
+    for f in files { for path in f { argv.push(path.clone()) } }
+    argv
+}
+
+struct Job { at: u64, argv: Vec<str> }
+struct Made { at: u64, ran: diffglass.pr.Ran }
+
+priv fn hand(jobs: std.sync.Channel<Job>, made: std.sync.Channel<Made>, kids: std.sync.Mutex<diffglass.arrive.Kids>) needs { std.sys.Process } {
+    loop {
+        let j = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return }
+        let ran = diffglass.arrive.capture(j.argv, diffglass.arrive.WORK, kids)
+        // It asks the network, which may fail once.
+        if !ran.ok { ran = diffglass.arrive.capture(j.argv, diffglass.arrive.WORK, kids) }
+        let _ = made.send(Made { at: j.at, ran: move ran })
+    }
+}
+
+/// The two names of a comparison, when git can ask for them as they are.
+pub fn names(p: diffglass.pr.Pr) -> Option<(str, str)> {
+    let head = p.head()
+    if p.number > 0 || head.len() + 3 >= p.spec.len() { return .None }
+    let base = p.spec[0..p.spec.len() - head.len() - 3].clone()
+    for t in [base.clone(), head.clone()] {
+        if t.contains(":") || (t.len() < 40 && diffglass.pictures.is_blob_id(t)) { return .None }
+    }
+    .Some((move base, move head))
+}
+
+/// Fetches both versions by name while GitHub is still asked where they parted. Returns whether they
+/// are here; `stream` goes on from there.
+pub fn prepare(p: diffglass.pr.Pr, dir: str, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let .Some((base, head)) = names(p) else { return false }
+    fetch(p, base, head, dir, parts, kids) == ""
+}
+
+/// Removes what an app that was killed has left in `tmp`: folders named after a process that is gone.
+pub fn sweep(tmp: str) needs { std.sys.Process, std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(tmp)? } catch { _ => return }
+    for e in entries {
+        let .Some(pid) = owner(e.name) else { continue }
+        let alive = pid <= std.sys.PID_MAX && (try { std.sys.Process.kill(pid, 0)?; true } catch { _ => false })
+        if !alive { let _ = try { std.sys.Fs.remove_tree("$tmp/${e.name}")?; true } catch { _ => false } }
+    }
+}
+
+/// The process a folder was made by: `diffglass-PID`, with more behind another dash.
+pub fn owner(name: str) -> Option<u64> {
+    if !name.starts_with("diffglass-") { return .None }
+    let b: [u8] = name
+    let i: u64 = 10
+    let pid: u64 = 0
+    while i < b.len() && b[i] >= '0' && b[i] <= '9' && i < 28 { pid = pid * 10 + (b[i] - '0').to_u64(); i += 1 }
+    if i == 10 || (i < b.len() && b[i] != '-') { return .None }
+    while i < b.len() { if b[i] == '.' || b[i] == '/' { return .None }; i += 1 }
+    .Some(pid)
+}
+
+/// Sends the diff of `e` on and returns why that did not work, or nothing. `ready` is what `prepare`
+/// said; without it, `dir` must not exist. It is gone afterwards.
+pub fn stream(p: diffglass.pr.Pr, e: Ends, dir: str, ready: bool, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>) -> str needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+    let why = make(p, e, dir, ready, parts, kids)
+    let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+    why
+}
+
+priv fn say(parts: std.sync.Channel<diffglass.arrive.Part>, text: str) { let _ = parts.send(.Say { text: text.clone() }) }
+
+priv fn fetching(dir: str, what: [str]) -> Vec<str> {
+    let argv: Vec<str> = []
+    for a in ["git", "-C", dir.clone(), "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin"] { argv.push(a.clone()) }
+    for a in what { argv.push(a.clone()) }
+    argv
+}
+
+/// Makes the repository and fetches both versions into it. Returns why that did not work, or nothing.
+priv fn fetch(p: diffglass.pr.Pr, base: str, head: str, dir: str, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>) -> str needs { std.sys.Process, std.sys.Fs } {
+    say(parts, "too large for GitHub, asking git what changed")
+    let work = diffglass.arrive.WORK
+    let init = diffglass.arrive.capture(["git", "init", "-q", "--bare", dir.clone()], work, kids)
+    if !init.ok { return "this comparison is too large for GitHub, and it takes git to make it here" }
+    try { std.sys.Fs.write_atomic("$dir/config", std.bytes.of_str(config(p)))? } catch { _ => return "cannot write to $dir" }
+    let got = diffglass.arrive.capture(fetching(dir, ["+$base:$BASE", "+$head:$HEAD"]), work, kids)
+    if got.ok { return "" }
+    let said = diffglass.pr.first_line(got.err)
+    if said != "" { "git: $said" } else { "git could not fetch it" }
+}
+
+priv fn make(p: diffglass.pr.Pr, e: Ends, dir: str, ready: bool, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>) -> str needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+    let work = diffglass.arrive.WORK
+    let here = ready
+    if ready {
+        // Mostly the first name is where they parted, as with two releases.
+        let at = diffglass.arrive.capture(["git", "-C", dir.clone(), "rev-parse", "$BASE^{commit}"], work, kids)
+        here = std.text.from_utf8_lossy(at.out).trim() == e.base || diffglass.arrive.capture(fetching(dir, ["+${e.base}:$BASE"]), work, kids).ok
+    }
+    if !here {
+        let why = fetch(p, e.base, e.head, dir, parts, kids)
+        if why != "" { return why }
+    }
+    let raw = diffglass.arrive.capture(["git", "-C", dir.clone(), "diff", "--raw", "-z", "-M100%", "--no-ext-diff", BASE.clone(), HEAD.clone()], work, kids)
+    if !raw.ok { return "git could not compare the two versions" }
+    let files = changed(raw.out)
+    let ends = cuts(files.len())
+    if ends.len() == 0 { return "" }
+    say(parts, "0 of ${files.len()} files")
+
+    let jobs = std.sync.Channel.new<Job>(0)
+    let made = std.sync.Channel.new<Made>(0)
+    let why = scope {
+        // Four, because they mostly wait for the network.
+        let a = fork { hand(jobs, made, kids) }
+        let b = fork { hand(jobs, made, kids) }
+        let c = fork { hand(jobs, made, kids) }
+        let d = fork { hand(jobs, made, kids) }
+        let why = in_order(dir, files, ends, jobs, made, parts)
+        std.sync.Channel.close(jobs)
+        if why != "" { diffglass.arrive.stop(kids, work) }
+        std.tasks.Task.join_ok(move a)
+        std.tasks.Task.join_ok(move b)
+        std.tasks.Task.join_ok(move c)
+        std.tasks.Task.join_ok(move d)
+        why
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move made)
+    why
+}
+
+/// Hands out the parts and sends them on in their order, whichever is ready first.
+priv fn in_order(dir: str, files: [Vec<str>], ends: [u64], jobs: std.sync.Channel<Job>, made: std.sync.Channel<Made>, parts: std.sync.Channel<diffglass.arrive.Part>) -> str {
+    let ready: Vec<Option<diffglass.pr.Ran>> = []
+    for _e in ends { ready.push(.None) }
+    let (asked, shown): (u64, u64) = (0, 0)
+    while shown < ends.len() {
+        while asked < ends.len() && asked < shown + AHEAD {
+            let from = if asked == 0 { 0u64 } else { ends[asked - 1] }
+            let _ = jobs.send(Job { at: asked, argv: part_of(dir, files[from..ends[asked]]) })
+            asked += 1
+        }
+        let m = try { made.recv()? } catch { std.sync.ChannelClosed {} => return "stopped" }
+        ready[m.at] = .Some(move m.ran)
+        while shown < ends.len() {
+            let .Some(ran) = std.mem.replace(mut ready[shown], .None) else { break }
+            if !ran.ok {
+                let said = diffglass.pr.first_line(ran.err)
+                return if said != "" { "git: $said" } else { "the connection was lost" }
+            }
+            if !diffglass.arrive.send_lines(parts, ran.out) { return "stopped" }
+            say(parts, "${ends[shown]} of ${files.len()} files")
+            shown += 1
+        }
+    }
+    ""
+}

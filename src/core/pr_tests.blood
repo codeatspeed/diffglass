@@ -1,7 +1,5 @@
 namespace diffglass.pr
 
-priv const DIFF: str = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
-
 priv fn pr() -> Pr { Pr { owner: "some-org", repo: "a.repo_1", number: 42 } }
 
 test "links are read in every form people copy" {
@@ -28,9 +26,12 @@ test "commits and comparisons are links too" {
         assert parse_url(t) is .None
     }
     let got = fetch_with(Pr { owner: "a", repo: "b", spec: "0123abc" }, { argv =>
-        if argv[0] == "gh" && argv[argv.len() - 1] == "repos/a/b/commits/0123abc" { Ran { ok: true, out: std.bytes.of_str(DIFF) } } else { Ran {} }
-    })?
-    assert got == DIFF
+        if argv[0] == "gh" && argv[argv.len() - 1] == "repos/a/b/commits/0123abc" { Ran { ok: true, sent: 9 } } else { Ran {} }
+    })
+    assert got == .All
+    // The way people copy a comparison of two releases.
+    let tags = parse_url("https://github.com/torvalds/linux/compare/v6.0...v7.0") ?? pr()
+    assert tags.spec == "v6.0...v7.0" && tags.head() == "v7.0"
 }
 
 test "anything else is not a link" {
@@ -43,36 +44,41 @@ test "anything else is not a link" {
     ] { assert parse_url(t) is .None }
 }
 
-test "gh answers first, and curl is not asked" {
-    let got = fetch_with(pr(), { argv =>
-        if argv[0] == "gh" && argv[3] == "https://github.com/some-org/a.repo_1/pull/42" { Ran { ok: true, out: std.bytes.of_str(DIFF) } }
-        else { Ran { ok: true, out: std.bytes.of_str("diff --wrong") } }
-    })?
-    assert got == DIFF
+test "the public page answers first, and gh is not asked" {
+    let asked: Vec<str> = []
+    let got = fetch_with(pr(), { argv => asked.push(argv[argv.len() - 1].clone()); Ran { ok: true, sent: 9 } })
+    assert got == .All && asked == ["https://github.com/some-org/a.repo_1/pull/42.diff"]
 }
 
-test "the public page stands in for a missing or signed-out gh" {
+test "gh stands in for what is not public" {
     let got = fetch_with(pr(), { argv =>
-        if argv[0] == "curl" && argv[argv.len() - 1] == "https://github.com/some-org/a.repo_1/pull/42.diff" { Ran { ok: true, out: std.bytes.of_str(DIFF) } }
-        else { Ran { err: "not signed in\n" } }
-    })?
-    assert got == DIFF
+        if argv[0] == "gh" && argv[3] == "https://github.com/some-org/a.repo_1/pull/42" { Ran { ok: true, sent: 9 } } else { Ran {} }
+    })
+    assert got == .All
 }
 
-priv fn why(gh_err: str, page: str, page_ok: bool) -> str {
-    try {
-        fetch_with(pr(), { argv =>
-            if argv[0] == "gh" { Ran { err: gh_err.clone() } } else { Ran { ok: page_ok, out: std.bytes.of_str(page) } }
-        })?
-    } catch { Unavailable { why } => why }
+test "a download that breaks off is not started again" {
+    let n: u64 = 0
+    assert fetch_with(pr(), { _ => n += 1; Ran { sent: 5 } }) == .Cut && n == 1
+    // An empty diff is one, too.
+    assert fetch_with(pr(), { _ => Ran { ok: true } }) == .All
+}
+
+priv fn why(gh_err: str, web_page: bool) -> str {
+    match fetch_with(pr(), { argv => if argv[0] == "gh" { Ran { err: gh_err.clone() } } else { Ran { odd: web_page } } }) {
+        .Nothing { why } => why
+        _ => ""
+    }
 }
 
 test "a web page is not a diff, and failures say what to do" {
-    assert why("", "<!DOCTYPE html>", true).starts_with("it is not a pull request")
-    assert why("", "", false).starts_with("it is private or does not exist")
-    let said = why("no such number\nmore", "", false)
-    assert said == "gh: no such number"
-    assert !why("", "<html>", true).contains("gh auth login") && why("", "", false).contains("gh auth login")
+    assert why("", true).starts_with("it is not a pull request")
+    assert why("", false).starts_with("it is private or does not exist")
+    assert why("no such number\nmore", false) == "gh: no such number"
+    // Of a comparison, GitHub shows a page instead when it is too large, and gh cannot do better.
+    let large = fetch_with(Pr { owner: "a", repo: "b", spec: "v1...v2" }, { argv => assert argv[0] == "curl"; Ran { odd: true } })
+    assert large == .Refused
+    assert !why("", true).contains("gh auth login") && why("", false).contains("gh auth login")
 }
 
 test "file contents come from the head and from where the branch left" {

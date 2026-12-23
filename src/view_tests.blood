@@ -8,6 +8,14 @@ test "counts group by thousands" {
     assert count(1_020_300) == "1,020,300"
 }
 
+test "a long reason is cut between words" {
+    let lines = broken("the diff is over 4 GiB", 11)
+    assert lines.len() == 2
+    assert lines[0] == "the diff is"
+    assert lines[1] == "over 4 GiB"
+    assert broken("https://github.com/a/b", 4).len() == 1
+}
+
 test "microseconds read as milliseconds" {
     assert millis(847) == "0.84"
     assert millis(3090) == "3.09"

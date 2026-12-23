@@ -31,14 +31,86 @@ priv fn exists(path: str) -> bool needs { std.sys.Fs } {
 /// A patch that is not there should be told as a missing file and not as an unknown commit.
 priv fn looks_like_file(t: str) -> bool { t.ends_with(".patch") || t.ends_with(".diff") }
 
-/// The text of the diff.
-pub fn read(o: Origin) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, diffglass.input.TooLarge, diffglass.pr.Unavailable } {
-    match o {
-        .Stdin => diffglass.input.read(["-"])? ?? ""
-        .File { path } => diffglass.input.read([path.clone()])? ?? ""
-        .Link { pr } => diffglass.pr.fetch(pr)?
-        .Git { plan } => diffglass.git.read(plan)?
+/// Whether the diff may take a while, so that it is shown as it comes. A file is there at once.
+pub fn Origin.arrives(o: Origin) -> bool { !(o is .File { .. }) }
+
+/// Sends the diff on in parts, and why it ended. `dir` is a folder to work in that does not exist yet and
+/// is gone afterwards.
+pub fn stream(o: Origin, dir: str, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
+    let work = diffglass.arrive.WORK
+    let why = match o {
+        .File { path } => {
+            let text = try { (diffglass.input.read([path.clone()])? ?? "").clone() } catch { _ => "" }
+            if diffglass.arrive.send_lines(parts, text) { "" } else { "stopped" }
+        }
+        .Stdin => from_stdin(parts)
+        .Git { plan } => diffglass.git.read_with(plan, { argv => diffglass.arrive.pipe(argv, work, false, parts, kids) }, { argv => diffglass.arrive.capture(argv, work, kids) })
+        .Link { pr } => from_github(pr, dir, parts, kids)
     }
+    let _ = parts.send(.End { why: move why })
+}
+
+priv fn from_stdin(parts: std.sync.Channel<diffglass.arrive.Part>) -> str needs { std.sys.Stdio } {
+    let held = std.bytes.Bytes.new()
+    loop {
+        let old = held.len()
+        let n = try { std.sys.Stdio.read_in(mut held)? } catch { std.sys.IoError { kind, .. } => return "cannot read stdin: $kind" }
+        if n == 0 { break }
+        let cut = held.len()
+        while cut > old && held.view_of()[cut - 1] != '\n' { cut -= 1 }
+        if cut == old { continue }
+        if !diffglass.arrive.send_lines(parts, held.view_of()[0..cut]) { return "stopped" }
+        held.consume(cut)
+    }
+    let _ = diffglass.arrive.send_lines(parts, held.view_of())
+    ""
+}
+
+/// GitHub is asked for the diff and for its size at once: it takes long to refuse a large one.
+priv fn from_github(pr: diffglass.pr.Pr, dir: str, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>) -> str needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let (got, ready, ends) = scope {
+        let asked = fork { measure(pr, kids) }
+        let got = diffglass.pr.fetch_with(pr, { argv => diffglass.arrive.pipe(argv, diffglass.arrive.DIRECT, true, parts, kids) })
+        if got is .All || got is .Cut { diffglass.arrive.stop(kids, diffglass.arrive.ASKING) }
+        let ready = got is .Refused && diffglass.partial.prepare(pr, dir, parts, kids)
+        (move got, ready, std.tasks.Task.join_ok(move asked))
+    }
+    let why = match move got {
+        .All => return ""
+        .Cut => return "the connection was lost"
+        .Refused => "GitHub makes no diff of this comparison, and does not say what it is between"
+        .Nothing { why } => move why
+    }
+    // It is there, so GitHub only does not make its diff.
+    if move ends is .Some(e) { return diffglass.partial.stream(pr, e, dir, ready, parts, kids) }
+    if ready { let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false } }
+    why
+}
+
+priv fn measure(pr: diffglass.pr.Pr, kids: std.sync.Mutex<diffglass.arrive.Kids>) -> Option<diffglass.partial.Ends> needs { std.sys.Process } {
+    let found = diffglass.partial.ends(pr, { argv => diffglass.arrive.capture(argv, diffglass.arrive.ASKING, kids) })
+    if found is .Some(e) { if e.big { let _ = diffglass.arrive.stop_direct(kids) } }
+    move found
+}
+
+/// The whole text of the diff.
+pub fn read(o: Origin, dir: str, kids: std.sync.Mutex<diffglass.arrive.Kids>) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, diffglass.input.TooLarge, diffglass.pr.Unavailable } {
+    if o is .File { path } { return diffglass.input.read([path.clone()])? ?? "" }
+    let parts = std.sync.Channel.new<diffglass.arrive.Part>(0)
+    kids.with { mut k => k = diffglass.arrive.Kids.new() }
+    stream(o, dir, parts, kids)
+    let all = std.bytes.Bytes.new()
+    let failed = ""
+    for part in parts.into_vec() {
+        match part {
+            .More { text } => all.push_str(text)
+            .Say { .. } => ()
+            .End { why } => failed = why.clone()
+        }
+    }
+    if failed != "" { fail diffglass.pr.Unavailable { why: move failed } }
+    if all.len() > diffglass.parser.MAX_INPUT { fail diffglass.input.TooLarge {} }
+    all.into_str_lossy()
 }
 
 pub fn Origin.again(o: Origin) -> bool { !(o is .Stdin) }

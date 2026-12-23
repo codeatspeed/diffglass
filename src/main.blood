@@ -39,12 +39,51 @@ priv fn show(mut s: diffglass.state.State, mut r: ui.app.Runner<ui.app.Main, dif
     r.invalidate(ui.app.MAIN)
 }
 
+/// Sends on a diff that is shown while it comes.
+priv fn bring(o: diffglass.origin.Origin, tmp: str, dir: str, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    if o is .Link { .. } { diffglass.partial.sweep(tmp) }
+    if o.arrives() { diffglass.origin.stream(o, dir, parts, kids) }
+}
+
+/// How long reading in may take in one frame, so that there is time left to draw it.
+priv const BUDGET_NS: u64 = 6_000_000
+
+/// Reads in what has arrived. Returns whether anything had.
+priv fn take_in(mut s: diffglass.state.State, dir: str, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if !s.loading { return false }
+    let any = false
+    let t0 = std.sys.Clock.now()
+    while s.loading && std.sys.Clock.now() - t0 < BUDGET_NS {
+        let .Ok(part) = parts.try_recv() else { break }
+        any = true
+        match move part {
+            .More { text } => if !s.more(move text) {
+                diffglass.arrive.stop(kids, diffglass.arrive.ALL)
+                s.finish("the diff is over 4 GiB")
+            }
+            .Say { text } => s.progress = move text
+            .End { why } => s.finish(why)
+        }
+    }
+    if !any { return false }
+    s.parse_us += (std.sys.Clock.now() - t0) / 1000
+    recall_marks(mut s, dir)
+    true
+}
+
+/// Gives the files that are here the marks they had last time.
+priv fn recall_marks(mut s: diffglass.state.State, dir: str) needs { std.sys.Fs } {
+    let marks: Vec<diffglass.saved.Entry> = []
+    for name in s.asked() { marks.push(diffglass.saved.Entry { name: name.clone(), text: diffglass.store.read(dir, name) }) }
+    if marks.len() > 0 { s.recall(marks) }
+}
+
 /// Reads the diff again whenever it is asked to, off the window's thread.
-priv fn read_again(asks: std.sync.Channel<bool>, fresh: std.sync.Channel<Option<str>>, o: diffglass.origin.Origin) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+priv fn read_again(asks: std.sync.Channel<bool>, fresh: std.sync.Channel<Option<str>>, o: diffglass.origin.Origin, dir: str, kids: std.sync.Mutex<diffglass.arrive.Kids>) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
     loop {
         let _ = try { asks.recv()? } catch { std.sync.ChannelClosed {} => return }
         // A failure keeps what is on screen; the next try may work.
-        let text = try { Option<str>.Some(diffglass.origin.read(o)?) } catch { _ => Option<str>.None }
+        let text = try { Option<str>.Some(diffglass.origin.read(o, dir, kids)?) } catch { _ => Option<str>.None }
         let _ = fresh.send(move text)
     }
 }
@@ -65,7 +104,10 @@ priv fn run_errands(errands: std.sync.Channel<diffglass.loader.Errand>, back: st
     }
 }
 
-/// Returns the exit status: 1 when macOS would not open a window.
+/// A diff that takes no longer is there when the window opens.
+priv const PATIENCE_NS: u64 = 150_000_000
+
+/// Returns the exit status: 1 when macOS would not open a window, or there was no diff to show.
 priv fn mac_window(mut s: diffglass.state.State, dir: str, tmp: str, from: diffglass.loader.Source, o: diffglass.origin.Origin, watch: bool) -> u8 needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let jobs = std.sync.Channel.new<diffglass.loader.Job>(0)
     let done = std.sync.Channel.new<diffglass.loader.Done>(0)
@@ -76,15 +118,28 @@ priv fn mac_window(mut s: diffglass.state.State, dir: str, tmp: str, from: diffg
     let told = std.sync.Channel.new<diffglass.loader.Answer>(0)
     let errands = std.sync.Channel.new<diffglass.loader.Errand>(0)
     let back = std.sync.Channel.new<diffglass.loader.Back>(0)
+    let parts = std.sync.Channel.new<diffglass.arrive.Part>(0)
+    let kids = std.sync.Mutex.new<diffglass.arrive.Kids>(diffglass.arrive.Kids.new())
+    let kids_again = std.sync.Mutex.new<diffglass.arrive.Kids>(diffglass.arrive.Kids.new())
+    let work_dir = "$tmp/diffglass-${std.sys.Process.pid()}"
+    let dir_again = "$work_dir-again"
     let failed = scope {
         // Most diffs have no images, so these mostly sleep.
         let a = fork { work(jobs, done, from, base) }
         let b = fork { work(jobs, done, from, base) }
         let c = fork { work(jobs, done, from, base) }
-        let d = fork { read_again(asks, fresh, o) }
+        let d = fork { read_again(asks, fresh, o, dir_again, kids_again) }
         let e = fork { read_files(asked, told, from, base) }
         let f = fork { run_errands(errands, back, from, tmp) }
-        let (failed, reading) = window_loop(mut s, dir, jobs, done, asks, fresh, asked, told, errands, back, watch)
+        let g = fork { bring(o, tmp, work_dir, parts, kids) }
+        // GitHub never answers that soon, and the window can say what it waits for.
+        let until = std.sys.Clock.now() + (if o is .Link { .. } { 0u64 } else { PATIENCE_NS })
+        while s.loading && std.sys.Clock.now() < until {
+            if !take_in(mut s, dir, parts, kids) { std.sys.Clock.sleep(std.time.millis(1)) }
+        }
+        let hopeless = nothing_came(s, o)
+        if hopeless { cannot_open(o, s.note) }
+        let (failed, reading) = if hopeless { (true, false) } else { window_loop(mut s, dir, jobs, done, asks, fresh, asked, told, errands, back, parts, kids, o, watch) }
         // Something being posted still goes out; a download under way must not hold the program open.
         while s.posting {
             match try { Option<diffglass.loader.Back>.Some(back.recv()?) } catch { _ => .None } {
@@ -94,7 +149,14 @@ priv fn mac_window(mut s: diffglass.state.State, dir: str, tmp: str, from: diffg
             }
         }
         for e in s.outbox { let _ = diffglass.store.save(dir, e) }
-        if reading || s.remarks_load == .Loading || s.pictures_pending() || s.asks_pending() { std.sys.Process.exit(if failed { 1 } else { 0 }) }
+        // Closed before it was all here: nothing that runs for it may stay behind.
+        if s.loading { diffglass.arrive.stop(kids, diffglass.arrive.ALL) }
+        if reading { diffglass.arrive.stop(kids_again, diffglass.arrive.ALL) }
+        std.sync.Channel.close(parts)
+        // Standard input may never end, and nothing is left to do for it.
+        if s.loading && o is .Stdin { std.sys.Process.exit(0) }
+        std.tasks.Task.join_ok(move g)
+        if s.remarks_load == .Loading || s.pictures_pending() || s.asks_pending() { std.sys.Process.exit(if failed { 1 } else { 0 }) }
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(asks)
         std.sync.Channel.close(asked)
@@ -115,12 +177,15 @@ priv fn mac_window(mut s: diffglass.state.State, dir: str, tmp: str, from: diffg
     std.sync.Channel.release(move told)
     std.sync.Channel.release(move errands)
     std.sync.Channel.release(move back)
+    std.sync.Channel.release(move parts)
+    let _ = std.sync.Mutex.into_inner(move kids)
+    let _ = std.sync.Mutex.into_inner(move kids_again)
     let _ = std.sync.Mutex.into_inner(move base)
     if failed { 1 } else { 0 }
 }
 
 /// Whether the window failed to open, and whether the diff was being read again when it closed.
-priv fn window_loop(mut s: diffglass.state.State, dir: str, jobs: std.sync.Channel<diffglass.loader.Job>, done: std.sync.Channel<diffglass.loader.Done>, asks: std.sync.Channel<bool>, fresh: std.sync.Channel<Option<str>>, asked: std.sync.Channel<diffglass.loader.Ask>, told: std.sync.Channel<diffglass.loader.Answer>, errands: std.sync.Channel<diffglass.loader.Errand>, back: std.sync.Channel<diffglass.loader.Back>, watch: bool) -> (bool, bool) needs { ui.WindowHost, std.sys.Fs } {
+priv fn window_loop(mut s: diffglass.state.State, dir: str, jobs: std.sync.Channel<diffglass.loader.Job>, done: std.sync.Channel<diffglass.loader.Done>, asks: std.sync.Channel<bool>, fresh: std.sync.Channel<Option<str>>, asked: std.sync.Channel<diffglass.loader.Ask>, told: std.sync.Channel<diffglass.loader.Answer>, errands: std.sync.Channel<diffglass.loader.Errand>, back: std.sync.Channel<diffglass.loader.Back>, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>, o: diffglass.origin.Origin, watch: bool) -> (bool, bool) needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let reading = false
     let r = ui.app.Runner.open<ui.app.Main, diffglass.state.Msg>()
     defer { r.close() }
@@ -131,12 +196,17 @@ priv fn window_loop(mut s: diffglass.state.State, dir: str, jobs: std.sync.Chann
             sh.on_change { i => .Resize { w: i.w, h: i.h } }
             // Paced by the display: presenting blocks until a Metal drawable is free.
             if watch { sh.every("watch", std.time.millis(1000), .Reload) }
-            if s.moving() { sh.frame() } else if reading || s.posting || s.remarks_load == .Loading || s.pictures_pending() || s.asks_pending() { sh.every("pictures", std.time.millis(30), .PictureWait) }
+            if s.moving() { sh.frame() } else if s.loading { sh.every("parts", std.time.millis(16), .PictureWait) } else if reading || s.posting || s.remarks_load == .Loading || s.pictures_pending() || s.asks_pending() { sh.every("pictures", std.time.millis(30), .PictureWait) }
         },
         { _, s, mut v => if s.cell_w == 0.0 { cell = diffglass.view.cell_width(mut v) }; diffglass.view.draw(s, mut v) },
         { mut s, move m, mut c => diffglass.state.on(mut s, move m, mut c) },
     ) {
         if r.open_error_count() > 0 { break }
+        if take_in(mut s, dir, parts, kids) {
+            r.invalidate(ui.app.MAIN)
+            // The terminal should know as well.
+            if nothing_came(s, o) { cannot_open(o, s.note) }
+        }
         // Before what it may lead to: notes to save, and comments to read again.
         while back.try_recv() is .Ok(b) {
             match move b {
@@ -206,7 +276,16 @@ priv fn window_loop(mut s: diffglass.state.State, dir: str, jobs: std.sync.Chann
             r.invalidate(ui.app.MAIN)
         }
     }
-    (r.open_error_count() > 0, reading)
+    (r.open_error_count() > 0 || nothing_came(s, o), reading)
+}
+
+/// Whether there is no diff because it could not be read.
+priv fn nothing_came(s: diffglass.state.State, o: diffglass.origin.Origin) -> bool {
+    o.arrives() && !s.loading && !s.has_doc() && s.note != "" && s.note != s.empty
+}
+
+priv fn cannot_open(o: diffglass.origin.Origin, why: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("diffglass: cannot open ${name_of(o)}: $why")
 }
 
 priv fn name_of(o: diffglass.origin.Origin) -> str {
@@ -270,34 +349,31 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     s.title = title_of(o)
     s.on_github = if o is .Link { pr } { pr.number > 0 } else { false }
     if o is .Git { .. } { s.empty = "No changes." }
-    if o is .Link { pr } { std.sys.Stdio.eprintln("diffglass: fetching ${pr.name()}") }
-    try {
-        let input = diffglass.origin.read(o)?
-        // Asking git costs a few milliseconds, so ask only for a diff that can use the answer.
-        if from is .Nowhere && (input.contains("\nBinary files ") || input.contains(".svg")) { from = diffglass.loader.work_tree() }
-        s.fetchable = !(from is .Nowhere)
-        let t0 = std.sys.Clock.now()
-        s.load(move input)
-        s.parse_us = (std.sys.Clock.now() - t0) / 1000
-        let marks: Vec<diffglass.saved.Entry> = []
-        for name in s.asked() { marks.push(diffglass.saved.Entry { name: name.clone(), text: diffglass.store.read(dir, name) }) }
-        s.recall(marks)
-    } catch {
-        std.sys.IoError { kind, path } => {
-            std.sys.Stdio.eprintln("diffglass: cannot read ${if path == "" { "stdin" } else { path }}: $kind")
-            return 1
-        }
-        diffglass.pr.Unavailable { why } => {
-            // Started by itself outside a repository, it opens empty and says what it can do.
-            if what.len() > 0 {
-                std.sys.Stdio.eprintln("diffglass: cannot open ${name_of(o)}: $why")
+    if o is .File { path } {
+        try {
+            let input = diffglass.input.read([path.clone()])? ?? ""
+            // Asking git costs a few milliseconds, so ask only for a diff that can use the answer.
+            if input.contains("\nBinary files ") || input.contains(".svg") { from = diffglass.loader.work_tree() }
+            s.fetchable = !(from is .Nowhere)
+            let t0 = std.sys.Clock.now()
+            s.load(move input)
+            s.parse_us = (std.sys.Clock.now() - t0) / 1000
+            recall_marks(mut s, dir)
+        } catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("diffglass: cannot read ${if path == "" { "stdin" } else { path }}: $kind")
+                return 1
+            }
+            diffglass.input.TooLarge {} => {
+                std.sys.Stdio.eprintln("diffglass: the diff is over 4 GiB")
                 return 1
             }
         }
-        diffglass.input.TooLarge {} => {
-            std.sys.Stdio.eprintln("diffglass: the diff is over 4 GiB")
-            return 1
-        }
+    } else {
+        if from is .Nowhere { from = diffglass.loader.work_tree() }
+        s.fetchable = !(from is .Nowhere)
+        // Started by itself outside a repository, it opens empty and says what it can do.
+        if what.len() > 0 || !(o is .Git { .. }) || !(from is .Nowhere) { s.begin() }
     }
     provide { ui.WindowHost, std.tasks.PoolTasks } { mac_window(mut s, dir, tmp, from, o, watch) }
 }

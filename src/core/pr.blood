@@ -1,5 +1,6 @@
-/// GitHub pull requests, commits and comparisons as input. `gh` goes first, because it can read whatever its user can; the
-/// public `.diff` page through `curl` is the fallback for machines without a signed-in `gh`.
+/// GitHub pull requests, commits and comparisons as input. The public `.diff` page through `curl` goes
+/// first: it starts sooner and has larger diffs. `gh` can read whatever its user can, so it is asked for
+/// the rest; `diffglass.partial` makes what GitHub does not.
 namespace diffglass.pr
 
 /// Every field is checked by `parse_url`, so none can be read as an option or another path.
@@ -15,7 +16,15 @@ pub struct Pr {
 
 /// What a command left behind. `ok` means it exited with 0 inside its limits,
 /// `differs` that it exited with 1, as `git diff --no-index` does when there is something to show.
-pub struct Ran { pub ok: bool = false, pub differs: bool = false, pub out: Vec<u8> = [], pub err: str = "" }
+pub struct Ran {
+    pub ok: bool = false
+    pub differs: bool = false
+    pub out: Vec<u8> = []
+    pub err: str = ""
+    /// Bytes that were passed on instead of kept in `out`, and whether they were not a diff.
+    pub sent: u64 = 0
+    pub odd: bool = false
+}
 
 /// Why no diff came back, as one sentence for the terminal.
 @derive(Eq, Show)
@@ -113,28 +122,42 @@ pub fn Pr.url(p: Pr) -> str {
 }
 pub fn Pr.name(p: Pr) -> str { "${p.owner}/${p.repo}${if p.number > 0 { "#${p.number}" } else { "@${p.spec}" }}" }
 
-/// GitHub answers a number that is an issue with a web page and status 200, so look at the bytes.
-priv fn is_diff(b: [u8]) -> bool { b.len() == 0 || std.bytes.starts_with(b, "diff --") }
-
 pub fn first_line(t: str) -> str {
     let s = t.trim()
     let end = std.bytes.find_byte(s, 0, s.len(), '\n')
     s[0..end].clone()
 }
 
-/// Tries each source in turn; `run` gets a program and its arguments and never a shell line.
-pub fn fetch_with(p: Pr, run: |[str]| -> Ran) -> str fails { Unavailable } {
-    let gh = if p.number > 0 { run(["gh", "pr", "diff", p.url(), "--color", "never"]) }
-        else { run(["gh", "api", "-H", "Accept: application/vnd.github.diff", p.path()]) }
-    if gh.ok && is_diff(gh.out) { return std.text.from_utf8_lossy(gh.out) }
-    let web = run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "60", "${p.url()}.diff"])
-    if web.ok && is_diff(web.out) { return std.text.from_utf8_lossy(web.out) }
+/// How a download ended.
+@derive(Eq, Show)
+pub enum Got {
+    All
+    /// Nothing came, and why.
+    Nothing { why: str }
+    /// GitHub has the comparison, but makes no diff of it.
+    Refused
+    /// It broke off.
+    Cut
+}
+
+/// Tries each source in turn. `pipe` gets a program and its arguments, never a shell line, and passes
+/// its output on when it is a diff. GitHub answers a number that is an issue with a web page, and a
+/// comparison that is too large as well.
+pub fn fetch_with(p: Pr, pipe: |[str]| -> Ran) -> Got {
+    let web = pipe(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "20", "--speed-limit", "1", "--speed-time", "60", "${p.url()}.diff"])
+    if web.sent > 0 { return if web.ok { .All } else { .Cut } }
+    if web.ok && !web.odd { return .All }
+    // What does not exist, or is private, is an error and not a page.
+    if web.odd && p.what() == "comparison" { return .Refused }
+    let gh = if p.number > 0 { pipe(["gh", "pr", "diff", p.url(), "--color", "never"]) }
+        else { pipe(["gh", "api", "-H", "Accept: application/vnd.github.diff", p.path()]) }
+    if gh.sent > 0 { return if gh.ok { .All } else { .Cut } }
+    if gh.ok && !gh.odd { return .All }
     let said = first_line(gh.err)
     // `gh` words its own failures, a missing sign-in included, better than a guess would.
-    let why = if said != "" { "gh: $said" }
-        else if web.ok { "it is not a ${p.what()}" }
-        else { "it is private or does not exist, or the network is down. Private ones need the GitHub CLI: gh auth login" }
-    fail Unavailable { why: move why }
+    .Nothing { why: if said != "" { "gh: $said" }
+        else if web.odd { "it is not a ${p.what()}" }
+        else { "it is private or does not exist, or the network is down. Private ones need the GitHub CLI: gh auth login" } }
 }
 
 /// The name GitHub gives the commit `p` ends at, forks included.
@@ -201,7 +224,8 @@ pub fn Pr.post(p: Pr, what: str, file: str, run: |[str]| -> Ran) -> str {
     if said != "" { said } else { "Posting needs the GitHub CLI: gh auth login" }
 }
 
-priv fn Pr.ask(p: Pr, what: str, run: |[str]| -> Ran) -> Option<Vec<u8>> {
+/// The answer of GitHub's API about `what` in the repository of `p`.
+pub fn Pr.ask(p: Pr, what: str, run: |[str]| -> Ran) -> Option<Vec<u8>> {
     let api = "repos/${p.owner}/${p.repo}/$what"
     let gh = run(["gh", "api", api.clone()])
     if gh.ok { return .Some(move gh.out) }
@@ -231,11 +255,6 @@ pub fn encode_path(path: str) -> str {
         out.push_byte(hex[(c & 15).to_u64()])
     }
     std.text.from_utf8_lossy(out.view_of())
-}
-
-/// The unified diff of `p`. Bytes that are not UTF-8 become replacement characters.
-pub fn fetch(p: Pr) -> str needs { std.sys.Process } fails { Unavailable } {
-    fetch_with(p, { argv => run_command(argv) })?
 }
 
 pub fn run_command(argv: [str]) -> Ran needs { std.sys.Process } {

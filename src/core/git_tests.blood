@@ -28,14 +28,22 @@ test "options of git's own are not passed on" {
 
 test "new files are added to the changes, and a failure is told" {
     let .Some(p) = plan([], { _ => false }) else { assert false; return }
-    let got = read_with(p, { argv =>
-        let last = argv[argv.len() - 1]
-        if last == "-z" { diffglass.pr.Ran { ok: true, out: [110u8, 0, 109, 0] } }
-        else if last == "--show-toplevel" { diffglass.pr.Ran { ok: true, out: std.bytes.of_str("/r\n") } }
-        else if last == "n" || last == "m" { diffglass.pr.Ran { differs: true, out: std.bytes.of_str("+$last\n") } }
-        else { diffglass.pr.Ran { ok: true, out: std.bytes.of_str("diff\n") } }
-    })?
-    assert got == "diff\n+n\n+m\n"
-    let why = try { read_with(p, { _ => diffglass.pr.Ran { err: "fatal: not a git repository\nmore" } })? } catch { diffglass.pr.Unavailable { why } => why }
+    let shown: Vec<str> = []
+    let failed = read_with(p, { argv => shown.push(argv[argv.len() - 1].clone()); diffglass.pr.Ran { differs: true, sent: 1 } }, { argv =>
+        if argv[argv.len() - 1] == "-z" { diffglass.pr.Ran { ok: true, out: [110u8, 0, 109, 0] } }
+        else { diffglass.pr.Ran { ok: true, out: std.bytes.of_str("/r\n") } }
+    })
+    assert failed == "" && shown.len() == 3 && shown[1] == "n" && shown[2] == "m"
+    let why = read_with(p, { _ => diffglass.pr.Ran { err: "fatal: not a git repository\nmore" } }, { _ => diffglass.pr.Ran {} })
     assert why == "fatal: not a git repository"
+}
+
+test "before the first commit everything is new" {
+    let .Some(p) = plan([], { _ => false }) else { assert false; return }
+    let asked: Vec<str> = []
+    let failed = read_with(p, { argv =>
+        asked.push(argv[4].clone())
+        if argv[4] == "HEAD" { diffglass.pr.Ran { err: "fatal: ambiguous argument 'HEAD'" } } else { diffglass.pr.Ran { ok: true, sent: 9 } }
+    }, { _ => diffglass.pr.Ran {} })
+    assert failed == "" && asked.len() == 2 && asked[1] == EMPTY_TREE
 }

@@ -1,0 +1,149 @@
+/// Diffs that are read while they are shown: programs whose output goes on as it comes, in whole lines.
+/// `Kids` knows the programs that run, so that a closing window can stop them.
+namespace diffglass.arrive
+
+pub enum Part {
+    /// The next part of the diff, up to the end of a line.
+    More { text: str }
+    /// How far it is.
+    Say { text: str }
+    /// That was all, or why there is no more.
+    End { why: str }
+}
+
+/// What a program is for. Each kind can be stopped by itself.
+pub const WORK: u32 = 1
+/// The diff straight from GitHub.
+pub const DIRECT: u32 = 2
+/// Questions about it.
+pub const ASKING: u32 = 4
+pub const ALL: u32 = 7
+
+@derive(Copy)
+struct Kid { pid: u32, kind: u32 }
+
+pub struct Kids {
+    priv kids: Vec<Kid> = []
+    /// Kinds that must not start any more.
+    priv off: u32 = 0
+    /// Part of the diff is out, so what sends it must go on.
+    priv sent: bool = false
+}
+
+pub fn Kids.new() -> Kids { Kids {} }
+
+/// Ends the programs of these kinds, and keeps new ones from starting.
+pub fn stop(kids: std.sync.Mutex<Kids>, kinds: u32) needs { std.sys.Process } {
+    let pids: Vec<u32> = []
+    kids.with { mut k =>
+        k.off = k.off | kinds
+        for x in k.kids { if x.kind & kinds != 0 { pids.push(x.pid) } }
+    }
+    for pid in pids { let _ = try { std.sys.Process.kill(pid.to_u64(), 15)?; true } catch { _ => false } }
+}
+
+/// `stop(DIRECT)`, unless the diff is coming in already. Returns whether it stopped.
+pub fn stop_direct(kids: std.sync.Mutex<Kids>) -> bool needs { std.sys.Process } {
+    let sent = kids.with { mut k => if !k.sent { k.off = k.off | DIRECT }; k.sent }
+    if !sent { stop(kids, DIRECT) }
+    !sent
+}
+
+pub fn stopped(kids: std.sync.Mutex<Kids>, kind: u32) -> bool { kids.with { mut k => k.off & kind != 0 } }
+
+/// Bytes sent as one part. Reading one in takes a fraction of a frame.
+priv const MOST: u64 = 262_144
+/// A program that says nothing for this long is given up.
+priv const SILENCE_NS: u64 = 120_000_000_000
+
+/// Sends whole lines on, as text. Returns false when nobody listens any more.
+pub fn send_lines(parts: std.sync.Channel<Part>, bytes: [u8]) -> bool {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = bytes.len()
+        if end - at > MOST { end = std.num.min(std.bytes.find_byte(bytes, at + MOST, bytes.len(), '\n') + 1, bytes.len()) }
+        if !(parts.send(.More { text: std.text.from_utf8_lossy(bytes[at..end]) }) is .Ok(_)) { return false }
+        at = end
+    }
+    true
+}
+
+priv fn start(argv: [str], kind: u32, kids: std.sync.Mutex<Kids>) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    if stopped(kids, kind) { return .None }
+    let cmd = std.sys.command(argv[0].clone())
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i].clone()) }
+    let c = try {
+        std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true })?
+    } catch { std.sys.IoError { .. } => return .None }
+    let pid = c.pid()
+    kids.with { mut k => k.kids.push(Kid { pid, kind }) }
+    .Some(move c)
+}
+
+/// Waits for the end of a program that has closed its output.
+priv fn end(move c: std.sys.IoChild, kids: std.sync.Mutex<Kids>, whole: bool, sent: u64, odd: bool, move out: Vec<u8>) -> diffglass.pr.Ran needs { std.sys.Process } {
+    let pid = c.pid()
+    let said = std.bytes.Bytes.new()
+    let status = if whole {
+        while said.len() < 65536 && (try { c.read_stderr_some(mut said)? } catch { _ => 0u64 }) > 0 {}
+        try { c.close_exit()? } catch { _ => std.sys.Exit.Unknown }
+    } else {
+        c.abort()
+        std.sys.Exit.Unknown
+    }
+    kids.with { mut k =>
+        for i in 0..k.kids.len() { if k.kids[i].pid == pid { k.kids[i].kind = 0 } }
+    }
+    diffglass.pr.Ran {
+        ok: status == std.sys.Exit.Code { code: 0 }, differs: status == std.sys.Exit.Code { code: 1 }
+        out: move out, err: std.text.from_utf8_lossy(said.view_of()), sent, odd
+    }
+}
+
+/// Runs a program and keeps its output.
+pub fn capture(argv: [str], kind: u32, kids: std.sync.Mutex<Kids>) -> diffglass.pr.Ran needs { std.sys.Process } {
+    let .Some(c) = start(argv, kind, kids) else { return diffglass.pr.Ran {} }
+    let out = std.bytes.Bytes.new()
+    let whole = true
+    loop {
+        let n = try { c.read_stdout_within(mut out, SILENCE_NS)? } catch { _ => { whole = false; 0u64 } }
+        if n == 0 { break }
+    }
+    end(move c, kids, whole, 0, false, out.into_vec())
+}
+
+/// Runs a program and sends its output on, cut after whole lines. With `check`, output that does not
+/// start like a diff is dropped, and the program with it.
+pub fn pipe(argv: [str], kind: u32, check: bool, parts: std.sync.Channel<Part>, kids: std.sync.Mutex<Kids>) -> diffglass.pr.Ran needs { std.sys.Process } {
+    let .Some(c) = start(argv, kind, kids) else { return diffglass.pr.Ran {} }
+    let held = std.bytes.Bytes.new()
+    let (whole, odd) = (true, false)
+    let sent: u64 = 0
+    loop {
+        let old = held.len()
+        let n = try { c.read_stdout_within(mut held, SILENCE_NS)? } catch { _ => { whole = false; 0u64 } }
+        if n == 0 { break }
+        if sent == 0 && check {
+            if held.len() < 7 { continue }
+            if !std.bytes.starts_with(held.view_of(), "diff --") { odd = true; break }
+        }
+        let cut = held.len()
+        while cut > old && held.view_of()[cut - 1] != '\n' { cut -= 1 }
+        if cut == old { continue }
+        if sent == 0 {
+            // From here on nothing else may answer instead.
+            let late = kids.with { mut k => if k.off & kind == 0 { k.sent = true }; k.off & kind != 0 }
+            if late { whole = false; break }
+        }
+        if !send_lines(parts, held.view_of()[0..cut]) { whole = false; break }
+        sent += cut
+        held.consume(cut)
+    }
+    // Fewer bytes than it takes to tell are no diff either.
+    if check && sent == 0 && held.len() > 0 { odd = true }
+    if whole && !odd && held.len() > 0 {
+        let _ = send_lines(parts, held.view_of())
+        sent += held.len()
+    }
+    end(move c, kids, whole && !odd, sent, odd, [])
+}

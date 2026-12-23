@@ -424,6 +424,12 @@ priv fn tool(k: Skin, mut v: ui.View<diffglass.state.Msg>, bg: u32, on: bool) ->
     })
 }
 
+/// How far a diff that is still arriving is, or why it is not all here.
+pub fn arriving(s: diffglass.state.State) -> str {
+    if s.loading { return if s.progress != "" { "Loading, ${s.progress}" } else { "Loading, ${size(s.doc.text.len())}" } }
+    if s.note != "" { "Not all here: ${s.note}" } else { "" }
+}
+
 priv fn top_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let k = skin(s.light())
     let h = diffglass.state.TOP_H
@@ -433,7 +439,12 @@ priv fn top_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
         rect(mut v, 0.0, h - 1.0, s.vw, 1.0, ink(k.line), 0.0)
         v.stack("title", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let x = diffglass.state.title_x(s.os) + 26.0
-            let room = s.vw - tools - x - 12.0
+            let state = arriving(s)
+            let said: f32 = if state == "" { 0.0 } else { std.num.min(340.0, (s.vw - tools - x) / 2.0) }
+            let room = s.vw - tools - x - 12.0 - said
+            if state != "" {
+                text(mut v, fitted(state, said - 12.0, 6.6), s.vw - tools - said, 0.0, said - 12.0, h - 1.0, if s.loading { k.muted } else { k.amber }, ui.Font.aligned(12.0, ui.FACE_REGULAR, .Right))
+            }
             text(mut v, fitted(if s.title == "" { "Diffglass" } else { s.title }, room, 7.0), x, 0.0, room, h - 1.0, k.text, sans(13.0, ui.FACE_MEDIUM))
         }
         let btn = tool(k, mut v, k.panel, false)
@@ -1344,6 +1355,21 @@ priv fn hit_line(mut v: ui.View<diffglass.state.Msg>, s: diffglass.state.State, 
     text(mut v, "+${f.added_count} -${f.removed_count}", w - 100.0, y, 90.0, h, k.faint, mono_right(11.0))
 }
 
+/// As many letters as surely fit on a line of the welcome card.
+priv const NOTE_LETTERS: u64 = 56
+
+/// `t` in lines of at most `most` bytes, cut between words.
+pub fn broken(t: str, most: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    for word in t.split(" ") {
+        if line != "" && line.len() + 1 + word.len() > most { lines.push(std.mem.replace(mut line, "")) }
+        line = if line == "" { word.clone() } else { "$line $word" }
+    }
+    if line != "" { lines.push(move line) }
+    lines
+}
+
 priv fn welcome(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let k = skin(s.light())
     let title = v.style(ui.Style { color: .Some(ink(k.text)), font: ui.Font.aligned(22.0, ui.FACE_SEMIBOLD, .Center) })
@@ -1355,7 +1381,11 @@ priv fn welcome(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     })
     v.col("welcome", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
         v.col("card", ui.Box { w: .Fixed { pt: 460.0 }, h: .Hug, gap: 14.0, style: card }) { mut v =>
-            match s.os {
+            if s.loading {
+                v.text_box("title", "Loading", .Fill, .Fixed { pt: 30.0 }, title)
+                v.text_box("what", s.title, .Fill, .Fixed { pt: 20.0 }, code)
+                v.text_box("progress", if s.progress != "" { s.progress } else { "The first files show as soon as they are here." }, .Fill, .Fixed { pt: 20.0 }, body)
+            } else { match s.os {
                 .Web => {
                     v.text_box("title", "Drop a .patch file here", .Fill, .Fixed { pt: 30.0 }, title)
                     v.text_box("body", "It stays in this tab. Nothing is uploaded.", .Fill, .Fixed { pt: 20.0 }, body)
@@ -1366,7 +1396,10 @@ priv fn welcome(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
                     })
                     v.button_box("stress", "Load 50k-Line Stress Test", .Fill, .Fixed { pt: 40.0 }, btn, .LoadStress)
                 }
-                .Mac => {
+                .Mac => if s.note != "" && s.note != s.empty {
+                    v.text_box("title", "Cannot open this", .Fill, .Fixed { pt: 30.0 }, title)
+                    v.text_box("what", s.title, .Fill, .Fixed { pt: 20.0 }, code)
+                } else {
                     v.text_box("title", "Nothing to review", .Fill, .Fixed { pt: 30.0 }, title)
                     v.text_box("body", "Run it in a git repository, or tell it what to show:", .Fill, .Fixed { pt: 20.0 }, body)
                     v.text_box("pipe", "git diff | diffglass", .Fill, .Fixed { pt: 20.0 }, code)
@@ -1374,8 +1407,13 @@ priv fn welcome(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
                     v.text_box("file", "diffglass change.patch", .Fill, .Fixed { pt: 20.0 }, code)
                     v.text_box("link", "diffglass https://github.com/OWNER/REPO/pull/N", .Fill, .Fixed { pt: 20.0 }, code)
                 }
+            } }
+            if s.note != "" {
+                v.col("note", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style {}) }) { mut v =>
+                    let lines = broken(s.note, NOTE_LETTERS)
+                    for i in 0..lines.len() { v.text_box("note$i", lines[i], .Fill, .Fixed { pt: 20.0 }, warn) }
+                }
             }
-            if s.note != "" { v.text_box("note", s.note, .Fill, .Fixed { pt: 20.0 }, warn) }
         }
     }
 }

@@ -51,40 +51,33 @@ pub fn plan(args: [str], is_file: |str| -> bool) -> Option<Plan> {
     .Some(Plan { argv: move argv, what: move what })
 }
 
-/// Runs `p`. `run` gets a program and its arguments and never a shell line.
-pub fn read_with(p: Plan, run: |[str]| -> diffglass.pr.Ran) -> str fails { diffglass.pr.Unavailable } {
-    let r = run(p.argv)
-    if !r.ok && !r.differs && p.untracked && r.err.contains("HEAD") {
+/// Runs `p`. Both closures get a program and its arguments and never a shell line; `pipe` passes the
+/// output on, `run` returns it. Returns why there is no diff, or nothing.
+pub fn read_with(p: Plan, pipe: |[str]| -> diffglass.pr.Ran, run: |[str]| -> diffglass.pr.Ran) -> str {
+    let r = pipe(p.argv)
+    if !r.ok && !r.differs && r.sent == 0 && p.untracked && r.err.contains("HEAD") {
         let argv: Vec<str> = []
         for a in p.argv { argv.push(if a == "HEAD" { EMPTY_TREE.clone() } else { a.clone() }) }
-        r = run(argv)
+        r = pipe(argv)
     }
     if !r.ok && !r.differs {
         let said = diffglass.pr.first_line(r.err)
-        fail diffglass.pr.Unavailable { why: if said == "" { "git did not answer" } else { move said } }
+        return if said == "" { "git did not answer" } else { move said }
     }
-    let out = std.bytes.Bytes.new()
-    out.push_bytes(r.out)
-    if p.untracked {
-        let top = run(["git", "rev-parse", "--show-toplevel"])
-        let root = std.text.from_utf8_lossy(top.out).trim().clone()
-        let list = run(["git", "-C", root.clone(), "ls-files", "--others", "--exclude-standard", "-z"])
-        let b: [u8] = list.out
-        let (at, n): (u64, u64) = (0, 0)
-        while list.ok && at < b.len() && n < MOST_NEW {
-            let end = std.bytes.find_byte(b, at, b.len(), 0)
-            let argv = git(["-C", root.clone(), "diff", "--no-index"])
-            for a in ["--", "/dev/null"] { argv.push(a.clone()) }
-            argv.push(std.text.from_utf8_lossy(b[at..end]))
-            let one = run(argv)
-            if one.ok || one.differs { out.push_bytes(one.out) }
-            at = end + 1
-            n += 1
-        }
+    if !p.untracked { return "" }
+    let top = run(["git", "rev-parse", "--show-toplevel"])
+    let root = std.text.from_utf8_lossy(top.out).trim().clone()
+    let list = run(["git", "-C", root.clone(), "ls-files", "--others", "--exclude-standard", "-z"])
+    let b: [u8] = list.out
+    let (at, n): (u64, u64) = (0, 0)
+    while list.ok && at < b.len() && n < MOST_NEW {
+        let end = std.bytes.find_byte(b, at, b.len(), 0)
+        let argv = git(["-C", root.clone(), "diff", "--no-index"])
+        for a in ["--", "/dev/null"] { argv.push(a.clone()) }
+        argv.push(std.text.from_utf8_lossy(b[at..end]))
+        let _ = pipe(argv)
+        at = end + 1
+        n += 1
     }
-    std.text.from_utf8_lossy(out.view_of())
-}
-
-pub fn read(p: Plan) -> str needs { std.sys.Process } fails { diffglass.pr.Unavailable } {
-    read_with(p, { argv => diffglass.pr.run_command(argv) })?
+    ""
 }

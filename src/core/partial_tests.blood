@@ -1,0 +1,65 @@
+namespace diffglass.partial
+
+priv const A: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv const B: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+/// GitHub's answers by the end of the address.
+priv fn github(argv: [str]) -> diffglass.pr.Ran {
+    let what = argv[argv.len() - 1]
+    let answers: [(str, str); 7] = [
+        ("repos/o/r/compare/v6.0...v7.0?per_page=1&page=2", "{\"merge_base_commit\":{\"sha\":\"$A\"},\"total_commits\":10000}")
+        ("repos/o/r/compare/main...me:fix?per_page=1&page=2", "{\"merge_base_commit\":{\"sha\":\"$A\"},\"total_commits\":3}")
+        ("repos/me/r/commits/fix?per_page=1", "{\"sha\":\"$B\"}")
+        ("repos/o/r/compare/main...bbbb?per_page=1&page=2", "{\"merge_base_commit\":{\"sha\":\"$A\"},\"total_commits\":3}")
+        ("repos/o/r/commits/bbbb?per_page=1", "{\"sha\":\"$B\",\"parents\":[{\"sha\":\"$A\"}]}")
+        ("repos/o/r/compare/x...y?per_page=1&page=2", "{\"merge_base_commit\":{\"sha\":\"--upload-pack=x\"},\"total_commits\":3}")
+        ("repos/o/r/commits/cccc?per_page=1", "{\"sha\":\"$B\",\"parents\":[]}")
+    ]
+    for one in answers {
+        let (path, answer) = one
+        if argv[0] == "gh" && what == path { return diffglass.pr.Ran { ok: true, out: std.bytes.of_str(answer) } }
+    }
+    diffglass.pr.Ran {}
+}
+
+priv fn at(spec: str) -> Option<Ends> {
+    ends(diffglass.pr.Pr { owner: "o", repo: "r", spec: spec.clone() }, { argv => github(argv) })
+}
+
+test "GitHub says what a comparison goes from and to" {
+    assert at("v6.0...v7.0") == .Some(Ends { base: A, head: "v7.0", big: true })
+    // The branch of a fork, a short id and a commit are looked up.
+    assert at("main...me:fix") == .Some(Ends { base: A, head: B })
+    assert at("main...bbbb") == .Some(Ends { base: A, head: B })
+    assert at("bbbb") == .Some(Ends { base: A, head: B })
+    // Nothing that is not an id gets near git, and a first commit has nothing before it.
+    assert at("x...y") is .None && at("cccc") is .None && at("no...where") is .None
+}
+
+test "changed files are read from git's list" {
+    let raw = ":100644 100644 aaaa bbbb M\0src/a b.c\0:100644 100644 aaaa aaaa R100\0old\nname\0new\0:000000 100644 0000 cccc A\0:x\0"
+    assert changed(std.bytes.of_str(raw)) == [["src/a b.c"], ["old\nname", "new"], [":x"]]
+    assert changed([]).len() == 0 && changed(std.bytes.of_str(":1 2 3 4 M")).len() == 0
+}
+
+test "the first parts are small" {
+    assert cuts(0).len() == 0 && cuts(7) == [7]
+    assert cuts(3000) == [60, 300, 900, 1900, 2900, 3000]
+}
+
+test "the settings name the repository and never ask for a password" {
+    let c = config(diffglass.pr.Pr { owner: "o", repo: "r", spec: "a...b" })
+    assert c.contains("url = https://github.com/o/r.git\n") && c.contains("askPass = true") && c.contains("partialclonefilter = blob:none")
+}
+
+test "names are fetched as they are, but not ids that are cut short" {
+    let of = diffglass.pr.Pr { owner: "o", repo: "r", spec: "v6.0...release/7" }
+    assert names(of) == .Some(("v6.0", "release/7"))
+    for spec in ["main...me:fix", "main...bbbb", "abc1234...main", "bbbb"] { assert names(diffglass.pr.Pr { owner: "o", repo: "r", spec: spec.clone() }) is .None }
+    assert names(diffglass.pr.Pr { owner: "o", repo: "r", number: 7 }) is .None
+}
+
+test "only folders of the app itself are swept away" {
+    assert owner("diffglass-123") == .Some(123u64) && owner("diffglass-123-again") == .Some(123u64)
+    for name in ["diffglass-", "diffglass-x", "diffglass-12.json", "diffglass-12x", "other-12", "diffglass-12-a.patch"] { assert owner(name) is .None }
+}
