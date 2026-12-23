@@ -19,6 +19,11 @@ priv fn mac_window(mut s: bdiff.state.State) -> u8 needs { ui.WindowHost } {
         { mut s, move m, mut c => bdiff.state.on(mut s, move m, mut c) },
     ) {
         if r.open_error_count() > 0 { break }
+        if s.copy_wanted {
+            s.copy_wanted = false
+            let copied = s.selected_text()
+            if copied.len() > 0 { let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.clipboard_write(copied) } }
+        }
         if s.moving() {
             let none = ui.Cmds.new<bdiff.state.Msg>()
             bdiff.state.on(mut s, .Frame { now_ns: r.now_ns() }, mut none)

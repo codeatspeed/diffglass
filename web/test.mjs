@@ -202,6 +202,44 @@ test('a pull request that cannot be read says why', async () => {
   await assert.rejects(fetchPullRequest(pr, async () => { throw TypeError('offline') }), /could not be reached/)
 })
 
+test('Cmd+F finds text, Enter steps through it, and Esc gives the keys back', () => {
+  const p = open()
+  p.load(TWO)
+  p.key('f', 1)
+  assert.equal(w.bdiff_status(p.h) & 4, 4)
+  assert.notEqual(p.step().focus, 0n)
+  assert.match(p.step().text, /Find in diff/)
+  p.key(KEY.esc)
+  assert.equal(w.bdiff_status(p.h) & 4, 0)
+  assert.equal(p.step().focus, 0n)
+})
+
+test('dragging over code selects it, and the page can copy it', () => {
+  const p = open()
+  p.load(TWO)
+  p.step()
+  const copy = () => {
+    const n = w.bdiff_copy(p.h)
+    if (!n) return ''
+    const at = w.blood_alloc(n, 16)
+    assert.equal(w.bdiff_copied(p.h, at, n), n)
+    const text = Buffer.from(w.memory.buffer, at, n).toString()
+    w.blood_free(at, n)
+    return text
+  }
+  assert.equal(copy(), '')
+  // Row 2 is "-\tlet alpha = 1;", 44 points of top bar down; the line numbers select whole lines.
+  p.input(EV.move, 0, 300 * 16, 94 * 16)
+  p.input(EV.down, 0, 300 * 16, 94 * 16)
+  p.input(EV.move, 0, 300 * 16, 114 * 16)
+  p.input(EV.up, 0, 300 * 16, 114 * 16)
+  p.step()
+  assert.equal(copy(), '\tlet alpha = 1;\n\tlet beta = 2;\n')
+  p.key(KEY.esc)
+  p.step()
+  assert.equal(copy(), '')
+})
+
 test('a closed or unknown surface is refused', () => {
   const p = open()
   w.close_surface(p.h)

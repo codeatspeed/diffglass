@@ -9,6 +9,8 @@ struct App {
     /// Text staged by `bdiff_stage` or `bdiff_stage_stress` until `bdiff_parse` takes it. Staging
     /// apart from parsing lets the page time the parse alone.
     staged: str = ""
+    /// The selected text `bdiff_copy` gathered for `bdiff_copied`.
+    copied: str = ""
 }
 
 priv fn on_step(mut s: bdiff.state.State, move m: bdiff.state.Msg, move c: ui.Cmds<bdiff.state.Msg>) -> ui.Cmds<bdiff.state.Msg> {
@@ -47,9 +49,9 @@ fn App.parse(mut a: App) -> u32 {
     a.s.doc.rows.len().to_u32()
 }
 
-/// Bit 0: the stress button was pressed. Bit 1: the palette is open.
+/// Bit 0: the stress button was pressed. Bit 1: the palette is open. Bit 2: the search bar is.
 fn App.status(a: App) -> u32 {
-    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 })
+    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 })
 }
 
 /// Applies a message that did not come from the view.
@@ -196,6 +198,27 @@ pub fn set_parse_us(h: u64, us: u32) {
 @export("bdiff_set_cell")
 pub fn set_cell(h: u64, w: f32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.cell_w = w; a.surf.win.invalidate(); true }
+}
+
+/// Gathers the selected text and returns its length in bytes; `bdiff_copied` reads it.
+@export("bdiff_copy")
+pub fn copy(h: u64) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a =>
+        a.s.copy_wanted = false
+        a.copied = a.s.selected_text()
+        a.copied.len().to_u32()
+    } ?? 0
+}
+
+@export("bdiff_copied")
+pub fn copied(h: u64, mut out: [u8]) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a =>
+        let b: [u8] = a.copied
+        let n = std.num.min(b.len(), out.len())
+        for i in 0..n { out[i] = b[i] }
+        a.copied = ""
+        n.to_u32()
+    } ?? 0
 }
 
 @export("bdiff_drag")

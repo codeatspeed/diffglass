@@ -1,0 +1,100 @@
+/// Text search over the rows of a diff. `step` looks at a bounded number of bytes, so a host can
+/// spread a large document over several frames and scrolling never waits for it.
+namespace bdiff.find
+
+@derive(Copy, Eq, Show)
+pub struct Match { pub row: u32, pub start: u32 }
+
+/// Matches kept. Nobody steps through more, and a one-letter query stays small.
+pub const LIMIT: u64 = 100_000
+/// Rows and bytes one `step` looks at.
+pub const STEP_ROWS: u64 = 8192
+pub const STEP_BYTES: u64 = 262_144
+
+pub struct Find {
+    pub query: str = ""
+    /// In document order.
+    pub matches: Vec<Match> = []
+    /// Rows before this one are done.
+    priv next: u64 = 0
+    priv rows: u64 = 0
+    priv fold: bool = true
+}
+
+pub fn Find.new() -> Find { Find {} }
+
+/// Starts over. A query without capitals ignores case.
+pub fn Find.start(mut f: Find, move query: str, rows: u64) {
+    f.matches.clear()
+    f.next = 0
+    f.rows = if query.len() == 0 { 0 } else { rows }
+    f.fold = true
+    let b: [u8] = query
+    for c in b { if c >= 'A' && c <= 'Z' { f.fold = false } }
+    f.query = move query
+}
+
+pub fn Find.running(f: Find) -> bool { f.next < f.rows }
+/// Whether there may be more matches than `matches` holds.
+pub fn Find.full(f: Find) -> bool { f.matches.len() >= LIMIT }
+
+/// Searches the next stretch of rows. File headers are searched by path, other rows by text.
+pub fn Find.step(mut f: Find, doc: bdiff.parser.DiffDoc) {
+    let last = std.num.min(f.next + STEP_ROWS, std.num.min(f.rows, doc.rows.len()))
+    let bytes: u64 = 0
+    while f.next < last && bytes < STEP_BYTES {
+        let r = doc.rows[f.next]
+        if r.kind != .FileHeader {
+            let line: view str = doc.row_text(f.next)
+            bytes += line.len()
+            let at: u64 = 0
+            while next_in(line, f.query, at, f.fold) is .Some(hit) {
+                f.matches.push(Match { row: f.next.to_u32(), start: hit.to_u32() })
+                if f.full() { f.rows = 0; f.next = 0; return }
+                at = hit + f.query.len()
+            }
+        }
+        f.next += 1
+    }
+    if f.next >= doc.rows.len() { f.rows = f.next }
+}
+
+@inline
+priv fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// The first occurrence of `needle` at or after `from`; `fold` compares ASCII letters without case.
+fn next_in(line: str, needle: str, from: u64, fold: bool) -> Option<u64> {
+    let b: [u8] = line
+    let q: [u8] = needle
+    if q.len() == 0 || b.len() < q.len() { return .None }
+    let first = q[0]
+    let at = from
+    while at + q.len() <= b.len() {
+        if b[at] == first || (fold && lower(b[at]) == first) {
+            let k: u64 = 1
+            while k < q.len() && (b[at + k] == q[k] || (fold && lower(b[at + k]) == q[k])) { k += 1 }
+            if k == q.len() { return .Some(at) }
+        }
+        at += 1
+    }
+    .None
+}
+
+/// The matches of `row`, as a range of `matches`.
+pub fn Find.of_row(f: Find, row: u64) -> (u64, u64) {
+    let first = f.at_or_after(row)
+    let end = first
+    while end < f.matches.len() && f.matches[end].row.to_u64() == row { end += 1 }
+    (first, end)
+}
+
+/// The first match at or after `row`, or `matches.len()`.
+pub fn Find.at_or_after(f: Find, row: u64) -> u64 {
+    let low: u64 = 0
+    let high = f.matches.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if f.matches[mid].row.to_u64() < row { low = mid + 1 } else { high = mid }
+    }
+    low
+}

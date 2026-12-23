@@ -1,0 +1,50 @@
+namespace bdiff.find
+
+priv fn all(doc: bdiff.parser.DiffDoc, query: str) -> Find {
+    let f = Find {}
+    f.start(query.clone(), doc.rows.len())
+    while f.running() { f.step(doc) }
+    f
+}
+
+test "matches come in order, and lowercase queries ignore case" {
+    let d = bdiff.parser.parse_diff("--- a/cat.txt\n+++ b/cat.txt\n@@ -1,2 +1,2 @@ cat\n-Cat cat\n+dog\n scatter CAT\n")
+    let f = all(d, "cat")
+    // Row 0 is the file header, which is not searched as text.
+    assert f.matches.len() == 5
+    assert f.matches[1] == Match { row: 2, start: 0 } && f.matches[2] == Match { row: 2, start: 4 }
+    assert f.of_row(4) == (3, 5) && f.of_row(3) == (3, 3)
+    assert all(d, "Cat").matches.len() == 1
+    assert all(d, "").matches.len() == 0 && all(d, "zebra").matches.len() == 0
+}
+
+test "matches do not overlap and may end a line" {
+    assert next_in("aaaa", "aa", 0, true) == .Some(0) && next_in("aaaa", "aa", 2, true) == .Some(2)
+    assert next_in("xyz", "yz", 0, false) == .Some(1) && next_in("xy", "xyz", 0, false) is .None
+    let d = bdiff.parser.parse_diff("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-aaaaa\n+b\n")
+    assert all(d, "aa").matches.len() == 2
+}
+
+test "a large document takes several bounded steps" {
+    let d = bdiff.parser.parse_diff(bdiff.stress.synth_diff(50_000, 200))
+    let f = Find {}
+    f.start("rows", d.rows.len())
+    let steps: u64 = 0
+    while f.running() { f.step(d); steps += 1 }
+    assert steps >= 50_000 / STEP_ROWS && steps < 40
+    assert f.matches.len() > 1000 && !f.full()
+}
+
+test "a one-letter query stops at the limit" {
+    let d = bdiff.parser.parse_diff(bdiff.stress.synth_diff(50_000, 200))
+    let f = all(d, "e")
+    assert f.full() && f.matches.len() == LIMIT && !f.running()
+}
+
+test "cells map back to bytes" {
+    assert bdiff.cells.byte_at("\tab", 0.0) == 0 && bdiff.cells.byte_at("\tab", 3.9) == 1
+    assert bdiff.cells.byte_at("\tab", 4.6) == 2 && bdiff.cells.byte_at("\tab", 99.0) == 3
+    assert bdiff.cells.byte_at("中é", 0.9) == 0 && bdiff.cells.byte_at("中é", 1.2) == 3 && bdiff.cells.byte_at("", 5.0) == 0
+    assert bdiff.cells.word_at("let row_1 = x;", 5) == (4, 9) && bdiff.cells.word_at("a+b", 1) == (1, 2)
+    assert bdiff.cells.word_at("ab", 2) == (0, 2) && bdiff.cells.word_at("", 0) == (0, 0)
+}

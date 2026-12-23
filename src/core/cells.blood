@@ -1,0 +1,62 @@
+/// The cell grid of one line of code: tabs align to `TAB` and wide characters take two cells.
+/// Drawing, selecting and marking all count cells here, so they agree about where a byte is.
+namespace bdiff.cells
+
+pub const TAB: u64 = 4
+
+/// Walks a line from left to right.
+@derive(Copy)
+pub struct Cells { pub at: u64 = 0, pub col: u64 = 0 }
+
+/// Moves over one character.
+pub fn Cells.step(mut c: Cells, line: str) {
+    let b: [u8] = line
+    if b[c.at] == '\t' {
+        c.col += TAB - c.col % TAB
+        c.at += 1
+    } else if b[c.at] < 128 {
+        c.col += 1
+        c.at += 1
+    } else {
+        let begin = c.at
+        c.at += std.text.decode_char(line, begin).len
+        c.col += std.text.str_width(line[begin..c.at])
+    }
+}
+
+/// The cell where byte `to` starts. Calls must not go backwards.
+pub fn Cells.seek(mut c: Cells, line: str, to: u64) -> u64 {
+    let end = std.num.min(to, line.len())
+    while c.at < end { c.step(line) }
+    c.col
+}
+
+/// The character boundary nearest to `col`, in cells from the start of the line.
+pub fn byte_at(line: str, col: f32) -> u64 {
+    let c = Cells {}
+    while c.at < line.len() {
+        let before = c
+        c.step(line)
+        if col < (before.col + c.col).to_f32() / 2.0 { return before.at }
+    }
+    c.at
+}
+
+/// The word around byte `at`, or the single character there.
+pub fn word_at(line: str, at: u64) -> (u64, u64) {
+    let b: [u8] = line
+    if b.len() == 0 { return (0, 0) }
+    let i = line.floor_char_boundary(std.num.min(at, b.len() - 1))
+    if !is_word(b[i]) { return (i, i + std.text.decode_char(line, i).len) }
+    let start = i
+    while start > 0 && is_word(b[start - 1]) { start -= 1 }
+    let end = i
+    while end < b.len() && is_word(b[end]) { end += 1 }
+    (start, end)
+}
+
+/// Letters, digits, `_` and everything outside ASCII.
+@inline
+pub fn is_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128
+}

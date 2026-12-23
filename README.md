@@ -13,7 +13,16 @@ git diff | ./bdiff
 `./bdiff change.patch` opens a file instead, and `./bdiff https://github.com/OWNER/REPO/pull/N` a pull
 request: any that your [`gh`](https://cli.github.com) can read, or any public one without it.
 
-Press `S` for side by side, `J`/`K` for the next and previous file, and `Cmd+K` to jump to one.
+| Key | |
+|---|---|
+| `J` `K` | next and previous file |
+| `N` `P` | next and previous change |
+| `Cmd+F` or `/` | search the diff; `Enter` and `Shift+Enter` step through it |
+| `Cmd+K` | jump to a file by name |
+| `S` | side by side, or one column |
+| `Cmd+C` | copy the selection, without the diff markers |
+
+Drag over code to select it, or over the line numbers to select whole lines.
 
 Building needs a `clang` based on LLVM 19 or newer.
 File, pipe and empty input, the keyboard, the palette, scrolling, the scrollbar, the sidebar and

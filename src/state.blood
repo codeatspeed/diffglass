@@ -21,6 +21,27 @@ priv const MAX_DT_NS: u64 = 50_000_000
 
 @derive(Copy, Eq, Show) pub enum Os { Web, Mac }
 
+/// The sides of the diff a pane shows.
+@derive(Copy, Eq, Show) pub enum Side { Both, Old, New }
+
+/// Rows `from..to`.
+@derive(Copy, Eq, Show)
+pub struct Rows { pub from: u64 = 0, pub to: u64 = 0 }
+
+/// A place in the text: a line and a byte of the text its row shows on the selection's side.
+@derive(Copy, Eq, Show)
+pub struct Spot { pub line: u64, pub byte: u64 }
+
+/// Selected text runs from where the drag began to where it is, on one side.
+@derive(Copy, Eq, Show)
+pub struct Selection {
+    pub side: Side
+    pub anchor: Spot
+    pub head: Spot
+    /// Dragging in the line numbers selects whole lines.
+    pub lines: bool = false
+}
+
 @derive(Eq, Show)
 pub enum Msg {
     Resize { w: f32, h: f32 }
@@ -47,6 +68,22 @@ pub enum Msg {
     PalettePick { at: u64 }
     /// Switches between one column and side by side.
     ToggleSplit
+    FindOpen
+    FindClose
+    FindQuery { text: str }
+    /// The next match, or the previous one.
+    FindNext
+    FindPrev
+    NextChange
+    PrevChange
+    /// A press in the code of `side` at `col` cells and `y` points; `col` is negative over the
+    /// line numbers.
+    SelectDown { side: Side, col: f32, y: f32, clicks: u32, extend: bool }
+    SelectMove { col: f32, y: f32 }
+    SelectUp
+    SelectNone
+    SelectAll
+    Copy
     LoadStress
     DragOver { on: bool }
 }
@@ -89,6 +126,22 @@ pub struct State {
     /// Side by side; `lines` is built the first time a document needs it.
     pub split: bool = false
     pub lines: bdiff.split.Lines = bdiff.split.Lines {}
+    /// The search bar is open.
+    pub finding: bool = false
+    pub find: bdiff.find.Find = bdiff.find.Find.new()
+    /// The current match, an index into `find.matches`.
+    pub find_at: Option<u64> = .None
+    /// The row a new query looks for its first match from.
+    priv find_from: u64 = 0
+    /// Rows of the change `n` or `p` went to, `start..end`; empty when there is none.
+    pub change: Rows = Rows {}
+    pub selection: Option<Selection> = .None
+    pub selecting: bool = false
+    /// Points the pointer is past the top (negative) or bottom edge while selecting, and its column.
+    priv pull: f32 = 0.0
+    priv pull_col: f32 = 0.0
+    /// Copy was asked for; the host takes `selected_text` to the clipboard.
+    pub copy_wanted: bool = false
     /// Advance of one monospace cell in points, measured by the host; 0 means `draw` measures it.
     pub cell_w: f32 = 0.0
     pub no_digits: u64 = 4
@@ -125,8 +178,19 @@ pub fn State.window(s: State) -> (u64, u64) {
     (std.num.min(first, n), std.num.min(first + count, n))
 }
 
-/// Whether a spring is running, so the host must keep sending `Frame`.
-pub fn State.moving(s: State) -> bool { motion.moving(s.glide) || motion.moving(s.marker) }
+/// Whether a spring, a search or an edge drag is running, so the host must keep sending `Frame`.
+pub fn State.moving(s: State) -> bool {
+    motion.moving(s.glide) || motion.moving(s.marker) || s.find.running() || s.pull != 0.0
+}
+
+/// The row a pane shows on a line, or `split.NONE`.
+pub fn State.pane_row(s: State, side: Side, line: u64) -> u32 {
+    match side {
+        .Both => line.to_u32()
+        .Old => s.lines.lines[line].left
+        .New => s.lines.lines[line].right
+    }
+}
 
 /// The scrollbar thumb as `(top, height)` inside a track as tall as the viewport.
 pub fn State.thumb(s: State) -> (f32, f32) {
@@ -165,6 +229,12 @@ pub fn State.load(mut s: State, move text: str) {
     s.dragging = false
     s.drag_over = false
     s.palette = Palette {}
+    s.finding = false
+    s.find = bdiff.find.Find.new()
+    s.find_at = .None
+    s.change = Rows {}
+    s.clear_selection()
+    s.copy_wanted = false
     s.parse_us = 0
     s.note = if s.has_doc() { "" } else { "No unified diff found in that input." }
     s.paths = []
@@ -261,6 +331,40 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             // Space must page the diff again, not press the button that was just clicked.
             cmds.focus(ui.Id.none())
         }
+        .FindOpen => {
+            if s.has_doc() {
+                s.finding = true
+                s.find_from = top_row(s)
+                cmds.focus(find_field())
+            }
+        }
+        .FindClose => {
+            s.finding = false
+            s.find = bdiff.find.Find.new()
+            s.find_at = .None
+            cmds.focus(ui.Id.none())
+        }
+        .FindQuery { text } => {
+            s.find_at = .None
+            s.find.start(move text, s.doc.rows.len())
+            search_on(mut s)
+        }
+        .FindNext => find_step(mut s, true)
+        .FindPrev => find_step(mut s, false)
+        .NextChange => step_change(mut s, true)
+        .PrevChange => step_change(mut s, false)
+        .SelectDown { side, col, y, clicks, extend } => select_down(mut s, side, col, y, clicks, extend)
+        .SelectMove { col, y } => { if s.selecting { select_to(mut s, col, y) } }
+        .SelectUp => { s.selecting = false; s.pull = 0.0 }
+        .SelectNone => s.clear_selection()
+        .SelectAll => {
+            let n = s.line_count()
+            if n > 0 {
+                let side: Side = match s.selection { .Some(x) => x.side, .None => if s.split { .New } else { .Both } }
+                s.selection = .Some(Selection { side, anchor: Spot { line: 0, byte: 0 }, head: Spot { line: n - 1, byte: 0 }, lines: true })
+            }
+        }
+        .Copy => s.copy_wanted = s.selection is .Some(_)
         .LoadStress => s.stress_wanted = true
         .DragOver { on } => s.drag_over = on
     }
@@ -272,8 +376,183 @@ pub fn palette_field() -> ui.Id {
     ui.key("root").child("palette").child("panel").child("query")
 }
 
+/// The id of the search bar's text field.
+pub fn find_field() -> ui.Id {
+    ui.key("root").child("find").child("find_panel").child("find_query")
+}
+
+priv fn top_row(s: State) -> u64 {
+    let (first, _) = s.window()
+    if first < s.line_count() { s.line_row(first) } else { 0u64 }
+}
+
+/// The line that shows `row`.
+priv fn row_line(s: State, row: u64) -> u64 {
+    if !s.split { return row }
+    let line = file_line(s, s.doc.rows[row].file_idx.to_u64())
+    while line + 1 < s.lines.lines.len() && s.lines.lines[line].left.to_u64() != row && s.lines.lines[line].right.to_u64() != row { line += 1 }
+    line
+}
+
+/// Scrolls just enough to have `row` in view, a third of the way down when it was out of view.
+priv fn reveal(mut s: State, row: u64) {
+    let y = row_line(s, row).to_f64() * ROW_H
+    let view = s.view_h().to_f64()
+    // The search bar covers the first rows.
+    let head = (if s.finding { 3.0 } else { 1.0 }) * ROW_H
+    if y < s.scroll_y() + head || y + 3.0 * ROW_H > s.scroll_y() + view { scroll_to(mut s, y - std.f64.floor(view / 3.0 / ROW_H) * ROW_H) }
+}
+
+// ── Search ────────────────────────────────────────────────────────────────────────────────────
+
+/// One bounded stretch of the search, and the jump to the first match once it is known.
+priv fn search_on(mut s: State) {
+    if !s.find.running() { return }
+    s.find.step(s.doc)
+    if s.find_at is .None {
+        let at = s.find.at_or_after(s.find_from)
+        // Matches above the starting row wait until the rest is known to have none.
+        if at < s.find.matches.len() { show_match(mut s, at) } else if !s.find.running() && s.find.matches.len() > 0 { show_match(mut s, 0) }
+    }
+}
+
+priv fn find_step(mut s: State, forward: bool) {
+    let n = s.find.matches.len()
+    if n == 0 { return }
+    let .Some(at) = s.find_at else { return }
+    show_match(mut s, if forward { (at + 1) % n } else { (at + n - 1) % n })
+}
+
+priv fn show_match(mut s: State, at: u64) {
+    s.find_at = .Some(at)
+    let m = s.find.matches[at]
+    reveal(mut s, m.row.to_u64())
+    // Sideways, only when the match is outside the column.
+    let cell = cell_or_guess(s)
+    let c = bdiff.cells.Cells {}
+    let left = c.seek(s.doc.row_text(m.row.to_u64()), m.start.to_u64()).to_f32() * cell
+    let column = (s.vw - SIDE_W) / (if s.split { 2.0 } else { 1.0 }) - 120.0
+    if left < s.scroll_x || left + s.find.query.len().to_f32() * cell > s.scroll_x + column {
+        s.scroll_x = std.num.clamp(left - column / 2.0, 0.0, scroll_x_max(s))
+    }
+}
+
+// ── Changes ───────────────────────────────────────────────────────────────────────────────────
+
+priv fn is_change(s: State, row: u64) -> bool {
+    s.doc.rows[row].kind == .Added || s.doc.rows[row].kind == .Removed
+}
+
+/// Goes to the next or previous run of changed rows, from the last one visited or the top row.
+priv fn step_change(mut s: State, forward: bool) {
+    let n = s.doc.rows.len()
+    if n == 0 { return }
+    let Rows { from, to } = s.change
+    let at: u64 = 0
+    if forward {
+        at = if to > from { to } else { top_row(s) }
+        while at < n && !is_change(s, at) { at += 1 }
+        if at >= n { return }
+    } else {
+        at = if to > from { from } else { top_row(s) }
+        while at > 0 && !is_change(s, at - 1) { at -= 1 }
+        if at == 0 { return }
+        at -= 1
+        while at > 0 && is_change(s, at - 1) { at -= 1 }
+    }
+    let end = at
+    while end < n && is_change(s, end) { end += 1 }
+    reveal(mut s, at)
+    s.change = Rows { from: at, to: end }
+}
+
+// ── Selection ─────────────────────────────────────────────────────────────────────────────────
+
+pub fn State.clear_selection(mut s: State) {
+    s.selection = .None
+    s.selecting = false
+    s.pull = 0.0
+}
+
+/// The text a line shows on one side: a file header reads as its path, a gap as nothing.
+pub fn State.side_text(s: State, side: Side, line: u64) -> view str {
+    let row = s.pane_row(side, line)
+    if row == bdiff.split.NONE { return "" }
+    let r = s.doc.rows[row.to_u64()]
+    if r.kind == .FileHeader { return s.doc.files[r.file_idx.to_u64()].path }
+    s.doc.row_text(row.to_u64())
+}
+
+priv fn spot_at(s: State, side: Side, col: f32, y: f32) -> Spot {
+    let at = std.num.clamp(y.to_f64() + s.scroll_y(), 0.0, std.num.max(s.content_h() - 1.0, 0.0))
+    let line = (at / ROW_H).to_u64()
+    Spot { line, byte: bdiff.cells.byte_at(s.side_text(side, line), std.num.max(col, 0.0)) }
+}
+
+priv fn select_down(mut s: State, side: Side, col: f32, y: f32, clicks: u32, extend: bool) {
+    if s.line_count() == 0 { return }
+    let at = spot_at(s, side, col, y)
+    s.selecting = true
+    if extend && s.selection is .Some(old) && old.side == side {
+        s.selection = .Some(Selection { side, anchor: old.anchor, head: at, lines: old.lines })
+        return
+    }
+    if clicks == 2 && col >= 0.0 {
+        let (a, b) = bdiff.cells.word_at(s.side_text(side, at.line), at.byte)
+        s.selection = .Some(Selection { side, anchor: Spot { line: at.line, byte: a }, head: Spot { line: at.line, byte: b } })
+        // A drag after a double click would shrink the word it just selected.
+        s.selecting = false
+        return
+    }
+    s.selection = .Some(Selection { side, anchor: at, head: at, lines: col < 0.0 || clicks >= 3 })
+}
+
+priv fn select_to(mut s: State, col: f32, y: f32) {
+    let .Some(x) = s.selection else { return }
+    let head = spot_at(s, x.side, col, std.num.clamp(y, 0.0, std.num.max(s.view_h() - 1.0, 0.0)))
+    s.selection = .Some(Selection { side: x.side, anchor: x.anchor, head, lines: x.lines })
+    s.pull = if y < 0.0 { y } else if y > s.view_h() { y - s.view_h() } else { 0.0 }
+    s.pull_col = col
+}
+
+/// The selection from its first spot to its last.
+pub fn Selection.span(x: Selection) -> (Spot, Spot) {
+    if x.head.line < x.anchor.line || (x.head.line == x.anchor.line && x.head.byte < x.anchor.byte) { (x.head, x.anchor) } else { (x.anchor, x.head) }
+}
+
+/// The selected bytes of `line` when it is part of the selection on `side`; the flag says whether
+/// the selection goes on past the end of the line.
+pub fn State.selected(s: State, side: Side, line: u64) -> Option<(u64, u64, bool)> {
+    let .Some(x) = s.selection else { return .None }
+    let (a, b) = x.span()
+    if x.side != side || line < a.line || line > b.line { return .None }
+    let n = s.side_text(side, line).len()
+    if x.lines { return .Some((0, n, true)) }
+    let from = if line == a.line { std.num.min(a.byte, n) } else { 0u64 }
+    let to = if line == b.line { std.num.min(b.byte, n) } else { n }
+    if a == b { .None } else { .Some((from, to, line < b.line)) }
+}
+
+/// The selected text without diff markers or line numbers. Empty sides of a split are skipped.
+pub fn State.selected_text(s: State) -> str {
+    let out = std.bytes.Bytes.new()
+    let .Some(x) = s.selection else { return "" }
+    let (a, b) = x.span()
+    for line in a.line..std.num.min(b.line + 1, s.line_count()) {
+        if s.pane_row(x.side, line) == bdiff.split.NONE { continue }
+        if s.selected(x.side, line) is .Some(part) {
+            let (from, to, more) = part
+            out.push_str(s.side_text(x.side, line)[from..to])
+            if more { out.push_byte('\n') }
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => "" }
+}
+
+priv fn cell_or_guess(s: State) -> f32 { if s.cell_w > 0.0 { s.cell_w } else { 7.8 } }
+
 priv fn scroll_x_max(s: State) -> f32 {
-    let cell = if s.cell_w > 0.0 { s.cell_w } else { 7.8 }
+    let cell = cell_or_guess(s)
     // Half a column of slack, so the end of the longest line is easy to read.
     let column = (s.vw - SIDE_W) / (if s.split { 2.0 } else { 1.0 })
     std.num.max(s.max_line.to_f32() * cell - column / 2.0, 0.0)
@@ -287,12 +566,10 @@ priv fn toggle_split(mut s: State) {
     let into = y - at.to_f64() * ROW_H
     let row = s.line_row(at)
     s.split = !s.split
-    let line = row
-    if s.split {
-        if s.lines.lines.len() == 0 { s.lines = bdiff.split.pair_rows(s.doc) }
-        line = file_line(s, s.doc.rows[row].file_idx.to_u64())
-        while line + 1 < s.lines.lines.len() && s.lines.lines[line].left.to_u64() != row && s.lines.lines[line].right.to_u64() != row { line += 1 }
-    }
+    if s.split && s.lines.lines.len() == 0 { s.lines = bdiff.split.pair_rows(s.doc) }
+    let line = row_line(s, row)
+    // Lines mean something else now.
+    s.clear_selection()
     s.scroll = std.num.clamp(line.to_f64() * ROW_H + into, 0.0, s.max_scroll())
     s.glide = motion.rest(0.0)
     s.scroll_x = std.num.min(s.scroll_x, scroll_x_max(s))
@@ -302,6 +579,8 @@ priv fn toggle_split(mut s: State) {
 priv fn scroll_to(mut s: State, y: f64) {
     s.scroll = std.num.clamp(y, 0.0, s.max_scroll())
     s.glide = motion.rest(0.0)
+    // After scrolling away, `n` and `p` go on from what is on screen.
+    s.change = Rows {}
     let (first, _) = s.window()
     if first < s.line_count() { activate(mut s, s.doc.rows[s.line_row(first)].file_idx.to_u64()) }
 }
@@ -316,6 +595,7 @@ priv fn thumb_to(mut s: State, y: f32) {
 priv fn jump(mut s: State, f: u64) {
     if f >= s.doc.files.len() { return }
     let from = s.scroll_y()
+    s.change = Rows {}
     s.scroll = std.num.clamp(file_line(s, f).to_f64() * ROW_H, 0.0, s.max_scroll())
     let reach = s.view_h().to_f64() * GLIDE_VIEWS
     s.glide.x = std.num.clamp(from - s.scroll, 0.0 - reach, reach).to_f32()
@@ -340,7 +620,17 @@ priv fn frame(mut s: State, now_ns: u64) {
     let secs = dt.to_f32() / 1000000000.0
     let a = motion.advance(mut s.glide, SPRING, secs, 0.25)
     let b = motion.advance(mut s.marker, SPRING, secs, 0.25)
-    s.last_ns = if a || b { now_ns } else { 0 }
+    search_on(mut s)
+    if s.pull != 0.0 {
+        // Further out scrolls faster: ten times the distance per second, up to 6,000 points.
+        let y = if s.pull < 0.0 { 0.0 } else { s.view_h() }
+        let speed = std.num.clamp(s.pull * 10.0, -6000.0, 6000.0)
+        let pull = s.pull
+        scroll_to(mut s, s.scroll_y() + (speed * secs).to_f64())
+        select_to(mut s, s.pull_col, y)
+        s.pull = if s.scroll_y() <= 0.0 && pull < 0.0 || s.scroll_y() >= s.max_scroll() && pull > 0.0 { 0.0 } else { pull }
+    }
+    s.last_ns = if a || b || s.moving() { now_ns } else { 0 }
 }
 
 /// Ranks paths against the query; an empty query lists files in diff order.

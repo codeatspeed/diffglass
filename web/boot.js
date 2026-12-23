@@ -5,14 +5,16 @@ import { EV } from './js/abi.js'
 import { fetchPullRequest, pullRequest } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
-const WANTS_STRESS = 1, PALETTE_OPEN = 2
+const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4
 // The key codes AppKit sends, which `pkg/ui` uses on every host.
 const CODES = {
   Enter: 13, Escape: 27, ' ': 32,
   ArrowUp: 63232, ArrowDown: 63233, Home: 63273, End: 63275, PageUp: 63276, PageDown: 63277,
 }
+const HAS_DOC_KEYS = new Set(['f', 'a'])
 const PALETTE_KEYS = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown'])
-const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', ' ', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+const FIND_KEYS = new Set([...PALETTE_KEYS, 'PageUp', 'PageDown'])
+const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'n', 'p', '/', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')
@@ -154,16 +156,23 @@ surface.addEventListener('wheel', e => {
 
 addEventListener('keydown', e => {
   if (!wasm || e.isComposing || e.altKey) return
-  const open = !!(wasm.bdiff_status(handle) & PALETTE_OPEN)
+  const status = wasm.bdiff_status(handle), open = !!(status & PALETTE_OPEN)
+  const keys = open ? PALETTE_KEYS : status & FIND_OPEN ? FIND_KEYS : REVIEW_KEYS
   let code = CODES[e.key] ?? 0, mods = e.shiftKey ? SHIFT : 0
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
     if (e.repeat) return e.preventDefault()
     code = 107
     mods = CMD
+  } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !open && HAS_DOC_KEYS.has(e.key.toLowerCase())) {
+    // The page's own find and select all see one canvas; these work on the diff.
+    if (e.key.toLowerCase() === 'a' && document.activeElement?.tagName === 'INPUT') return
+    if (e.repeat) return e.preventDefault()
+    code = e.key.toLowerCase().charCodeAt(0)
+    mods = CMD
   } else if (open && e.ctrlKey && !e.metaKey && (e.key === 'n' || e.key === 'p')) {
     code = e.key.charCodeAt(0)
     mods = CTRL
-  } else if (e.metaKey || e.ctrlKey || !(open ? PALETTE_KEYS : REVIEW_KEYS).has(e.key)) {
+  } else if (e.metaKey || e.ctrlKey || !keys.has(e.key)) {
     return
   } else if (e.key === ' ' && document.activeElement?.tagName === 'BUTTON') {
     return
@@ -175,6 +184,20 @@ addEventListener('keydown', e => {
   // The host moves DOM focus into the palette's field only when the page already has it.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
   repaint()
+}, true)
+
+// Copying stays the browser's gesture, so it needs no clipboard permission.
+addEventListener('copy', e => {
+  if (!wasm || document.activeElement?.tagName === 'INPUT') return
+  const n = wasm.bdiff_copy(handle)
+  if (!n) return
+  const at = wasm.blood_alloc(n, 16) >>> 0
+  if (!at) return
+  wasm.bdiff_copied(handle, at, n)
+  e.clipboardData.setData('text/plain', new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, at, n)))
+  wasm.blood_free(at, n)
+  e.preventDefault()
+  e.stopImmediatePropagation()
 }, true)
 
 addEventListener('paste', e => {

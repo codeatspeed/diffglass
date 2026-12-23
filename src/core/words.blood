@@ -51,11 +51,6 @@ pub fn partner(doc: bdiff.parser.DiffDoc, i: u64) -> Option<u64> {
 }
 
 @inline
-priv fn is_word(c: u8) -> bool {
-    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128
-}
-
-@inline
 priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' }
 
 /// Splits into words, runs of blanks, and single punctuation characters.
@@ -67,8 +62,8 @@ priv fn split(b: [u8], mut out: Vec<Word>) {
         let blank = is_blank(b[at])
         if blank {
             while at < b.len() && is_blank(b[at]) { at += 1 }
-        } else if is_word(b[at]) {
-            while at < b.len() && is_word(b[at]) { at += 1 }
+        } else if bdiff.cells.is_word(b[at]) {
+            while at < b.len() && bdiff.cells.is_word(b[at]) { at += 1 }
         } else {
             at += 1
         }

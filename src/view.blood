@@ -2,13 +2,13 @@
 /// marks on a handful of retained nodes, so a frame costs what is on screen, not what is loaded.
 namespace bdiff.view
 
-pub const TAB: u64 = 4
 priv const CODE_PT: f32 = 13.0
 priv const ROW: f32 = 20.0
 priv const PALETTE_W: f32 = 620.0
 priv const PALETTE_TOP: f32 = 96.0
 priv const FIND_W: f32 = 132.0
 priv const SPLIT_W: f32 = 92.0
+priv const SEARCH_W: f32 = 98.0
 
 priv const BG: u32 = 0x0D0F13
 priv const PANEL: u32 = 0x13161C
@@ -53,6 +53,7 @@ pub fn draw(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
         } else {
             welcome(s, mut v)
         }
+        if s.finding { find_bar(s, mut v) }
         if s.palette.open { palette(s, mut v) }
         if s.drag_over { drop_veil(s, mut v) }
     }
@@ -62,14 +63,31 @@ pub fn draw(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
 priv fn keys(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
     if s.palette.open { return }
     let none = ui.Mods {}
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: 'f' }, cmd, .FindOpen)
+    v.key(.Char { ch: 'c' }, cmd, .Copy)
+    v.key(.PageDown, none, .Pages { n: 1 })
+    v.key(.PageUp, none, .Pages { n: -1 })
+    if s.finding {
+        // Letters go to the search field.
+        v.key(.Escape, none, .FindClose)
+        v.key(.Enter, none, .FindNext)
+        v.key(.Enter, ui.Mods { shift: true }, .FindPrev)
+        v.key(.Down, none, .FindNext)
+        v.key(.Up, none, .FindPrev)
+        return
+    }
+    v.key(.Char { ch: '/' }, none, .FindOpen)
+    v.key(.Char { ch: 'n' }, none, .NextChange)
+    v.key(.Char { ch: 'p' }, none, .PrevChange)
+    v.key(.Char { ch: 'a' }, cmd, .SelectAll)
+    v.key(.Escape, none, .SelectNone)
     v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .PaletteOpen)
     v.key(.Char { ch: 'j' }, none, .NextFile)
     v.key(.Char { ch: 'k' }, none, .PrevFile)
     v.key(.Char { ch: 's' }, none, .ToggleSplit)
     v.key(.Down, none, .Lines { n: 3 })
     v.key(.Up, none, .Lines { n: -3 })
-    v.key(.PageDown, none, .Pages { n: 1 })
-    v.key(.PageUp, none, .Pages { n: -1 })
     v.key(.Space, none, .Pages { n: 1 })
     v.key(.Space, ui.Mods { shift: true }, .Pages { n: -1 })
     v.key(.Home, none, .Top)
@@ -200,9 +218,9 @@ priv fn top_bar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
         rect(mut v, 0.0, h - 1.0, w, 1.0, ink(LINE), 0.0)
         v.stack("stats", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let f = s.doc.files[s.active]
-            let room = w - FIND_W - SPLIT_W
+            let room = w - FIND_W - SPLIT_W - SEARCH_W
             let x = room - 8.0
-            if s.parse_us > 0 && room > 560.0 {
+            if s.parse_us > 0 && room > 540.0 {
                 text(mut v, "parsed in ${millis(s.parse_us)} ms", x - 130.0, 0.0, 130.0, h, FAINT, mono_right(11.0))
                 x -= 142.0
             }
@@ -223,6 +241,9 @@ priv fn top_bar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
         })
         v.col("split_box", ui.Box { w: .Fixed { pt: SPLIT_W }, h: .Fill, pad: ui.Insets { left: 8.0, top: 8.0, bottom: 8.0 } }) { mut v =>
             v.button_box("split", if s.split { "Unified  S" } else { "Split  S" }, .Fill, .Fill, btn, .ToggleSplit)
+        }
+        v.col("search_box", ui.Box { w: .Fixed { pt: SEARCH_W }, h: .Fill, pad: ui.Insets { left: 8.0, top: 8.0, bottom: 8.0 } }) { mut v =>
+            v.button_box("search", "Find  ⌘F", .Fill, .Fill, btn, .FindOpen)
         }
         v.col("find_box", ui.Box { w: .Fixed { pt: FIND_W }, h: .Fill, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
             v.button_box("find", if s.os == .Mac { "Jump  ⌘K" } else { "Jump  ⌘K / ^K" }, .Fill, .Fill, btn, .PaletteOpen)
@@ -257,19 +278,6 @@ pub fn millis(us: u64) -> str {
 @derive(Copy)
 priv struct Grid { font: ui.Font, cell: f32, scroll: f64, no_w: f32 }
 
-/// The sides of the diff a pane shows.
-@derive(Copy, Eq)
-priv enum Side { Both, Old, New }
-
-/// The row a pane shows on a line, or `NONE`.
-priv fn pane_row(s: bdiff.state.State, side: Side, line: u64) -> u32 {
-    match side {
-        .Both => line.to_u32()
-        .Old => s.lines.lines[line].left
-        .New => s.lines.lines[line].right
-    }
-}
-
 priv fn diff(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
     let font = mono(CODE_PT)
     let cell = if s.cell_w > 0.0 { s.cell_w } else { v.measure_text("0000000000", font) / 10.0 }
@@ -287,7 +295,7 @@ priv fn diff(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
 }
 
 /// One column of code with its line numbers.
-priv fn pane(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, key: str, side: Side, w: f32, g: Grid) {
+priv fn pane(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, key: str, side: bdiff.state.Side, w: f32, g: Grid) {
     let clip = v.style(ui.Style { clip_children: true })
     let numbers: f32 = if side == .Both { 2.0 } else { 1.0 }
     let gutter_w = g.no_w * numbers + 22.0
@@ -297,31 +305,56 @@ priv fn pane(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, key: str, si
         v.stack("gutter", ui.Box { w: .Fixed { pt: gutter_w }, h: .Fill, style: clip }) { mut v =>
             for i in first..last {
                 let y = (i.to_f64() * bdiff.state.ROW_H - g.scroll).to_f32()
-                let at = pane_row(s, side, i)
+                let at = s.pane_row(side, i)
                 if at == bdiff.split.NONE {
                     rect(mut v, 0.0, y, gutter_w, ROW, ink(PANEL), 0.0)
                     continue
                 }
                 gutter_row(mut v, s.doc.rows[at.to_u64()], side, y, gutter_w, g)
+                if at.to_u64() >= s.change.from && at.to_u64() < s.change.to { rect(mut v, 0.0, y, 3.0, ROW, ink(BLUE), 0.0) }
             }
             if side == .New { rect(mut v, 0.0, 0.0, 1.0, s.view_h(), ink(LINE), 0.0) }
         }
         v.stack("code", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
             for i in first..last {
                 let y = (i.to_f64() * bdiff.state.ROW_H - g.scroll).to_f32()
-                let at = pane_row(s, side, i)
+                let at = s.pane_row(side, i)
                 if at == bdiff.split.NONE {
                     rect(mut v, 0.0, y, code_w, ROW, ink(PANEL), 0.0)
                     continue
                 }
                 code_row(s, mut v, at.to_u64(), side, y, code_w, g)
+                if s.selected(side, i) is .Some(part) {
+                    let (from, to, more) = part
+                    let line = s.side_text(side, i)
+                    let run = bdiff.cells.Cells {}
+                    let x0 = if s.doc.rows[at.to_u64()].kind == .FileHeader { 6.0 } else { 6.0 - s.scroll_x }
+                    // Half a cell past the end shows that the line break is selected too.
+                    let left = std.num.max(x0 + run.seek(line, from).to_f32() * g.cell, 0.0)
+                    let right = std.num.min(x0 + (run.seek(line, to).to_f32() + (if more { 0.5 } else { 0.0 })) * g.cell, code_w)
+                    if right > left { rect(mut v, left, y, right - left, ROW, ui.Color.from_rgb(BLUE, 0.34), 0.0) }
+                }
             }
         }
     }
-    v.on_input { move e => wheel(e) }
+    let x0 = gutter_w + 6.0 - s.scroll_x
+    let cell = g.cell
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button: .Left, clicks } => .Send(.SelectDown { side, col: column(e.x, gutter_w, x0, cell), y: e.y, clicks, extend: e.mods.shift })
+            .Move => .Send(.SelectMove { col: column(e.x, gutter_w, x0, cell), y: e.y })
+            .Up { .. } | .Cancel => .Send(.SelectUp)
+            _ => wheel(e)
+        }
+    }
 }
 
-priv fn gutter_row(mut v: ui.View<bdiff.state.Msg>, r: bdiff.parser.DiffRow, side: Side, y: f32, w: f32, g: Grid) {
+/// The column under `x`, or -1 over the line numbers.
+priv fn column(x: f32, gutter_w: f32, x0: f32, cell: f32) -> f32 {
+    if x < gutter_w || cell <= 0.0 { -1.0 } else { (x - x0) / cell }
+}
+
+priv fn gutter_row(mut v: ui.View<bdiff.state.Msg>, r: bdiff.parser.DiffRow, side: bdiff.state.Side, y: f32, w: f32, g: Grid) {
     rect(mut v, 0.0, y, w, ROW, row_fill(r.kind, true), 0.0)
     if r.old_no > 0 && side != .New { text(mut v, "${r.old_no}", 0.0, y, g.no_w, ROW, FAINT, mono_right(11.0)) }
     if r.new_no > 0 && side != .Old {
@@ -335,7 +368,7 @@ priv fn gutter_row(mut v: ui.View<bdiff.state.Msg>, r: bdiff.parser.DiffRow, sid
     }
 }
 
-priv fn code_row(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, i: u64, side: Side, y: f32, w: f32, g: Grid) {
+priv fn code_row(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, i: u64, side: bdiff.state.Side, y: f32, w: f32, g: Grid) {
     let r = s.doc.rows[i]
     let fill = row_fill(r.kind, false)
     if fill.a > 0.0 { rect(mut v, 0.0, y, w, ROW, fill, 0.0) }
@@ -354,8 +387,15 @@ priv fn code_row(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, i: u64, 
             let marks = s.cache.marks(i)
             if marks.len() > 0 {
                 let tint = if r.kind == .Added { ui.Color.from_rgb(0x2EA065, 0.42) } else { ui.Color.from_rgb(0xE5484D, 0.42) }
-                let run = Cells {}
-                for m in marks { run.band(mut v, line, m.start.to_u64(), m.end.to_u64(), x0, y, g.cell, w, tint) }
+                let run = bdiff.cells.Cells {}
+                for m in marks { band(mut run, mut v, line, m.start.to_u64(), m.end.to_u64(), x0, y, g.cell, w, tint) }
+            }
+            let (from, to) = s.find.of_row(i)
+            let hit = bdiff.cells.Cells {}
+            for m in from..to {
+                let at = s.find.matches[m].start.to_u64()
+                let now = s.find_at == .Some(m)
+                band(mut hit, mut v, line, at, at + s.find.query.len(), x0, y, g.cell, w, ui.Color.from_rgb(AMBER, if now { 0.75 } else { 0.32 }))
             }
             code_line(mut v, line, s.cache.spans(i), y, x0, g.cell, w, g.font)
         }
@@ -411,34 +451,9 @@ priv fn blank(b: [u8], from: u64, to: u64) -> bool {
     true
 }
 
-/// Walks a line's cell grid from left to right: tabs align and wide characters take two cells, as
-/// in `code_line`.
-@derive(Copy)
-struct Cells { at: u64 = 0, col: u64 = 0 }
-
-/// The cell where byte `to` starts. Calls must not go backwards.
-fn Cells.seek(mut c: Cells, line: str, to: u64) -> u64 {
-    let b: [u8] = line
-    let end = std.num.min(to, b.len())
-    while c.at < end {
-        if b[c.at] == '\t' {
-            c.col += TAB - c.col % TAB
-            c.at += 1
-        } else if b[c.at] < 128 {
-            c.col += 1
-            c.at += 1
-        } else {
-            let begin = c.at
-            c.at += std.text.decode_char(line, begin).len
-            c.col += std.text.str_width(line[begin..c.at])
-        }
-    }
-    c.col
-}
-
 /// Tints bytes `start..end` of a line.
-priv fn Cells.band(
-    mut c: Cells, mut v: ui.View<bdiff.state.Msg>, line: str, start: u64, end: u64,
+priv fn band(
+    mut c: bdiff.cells.Cells, mut v: ui.View<bdiff.state.Msg>, line: str, start: u64, end: u64,
     x0: f32, y: f32, cell: f32, width: f32, tint: ui.Color,
 ) {
     let left = std.num.max(x0 + c.seek(line, start).to_f32() * cell, 0.0)
@@ -473,7 +488,7 @@ fn code_line(
         // One run: ASCII up to a tab, or a single wider character, so the grid cannot drift.
         while at < stop && col < to_cell {
             if b[at] == '\t' {
-                col += TAB - col % TAB
+                col += bdiff.cells.TAB - col % bdiff.cells.TAB
                 at += 1
                 continue
             }
@@ -495,6 +510,37 @@ fn code_line(
             }
             if col <= from_cell || col == begin_col || blank(b, begin, at) { continue }
             text(mut v, line[begin..at], x0 + begin_col.to_f32() * cell, y, (col - begin_col).to_f32() * cell + 2.0, ROW, color, font)
+        }
+    }
+}
+
+// ── Search bar ────────────────────────────────────────────────────────────────────────────────
+
+/// `3 / 128`, or what there is to say before there is a match.
+pub fn find_note(s: bdiff.state.State) -> str {
+    let n = s.find.matches.len()
+    if s.find.query.len() == 0 { return "" }
+    if n == 0 { return if s.find.running() { "…" } else { "No results" } }
+    let at = (s.find_at ?? 0) + 1
+    "${count(at)} / ${count(n)}${if s.find.running() || s.find.full() { "+" } else { "" }}"
+}
+
+priv fn find_bar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+    let w = std.num.min(400.0, std.num.max(s.vw - 48.0, 200.0))
+    // The outer box only places the panel; the diff under it stays live.
+    let place = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("find", ui.Box { w: .Fill, h: .Fill, style: place, pad: ui.Insets { left: s.vw - w - 24.0, top: bdiff.state.TOP_H + 8.0 } }) { mut v =>
+        let panel = v.style(ui.Style {
+            overlay: true, blocks_input: true, bg: .Some(ink(RAISED)), radius: 10.0
+            border_w: 1.0, border: .Some(ink(0x353C49)), clip_children: true, pad: ui.Insets.all(6.0)
+            shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: 0.4
+        })
+        v.row("find_panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 44.0 }, gap: 6.0, style: panel }) { mut v =>
+            let field = v.style(ui.Style { bg: .Some(ink(BG)), color: .Some(ink(TEXT)), radius: 6.0, font: sans(13.0, ui.FACE_REGULAR) })
+            v.field("find_query", "Find in diff", s.find.query, ui.FieldSpec { h: .Fixed { pt: 32.0 }, style: field }) { move t => .FindQuery { text: move t } }
+            v.stack("find_note", ui.Box { w: .Fixed { pt: 118.0 }, h: .Fill }) { mut v =>
+                text(mut v, find_note(s), 0.0, 0.0, 110.0, 32.0, MUTED, mono_right(11.0))
+            }
         }
     }
 }
