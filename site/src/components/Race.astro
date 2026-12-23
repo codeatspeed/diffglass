@@ -11,7 +11,9 @@ const lanes = [
   { name: 'delta', note: 'prints everything', ms: median(all['delta (prints all)']), kind: 'del' },
 ]
 const say = (ms: number) => (ms / 1000).toFixed(2) + ' s'
+import Live from './Live.astro'
 ---
+<div class="note"><Live kind="Replay">Times we measured before, played back at real speed. Nothing is measured on your computer.</Live></div>
 <div class="race">
   {lanes.map(l => (
     <div class={`lane ${l.kind}`} data-ms={l.ms}>
@@ -23,10 +25,11 @@ const say = (ms: number) => (ms / 1000).toFixed(2) + ' s'
   ))}
 </div>
 <div class="foot">
-  <button type="button">Run it again</button>
-  <p>Shown at real speed. Median times on an Apple M2, opening the patch from Linux 6.0 to 6.1.</p>
+  <button class="key" type="button">Play it again</button>
+  <p>Median times on an Apple M2, opening the patch from Linux 6.0 to 6.1.</p>
 </div>
 <style>
+  .note { margin-inline: calc(var(--side) * -1); border-top: 1px solid var(--bg); }
   .race { margin-inline: calc(var(--side) * -1); }
   .lane { position: relative; display: grid; grid-template-columns: 1.2em 1fr auto; align-items: baseline; gap: .3em; padding: .32em var(--side); font: 600 clamp(1.7rem, 5.4vw, 5rem)/1.15 var(--display); letter-spacing: -.02em; overflow: hidden; isolation: isolate; }
   .lane + .lane { border-top: 1px solid var(--bg); }
@@ -37,8 +40,6 @@ const say = (ms: number) => (ms / 1000).toFixed(2) + ' s'
   small { color: var(--soft); font: 400 clamp(.85rem, 1.2vw, 1.05rem)/1 var(--body); letter-spacing: 0; white-space: nowrap; }
   .time { font-variant-numeric: tabular-nums; }
   .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; margin-top: 24px; color: var(--soft); }
-  button { min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--text); font: 600 16px var(--body); cursor: pointer; }
-  button:hover { border-color: var(--add); color: var(--add); }
   @media (max-width: 560px) { .name { display: grid; } }
 </style>
 <script>

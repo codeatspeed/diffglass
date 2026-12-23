@@ -1,0 +1,11 @@
+---
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
+const repo = 'https://github.com/codeatspeed/diffglass'
+---
+<footer>
+  <span>Diffglass, MIT license</span>
+  <a href={`${base}playground/`}>Playground</a><a href={`${base}guide/`}>Guide</a><a href={`${base}benchmarks/`}>Benchmarks</a><a href={repo}>Source</a><a href={`${repo}/issues`}>Report a bug</a>
+</footer>
+<style>
+  footer { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 36px var(--side); color: var(--soft); font-size: 16px; } span { margin-right: auto; }
+</style>

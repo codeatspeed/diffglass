@@ -1,5 +1,8 @@
 ---
 import Layout from '../layout.astro'
+import Header from '../components/Header.astro'
+import Footer from '../components/Footer.astro'
+import Live from '../components/Live.astro'
 import Glass from '../components/Glass.astro'
 import Stress from '../components/Stress.astro'
 import Tour from '../components/Tour.astro'
@@ -7,18 +10,14 @@ import Pixels from '../components/Pixels.astro'
 import Race from '../components/Race.astro'
 import Install from '../components/Install.astro'
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
-const repo = 'https://github.com/codeatspeed/diffglass'
 ---
 <Layout title="Diffglass: see the edits that matter" description="A fast viewer for code changes. It finds the real edits and opens diffs with more than a million lines, in a native Mac window or in your browser.">
-  <header>
-    <a class="logo" href={base}><img src={`${base}icon.svg`} alt="" width="28" height="28">Diffglass</a>
-    <nav><a href="#speed">Speed</a><a href={`${base}guide/`}>Guide</a><a href={repo}>GitHub</a></nav>
-  </header>
+  <Header over />
   <main>
     <Glass>
       <div class="intro">
-        <p>Diffglass is a fast viewer for code changes. It looks past the formatting and shows you the real edits.</p>
-        <div class="actions"><a class="button" href={`${base}playground/`}>Open the playground</a><Install /></div>
+        <p>Diffglass is a fast viewer for code changes. It looks past the formatting and shows you the real edits. <small>The picture above is drawn from a real diff. The app itself runs further down.</small></p>
+        <div class="actions"><a class="key main" href={`${base}playground/`}>Open the playground</a><Install /></div>
       </div>
     </Glass>
 
@@ -44,22 +43,19 @@ const repo = 'https://github.com/codeatspeed/diffglass'
         </div>
         <div>
           <h3>In your browser</h3>
-          <a class="button" href={`${base}playground/`}>Open the playground</a>
+          <a class="key main" href={`${base}playground/`}>Open the playground</a>
           <p>Drop a patch on it. The file is not uploaded. After the first visit, the page works without a connection.</p>
         </div>
       </div>
       <p class="warning"><strong>Do not rely on it for critical work.</strong> Diffglass is written in <a href="https://github.com/anomalyco/blood">Blood</a>, a new language. Its authors call it early pre-alpha and say not to use it in production.</p>
     </section>
   </main>
-  <footer><span>Diffglass, MIT license</span><a href={`${base}guide/`}>Guide</a><a href={`${base}benchmarks/`}>Benchmarks</a><a href={repo}>Source</a><a href={`${repo}/issues`}>Report a bug</a></footer>
+  <Footer />
 </Layout>
 <style>
-  header { position: absolute; z-index: 2; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 24px var(--side); pointer-events: none; }
-  header > * { pointer-events: auto; }
-  .logo { display: flex; align-items: center; gap: 10px; font: 600 21px var(--display); text-decoration: none; }
-  nav { display: flex; gap: clamp(16px, 2.4vw, 32px); font-size: 17px; } nav a { text-decoration: none; padding: 8px 0; }
   .intro { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 24px 48px; }
   .intro p { max-width: 25em; font-size: clamp(18px, 1.6vw, 23px); line-height: 1.4; text-shadow: 0 0 18px var(--bg); }
+  .intro small { display: block; margin-top: 10px; color: var(--soft); font-size: 16px; }
   .actions { display: flex; flex-wrap: wrap; gap: 12px; }
   h2 { font-size: clamp(2.7rem, 7.4vw, 7.6rem); letter-spacing: -.04em; line-height: .92; }
   .speed, .get { padding: clamp(90px, 13vw, 200px) var(--side) 0; }
@@ -68,6 +64,5 @@ const repo = 'https://github.com/codeatspeed/diffglass'
   .ways { display: grid; grid-template-columns: 1fr 1fr; gap: 48px 5vw; margin-top: clamp(40px, 5vw, 72px); }
   .ways > div { display: grid; gap: 18px; justify-items: start; align-content: start; min-width: 0; } .ways p { color: var(--soft); }
   .warning { max-width: none; margin-top: 72px; padding: 22px var(--side); margin-inline: calc(var(--side) * -1); background: #2b2415; color: #e9dcc0; } .warning strong { color: var(--warn); }
-  footer { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 36px var(--side); color: var(--soft); font-size: 16px; } footer span { margin-right: auto; }
   @media (max-width: 760px) { .ways { grid-template-columns: minmax(0, 1fr); } }
 </style>

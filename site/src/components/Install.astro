@@ -2,19 +2,20 @@
 const { command = 'npm install -g diffglass' } = Astro.props
 ---
 <button class="install" type="button" data-command={command} aria-label={`Copy: ${command}`}>
-  <code>{command}</code><span aria-live="polite">Copy</span>
+  <code>{command}</code><span class="key" aria-live="polite">Copy</span>
 </button>
 <style>
-  .install { display: inline-flex; align-items: center; gap: 20px; min-height: 52px; max-width: 100%; padding: 0 18px 0 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: var(--text); cursor: pointer; font: inherit; }
-  .install:hover { border-color: var(--add); }
-  code { font-size: 16px; white-space: nowrap; }
-  span { min-width: 3.4em; color: var(--soft); font-size: 15px; text-align: right; }
-  @media (max-width: 420px) { .install { gap: 10px; padding: 0 14px; } code { font-size: 14px; } }
+  .install { display: inline-flex; align-items: center; gap: 18px; max-width: 100%; padding: 6px 7px 11px 20px; border: 0; border-radius: 14px; background: #060706; box-shadow: inset 0 2px 6px #000, 0 1px 0 #ffffff1c; color: var(--text); cursor: pointer; font: inherit; }
+  code { font-size: 16px; white-space: nowrap; } code::before { content: '$ '; color: var(--add); }
+  .key { min-height: 42px; min-width: 88px; padding: 0 16px; font-size: 16px; }
+  .install:hover .key { --face: var(--lit); } .install:active .key { translate: 0 5px; --deep: 0px; }
+  .install .done { --face: var(--add); --edge: var(--add-edge); color: var(--bg); }
+  @media (max-width: 420px) { .install { gap: 10px; padding-left: 13px; } code { font-size: 13.5px; } .key { min-width: 72px; padding: 0 10px; } }
 </style>
 <script>
   for (const b of document.querySelectorAll<HTMLButtonElement>('.install')) b.onclick = async () => {
     const say = b.querySelector('span')!
-    try { await navigator.clipboard.writeText(b.dataset.command!); say.textContent = 'Copied' } catch { say.textContent = 'Failed' }
-    setTimeout(() => { say.textContent = 'Copy' }, 1600)
+    try { await navigator.clipboard.writeText(b.dataset.command!); say.textContent = 'Copied'; say.classList.add('done') } catch { say.textContent = 'Failed' }
+    setTimeout(() => { say.textContent = 'Copy'; say.classList.remove('done') }, 1600)
   }
 </script>

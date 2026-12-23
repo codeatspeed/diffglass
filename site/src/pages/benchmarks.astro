@@ -1,26 +1,60 @@
 ---
-// The tables come straight from bench/results, and the text from bench/README.md.
+// The numbers come straight from bench/results, and the text from bench/README.md.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import Doc from '../doc.astro'
+import Results from '../components/Results.astro'
 import * as about from '../../../bench/README.md'
-import * as files from '../../../bench/results/files.md'
-import * as local from '../../../bench/results/local.md'
-import * as web from '../../../bench/results/web.md'
-import * as size from '../../../bench/results/size.md'
-import { html } from '../scripts/text'
-const text = (await html(about, 'bench')).replace(/<h1[\s\S]*?<\/h1>/, '')
+import * as filesTable from '../../../bench/results/files.md'
+import * as localTable from '../../../bench/results/local.md'
+import * as webTable from '../../../bench/results/web.md'
+import * as sizeTable from '../../../bench/results/size.md'
+import { html, sections } from '../scripts/text'
+
+const read = (name: string) => JSON.parse(readFileSync(resolve(`../bench/results/${name}.json`), 'utf8')) as Record<string, Record<string, Record<string, number>[]>>
+const tools = (all: Record<string, Record<string, number>[]>) => Object.entries(all).map(([name, runs]) => ({
+  name: name.replace(/ \(prints all\)|,.*/g, ''),
+  note: name.includes('(prints all)') ? 'prints everything, opens no viewer' : name.split(', ')[1] ?? '',
+  runs: Object.fromEntries(Object.keys(runs[0]).map(k => [k, runs.map(r => r[k])])),
+}))
+const input = ([title, all]: [string, Record<string, Record<string, number>[]>]) => {
+  const link = title.match(/^\[(.*?)\]/), [name, what] = link ? [link[1], title.split('): ')[1]] : title.split(': ')
+  return { title, short: name, sub: what.replace(/^a patch of |^two versions of a file of /, m => m.startsWith('a patch') ? '' : 'a file of '), rows: tools(all) }
+}
+const files = Object.entries(read('files')).map(input), local = Object.entries(read('local')).map(input), web = Object.entries(read('web')).map(input)
+// The sizes are one measurement each, and only in a table.
+const sizes = [...readFileSync(resolve('../bench/results/size.md'), 'utf8').matchAll(/^\| (\w+) \| (\d+) MB \| (\d+) \|/gm)]
+const size = [{ title: 'size', short: '', sub: '', rows: sizes.map(([, name, mb, n]) => ({ name, note: `${n} ${n === '1' ? 'package' : 'packages'}`, runs: { mb: [+mb] } })) }]
+
+const dots = 'The number is the median. Each dot is one run.'
+const time = { id: 'ms', label: 'Time', unit: 'ms', words: ['slower', 'faster'], note: dots }, first = { ...time, id: 'first' }
+const memory = { id: 'mb', label: 'Memory', unit: 'MB', words: ['more', 'less'], note: `${dots} Memory is that of the program and all it started.` }
+const smooth = { id: 'longest', label: 'Longest frame', unit: 'ms', words: ['longer', 'shorter'], note: `${dots} Scrolling for two seconds: 17 ms is a perfect score on this 60 Hz display.` }
+const got = { id: 'mb', label: 'Download', unit: 'MB', words: ['more', 'less'], note: dots }
+const parts = sections(await html(about, 'bench'))
 ---
 <Doc title="Diffglass benchmarks" description="Every result of the Diffglass benchmarks, how they were measured, and how to run them yourself.">
-  <h1>Benchmarks</h1>
-  <p>Median times on an Apple M2 with a 60 Hz display. Every input is real and public. Diffglass does not win all of them.</p>
-  <h2 id="files">Patches and files</h2>
-  <p>From the command to the first screen of changes. Tools marked "prints all" have no viewer: their time is for the whole diff.</p>
-  <Fragment set:html={await html(files, 'bench/results')} />
-  <h2 id="local">In the browser, on your own computer</h2>
-  <Fragment set:html={await html(local, 'bench/results')} />
-  <h2 id="pull-requests">Public pull requests</h2>
-  <p>Diffglass was not hosted yet for this test. Its page came from the same computer, with a simulated network delay.</p>
-  <Fragment set:html={await html(web, 'bench/results')} />
-  <h2 id="size">Size after npm install</h2>
-  <Fragment set:html={await html(size, 'bench/results')} />
-  <Fragment set:html={text} />
+  <div class="open">
+    <h1>Every result, also<br>the ones we lose.</h1>
+    <p>Measured on an Apple M2 with a 60 Hz display. Every input is real and public. These are replays of our measurements: nothing is measured on your computer.</p>
+  </div>
+  <Results id="files" title="Opening a diff" start={2} cases={files} metrics={[time, memory]}>
+    <Fragment slot="say">From the command to the first screen of changes. Some tools print the whole diff and have no viewer. For small diffs they win.</Fragment>
+    <Fragment set:html={await html(filesTable, 'bench/results')} />
+  </Results>
+  <Results id="local" title="In your browser" start={2} cases={local} metrics={[first, smooth]}>
+    <Fragment slot="say">Tools that show a page from your own computer, from the command to the first changes. Here, Diffglass runs as WebAssembly.</Fragment>
+    <Fragment set:html={await html(localTable, 'bench/results')} />
+  </Results>
+  <Results id="pull-requests" title="Pull requests" cases={web} metrics={[first, got, smooth]}>
+    <Fragment slot="say">From opening the link to the first changes. For this test, Diffglass's page came from the same computer, with a simulated network delay.</Fragment>
+    <Fragment set:html={await html(webTable, 'bench/results')} />
+  </Results>
+  <Results id="size" title="On your disk" cases={size} metrics={[{ ...memory, note: 'After npm install, with everything it brings along.' }]}>
+    <Fragment slot="say">What each tool takes after <code>npm install</code>.</Fragment>
+    <Fragment set:html={await html(sizeTable, 'bench/results')} />
+  </Results>
+  <div class="text">
+    {parts.map(p => <section id={p.id}><h2>{p.title}</h2><div set:html={p.html} /></section>)}
+  </div>
 </Doc>

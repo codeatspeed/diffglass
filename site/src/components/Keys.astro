@@ -1,0 +1,81 @@
+---
+// A keyboard that works on the live app. The keys and what they do come from the table in docs/guide.md.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import Live from './Live.astro'
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
+const table = readFileSync(resolve('../docs/guide.md'), 'utf8').split('## All keys')[1].split('\n## ')[0]
+const does: Record<string, string> = {}
+for (const [, left, text] of table.matchAll(/^\| (`.*?) \| (.*?) \|$/gm)) {
+  const codes = [...left.matchAll(/`([^`]+)`/g)].map(m => m[1]), plain = text.replaceAll('`', ''), both = plain.match(/^next and previous (.*)/)
+  codes.forEach((c, i) => { does[c] = both ? `${i ? 'previous' : 'next'} ${both[1]}` : plain })
+}
+const rows = ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM,./'].map(r => [...r])
+const more = [['?', '?'], ['Shift+C', 'C'], ['Cmd+K', 'k'], ['Esc', 'Escape']]
+does.Esc = 'close what is open'
+---
+<div class="keys">
+  <Live />
+  <div class="screen">
+    <iframe title="Diffglass, live" data-app={`${base}playground/app/index.html`} tabindex="-1"></iframe>
+    <button class="cover" type="button" aria-label="Use it with the mouse"><span class="key">Use it with the mouse</span></button>
+  </div>
+  <div class="deck">
+    <p class="now" aria-live="polite"><strong>J</strong> <span>{does.J}</span></p>
+    <div class="board" aria-label="Keys of Diffglass">
+      {rows.map((r, i) => <div class="row" style={`--in: ${i}`}>
+        {r.map(k => does[k] ? <button class="key cap" type="button" data-send={k.toLowerCase()} data-name={k} data-does={does[k]} title={does[k]}>{k}</button> : <span class="key cap off" aria-hidden="true">{k}</span>)}
+      </div>)}
+      <div class="row last">
+        {more.map(([name, send]) => <button class="key cap long" type="button" data-send={send} data-name={name} data-does={does[name]} title={does[name]}>{name}</button>)}
+      </div>
+    </div>
+    <p class="hint">Click a key, or type on your own keyboard. A few need what this sample does not have: a git repository, comments or notes.</p>
+  </div>
+</div>
+<style>
+  .keys { margin-top: clamp(28px, 3vw, 48px); border-top: 1px solid var(--line); }
+  .screen { position: relative; height: calc(100svh - 440px); min-height: 380px; overflow: hidden; background: #161616; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; transform-origin: 0 0; }
+  .deck { display: grid; justify-items: center; gap: 14px; padding: 18px var(--side) 20px; background: linear-gradient(#232623, var(--raised)); border-block: 1px solid #383c38; }
+  .now { max-width: none; font: 600 clamp(1.4rem, 2.6vw, 2.2rem)/1.1 var(--display); letter-spacing: -.02em; text-align: center; } .now strong { color: var(--add); margin-right: .35em; } .now span::first-letter { text-transform: uppercase; }
+  .board { display: grid; gap: 10px; } .row { display: flex; gap: 8px; padding-left: calc(var(--in, 0) * 22px); } .last { padding: 0; justify-content: center; }
+  .cap { width: 58px; min-height: 50px; padding: 0; font-size: 19px; } .long { width: auto; padding: 0 20px; font-size: 17px; }
+  .off { --face: #1f221f; --edge: #131513; color: #565b55; cursor: default; }
+  .hint { max-width: none; color: var(--soft); font-size: 16px; text-align: center; }
+  @media (max-width: 780px) {
+    .screen { height: 46svh; } .board { width: 100%; gap: 11px; } .row { gap: 4px; padding-left: calc(var(--in, 0) * 9px); } .last { padding: 0; gap: 8px; } .cap { flex: 1; width: auto; min-width: 0; min-height: 46px; font-size: 16px; border-radius: 8px; } .long { padding: 0 6px; font-size: 15px; }
+  }
+</style>
+<script>
+  import { cover, fit, press, soon } from '../scripts/live'
+  const root = document.querySelector<HTMLElement>('.keys')!, box = root.querySelector<HTMLElement>('.screen')!, frame = box.querySelector('iframe')!
+  const strong = root.querySelector('.now strong')!, span = root.querySelector('.now span')!
+  const caps = [...root.querySelectorAll<HTMLButtonElement>('button.cap')]
+  fit(box, frame)
+  soon(box, frame, 'sample=release')
+  cover(box, frame)
+  // These open something that takes letters, or covers the diff; the next key closes it first.
+  const OPENS = new Set(['m', '/', 'f', '?', 'Cmd+K'])
+  let open = false
+  const go = (b: HTMLButtonElement) => {
+    const name = b.dataset.name!, send = b.dataset.send!
+    strong.textContent = name
+    span.textContent = b.dataset.does!
+    b.classList.add('down')
+    setTimeout(() => b.classList.remove('down'), 130)
+    if (open) press(frame, 'Escape')
+    press(frame, send, name === 'Cmd+K' ? { metaKey: true } : {})
+    open = OPENS.has(name === 'Cmd+K' ? name : send)
+  }
+  for (const b of caps) b.onclick = () => go(b)
+  let seen = false
+  new IntersectionObserver(([e]) => { seen = e.isIntersecting }, { threshold: .4 }).observe(root.querySelector('.deck')!)
+  addEventListener('keydown', e => {
+    if (!seen || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, textarea')) return
+    const b = caps.find(c => c.dataset.send === e.key && c.dataset.name !== 'Cmd+K')
+    if (!b) return
+    e.preventDefault()
+    go(b)
+  })
+</script>

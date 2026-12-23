@@ -1,6 +1,7 @@
 ---
 // The real tool, driven by scrolling. Where the screen is too narrow for it, recordings take its place.
 import Clip from './Clip.astro'
+import Live from './Live.astro'
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
 const steps = [
   { sample: 'reformatted', keys: 'x', key: 'X', does: 'Switch between lines and code', title: 'It compares code, not lines', text: 'One long call became eight short lines. Diffglass knows it is the same call, and marks only the number that changed.', clip: 'syntax', label: 'The same change compared line by line and then as code' },
@@ -20,14 +21,15 @@ const steps = [
           <h3>{s.title}</h3>
           <p>{s.text}</p>
           {s.key && <button type="button"><kbd>{s.key}</kbd>{s.does}</button>}
-          <div class="clip-box"><Clip name={s.clip} label={s.label} /></div>
+          <div class="clip-box"><Live kind="Recording">The Mac app. Larger screens get the live app here.</Live><Clip name={s.clip} label={s.label} /></div>
         </li>
       ))}
     </ol>
     <div class="stage">
       <div class="frame">
+        <Live />
         <iframe title="Diffglass, live" data-app={`${base}playground/app/index.html`} tabindex="-1"></iframe>
-        <button class="cover" type="button"><span>Click to use it yourself</span></button>
+        <button class="cover" type="button"><span class="key">Click to use it yourself</span></button>
       </div>
     </div>
   </div>
@@ -46,11 +48,8 @@ const steps = [
   li button:active kbd, .down kbd { translate: 0 3px; border-bottom-width: 2px; background: var(--add); color: var(--bg); }
   .stage { position: relative; }
   .frame { position: sticky; top: 9vh; height: 82vh; border: 1px solid #383c38; border-right: 0; border-radius: 16px 0 0 16px; overflow: hidden; background: #161616; box-shadow: 0 40px 120px #000c; }
-  iframe { display: block; width: 100%; height: 100%; border: 0; }
-  .cover { position: absolute; inset: 0; display: grid; place-items: end center; padding: 22px; border: 0; background: none; cursor: pointer; }
-  .cover span { padding: 11px 20px; border-radius: 10px; background: var(--text); color: var(--bg); font: 600 16px var(--body); box-shadow: 0 8px 30px #000a; transition: background .15s; }
-  .cover:hover span { background: var(--add); }
-  .using .cover { display: none; } .using { border-color: var(--add); }
+  iframe { display: block; width: 100%; height: calc(100% - 40px); border: 0; }
+  .using { border-color: var(--add); }
   .clip-box { display: none; width: 100%; }
   h2 { font-size: clamp(2.7rem, 7.4vw, 7.6rem); letter-spacing: -.04em; line-height: .92; } .slim { display: none; }
   @media (max-width: 1080px) {
@@ -60,19 +59,16 @@ const steps = [
   }
 </style>
 <script>
+  import { cover, press } from '../scripts/live'
   const tour = document.querySelector<HTMLElement>('.tour')!, box = tour.querySelector<HTMLElement>('.frame')!
   const frame = box.querySelector('iframe')!, steps = [...tour.querySelectorAll<HTMLElement>('li')]
   const wide = matchMedia('(min-width: 1081px)')
   let on: HTMLElement | null = null, turn = 0
 
-  const press = (keys: string) => {
-    const body = frame.contentDocument?.body
-    for (const key of keys) body?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
-  }
   const push = (li: HTMLElement) => {
     li.classList.add('down')
     setTimeout(() => li.classList.remove('down'), 160)
-    press(li.dataset.keys!)
+    for (const key of li.dataset.keys!) press(frame, key)
   }
   const wait = (ms: number) => new Promise(done => setTimeout(done, ms))
   /// Until the tool has drawn: it takes the canvas's size with its first frame.
@@ -122,7 +118,5 @@ const steps = [
   }
   tour.classList.toggle('live', wide.matches)
   wide.addEventListener('change', () => tour.classList.toggle('live', wide.matches))
-  // Until it is clicked, the wheel scrolls this page and not the diff.
-  box.querySelector<HTMLButtonElement>('.cover')!.onclick = () => { box.classList.add('using'); frame.contentWindow!.focus() }
-  box.addEventListener('pointerleave', () => box.classList.remove('using'))
+  cover(box, frame)
 </script>

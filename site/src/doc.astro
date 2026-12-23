@@ -1,26 +1,27 @@
 ---
-// A page of text: the guide and the benchmarks.
+// The guide and the benchmarks: something to play with at the top, and the text below it.
 import Layout from './layout.astro'
+import Header from './components/Header.astro'
+import Footer from './components/Footer.astro'
 const { title, description } = Astro.props
-const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
 ---
 <Layout title={title} description={description}>
-  <header>
-    <a class="logo" href={base}><img src={`${base}icon.svg`} alt="" width="28" height="28">Diffglass</a>
-    <nav><a href={`${base}playground/`}>Playground</a><a href={`${base}guide/`}>Guide</a><a href={`${base}benchmarks/`}>Benchmarks</a></nav>
-  </header>
-  <main><slot /></main>
+  <Header />
+  <main class="doc"><slot /></main>
+  <Footer />
 </Layout>
 <style is:global>
-  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 20px; padding: 24px var(--side); }
-  .logo { display: flex; align-items: center; gap: 10px; font: 600 21px var(--display); text-decoration: none; }
-  nav { display: flex; gap: clamp(16px, 2.4vw, 32px); font-size: 17px; } nav a { text-decoration: none; padding: 8px 0; }
-  main { max-width: 940px; margin: 0 auto; padding: clamp(40px, 7vw, 96px) var(--side) 120px; }
-  main h1 { margin-bottom: .6em; font-size: clamp(2.7rem, 7vw, 5.6rem); letter-spacing: -.04em; }
-  main h2 { margin: 2.2em 0 .7em; font-size: clamp(1.7rem, 3vw, 2.4rem); scroll-margin-top: 24px; }
-  main p, main li { max-width: 42em; } main p { margin: 0 0 1em; } main ul { margin: 0 0 1em; padding-left: 1.2em; } main li { margin-bottom: .4em; }
-  main code { padding: .12em .38em; border-radius: 5px; background: var(--raised); font-size: .88em; } main pre { overflow-x: auto; padding: 18px 20px; border-radius: 10px; background: var(--raised) !important; } main pre code { padding: 0; background: none; }
-  .scroll { overflow-x: auto; margin: 0 0 1.8em; } main table { width: 100%; border-collapse: collapse; font-size: 16.5px; font-variant-numeric: tabular-nums; }
-  main th, main td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; } main th { color: var(--soft); font-weight: 500; } main thead:not(:has(th:not(:empty))) { display: none; }
-  main td:first-child { white-space: nowrap; }
+  .doc .open { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 28px 48px; padding: clamp(40px, 4.6vw, 80px) var(--side) 0; }
+  .doc .open h1 { font-size: clamp(2.9rem, 8.6vw, 9rem); font-weight: 650; letter-spacing: -.045em; line-height: .88; } .doc .open p { max-width: 24em; font-size: 20px; color: var(--soft); }
+  .doc .text { padding: clamp(80px, 10vw, 160px) var(--side) 60px; }
+  .doc .text section { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: 20px 4vw; padding: 44px 0 34px; border-top: 1px solid var(--line); scroll-margin-top: 12px; }
+  .doc .text h2 { position: sticky; top: 32px; align-self: start; font-size: clamp(1.9rem, 3.3vw, 3.1rem); line-height: 1; letter-spacing: -.03em; }
+  .doc .text section > div { min-width: 0; }
+  .doc :is(.text, .tables) :is(p, li) { max-width: 42em; } .doc :is(.text, .tables) p { margin: 0 0 1em; } .doc .text ul { margin: 0 0 1em; padding-left: 1.2em; } .doc .text li { margin-bottom: .45em; }
+  .doc code { padding: .12em .38em; border-radius: 5px; background: var(--raised); font-size: .88em; }
+  .doc pre { overflow-x: auto; margin: 0 0 1.4em; padding: 18px 20px; border-radius: 14px; background: #060706 !important; box-shadow: inset 0 2px 6px #000, 0 1px 0 #ffffff1c; } .doc pre code { padding: 0; background: none; }
+  .doc .scroll { overflow-x: auto; margin: 0 0 1.8em; } .doc table { width: 100%; border-collapse: collapse; font-size: 16.5px; font-variant-numeric: tabular-nums; }
+  .doc :is(th, td) { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; } .doc th { color: var(--soft); font-weight: 500; } .doc thead:not(:has(th:not(:empty))) { display: none; }
+  .doc td:first-child { white-space: nowrap; }
+  @media (max-width: 860px) { .doc .text section { grid-template-columns: minmax(0, 1fr); } .doc .text h2 { position: static; } .doc td:first-child { white-space: normal; } }
 </style>

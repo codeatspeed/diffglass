@@ -1,12 +1,15 @@
 ---
 // Every line of a real patch as one pixel. scripts/pixels.py made the picture.
 const src = `${import.meta.env.BASE_URL.replace(/\/?$/, '/')}media/linux.png`
+import Live from './Live.astro'
 ---
+<div class="note"><Live kind="Picture">Made from the real patch, one pixel for each line. Green was added, red was removed.</Live></div>
 <div class="field">
   <img src={src} width="1600" height="917" loading="lazy" alt="1,466,983 pixels in rows: green for added lines, red for removed ones, and dark for lines that did not change.">
   <div class="lens" style={`background-image: url(${src})`} aria-hidden="true"></div>
 </div>
 <style>
+  .note { margin-inline: calc(var(--side) * -1); }
   .field { position: relative; overflow: hidden; margin-inline: calc(var(--side) * -1); touch-action: pan-y; }
   img { display: block; width: 100%; min-width: 1600px; height: auto; image-rendering: pixelated; }
   .lens { position: absolute; left: 0; top: 0; width: 260px; height: 260px; margin: -130px 0 0 -130px; border-radius: 50%; image-rendering: pixelated; background-repeat: no-repeat; pointer-events: none; scale: 0; transition: scale .3s cubic-bezier(.2, .9, .3, 1.2);

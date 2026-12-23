@@ -1,0 +1,102 @@
+---
+// One group of measurements: pick an input and what to compare, and see every tool and every single run.
+// The numbers come from bench/results; without JavaScript the tables below them are still there.
+const { id, title, cases, metrics, start = 0 } = Astro.props
+---
+<section class="results" id={id} data-of={JSON.stringify({ cases, metrics, start })} style={`--rows: ${cases[start].rows.length}`}>
+  <div class="top"><h2>{title}</h2><div class="say"><slot name="say" /></div></div>
+  <div class="pick">
+    {cases.length > 1 && <div role="group" aria-label="Input">
+      {cases.map((c: { short: string, sub: string }, i: number) => <button class="key case" type="button" aria-pressed={String(i === start)}><span>{c.short}</span><small>{c.sub}</small></button>)}
+    </div>}
+    <div class="right">
+      <button class="key replay" type="button">Replay at real speed</button>
+      {metrics.length > 1 && <div role="group" aria-label="Compare">
+        {metrics.map((m: { label: string }, i: number) => <button class="key metric" type="button" aria-pressed={String(!i)}>{m.label}</button>)}
+      </div>}
+    </div>
+  </div>
+  <div class="lanes" role="list"></div>
+  <p class="note"></p>
+  <details><summary>Show the table</summary><div class="tables"><slot /></div></details>
+</section>
+<style>
+  .results { padding-top: clamp(70px, 9vw, 140px); }
+  .top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 20px 48px; padding: 0 var(--side); margin-bottom: 34px; }
+  h2 { font-size: clamp(2.3rem, 5.6vw, 5.4rem); letter-spacing: -.04em; line-height: .95; } .say { max-width: 27em; color: var(--soft); }
+  .pick { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px 32px; padding: 0 var(--side) 24px; } .pick [role=group] { display: flex; flex-wrap: wrap; gap: 10px; }
+  .case { flex-direction: column; gap: 0; align-items: start; min-height: 58px; padding: 0 18px; line-height: 1.2; } .case small { font-weight: 400; font-size: 14px; opacity: .72; }
+  .right { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 28px; }
+  .lanes { --lane: clamp(76px, 7.4vw, 104px); } .lanes:empty { min-height: calc(var(--rows) * var(--lane)); }
+  .lanes :global(.lane) { position: relative; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 20px; height: var(--lane); padding: 0 var(--side) 6px; border-bottom: 1px solid var(--bg); background: #1b1d1b; overflow: hidden; isolation: isolate; }
+  .lanes :global(.ours) { background: var(--add-calm); } .lanes :global(.worse) { background: var(--del-calm); }
+  .lanes :global(.bar) { position: absolute; inset: 0; z-index: -1; min-width: 3px; background: #363b36; transform-origin: left; }
+  .lanes :global(.ours .bar) { background: var(--add-row); } .lanes :global(.worse .bar) { background: var(--del-row); }
+  .lanes :global(.run) { position: absolute; bottom: 9px; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; background: var(--text); opacity: .62; }
+  .lanes :global(.ours .run) { background: var(--add); } .lanes :global(.worse .run) { background: var(--del); }
+  .lanes :global(.name) { font: 600 clamp(1.35rem, 2.9vw, 2.7rem)/1.05 var(--display); letter-spacing: -.02em; min-width: 0; }
+  .lanes :global(small) { display: inline-block; margin-left: .7em; color: var(--soft); font: 400 clamp(.8rem, 1.15vw, 1rem)/1.2 var(--body); letter-spacing: 0; }
+  .lanes :global(.value) { display: grid; justify-items: end; font: 600 clamp(1.35rem, 2.9vw, 2.7rem)/1.05 var(--display); font-variant-numeric: tabular-nums; }
+  .lanes :global(.ours .value) { color: var(--add); } .lanes :global(.worse .value) { color: var(--del); }
+  .note { max-width: none; padding: 20px var(--side) 0; color: var(--soft); font-size: 16.5px; }
+  .replay[hidden] { display: none; }
+  details { padding: 10px var(--side) 0; } summary { width: fit-content; padding: 6px 0; cursor: pointer; text-decoration: underline; text-underline-offset: .2em; } summary:hover { color: var(--add); } .tables { max-width: 940px; padding-top: 18px; }
+  @media (max-width: 640px) { .lanes { --lane: 88px; } .lanes :global(small) { display: block; margin: 3px 0 0; } }
+  @media (prefers-reduced-motion: no-preference) {
+    .lanes :global(.bar) { animation: grow .7s cubic-bezier(.16, 1, .3, 1); } .lanes :global(.run) { animation: show .3s .5s backwards; }
+    .playing :global(.bar) { animation: none; } .playing :global(.run) { visibility: hidden; }
+    @keyframes grow { from { scale: 0 1; } } @keyframes show { from { opacity: 0; } }
+  }
+</style>
+<script>
+  type Row = { name: string, note: string, runs: Record<string, number[]> }
+  type Metric = { id: string, label: string, unit: 'ms' | 'MB', words: [string, string], note: string }
+  const middle = (v: number[]) => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2 }
+  const say = (v: number, unit: string) => unit === 'MB' ? `${v < 10 && v % 1 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US')} MB` : v < 1000 ? `${Math.round(v)} ms` : `${(v / 1000).toFixed(2)} s`
+  const el = (kind: string, name: string, text = '') => { const e = document.createElement(kind); e.className = name; e.textContent = text; return e }
+
+  for (const root of document.querySelectorAll<HTMLElement>('.results')) {
+    const { cases, metrics, start } = JSON.parse(root.dataset.of!) as { cases: { rows: Row[] }[], metrics: Metric[], start: number }
+    const box = root.querySelector<HTMLElement>('.lanes')!, replay = root.querySelector<HTMLButtonElement>('.replay')!, note = root.querySelector('.note')!
+    const inputs = [...root.querySelectorAll('.case')], kinds = [...root.querySelectorAll('.metric')]
+    let at = start, kind = 0, frame = 0, lanes: { v: number, bar: HTMLElement, out: Text }[] = []
+    const draw = () => {
+      cancelAnimationFrame(frame)
+      box.classList.remove('playing')
+      const m = metrics[kind], rows = cases[at].rows.map(r => ({ ...r, v: middle(r.runs[m.id]) })).sort((a, b) => a.v - b.v)
+      const ours = rows.find(r => r.name.startsWith('Diffglass'))!.v, all = Math.max(...rows.flatMap(r => r.runs[m.id])) * 1.01
+      lanes = []
+      box.replaceChildren(...rows.map(r => {
+        const mine = r.name.startsWith('Diffglass'), by = r.v / ours, near = by > .87 && by < 1.15
+        const lane = el('div', `lane ${mine ? 'ours' : by >= 1.15 ? 'worse' : ''}`), bar = el('span', 'bar'), name = el('span', 'name', r.name), value = el('span', 'value')
+        lane.setAttribute('role', 'listitem')
+        bar.style.width = `${r.v / all * 100}%`
+        if (r.note) name.append(el('small', '', r.note))
+        const out = new Text(say(r.v, m.unit)), factor = by >= 1 ? by : 1 / by
+        value.append(out, el('small', '', mine ? '' : near ? 'about the same' : `${factor < 9.5 ? factor.toFixed(1) : Math.round(factor)}× ${by > 1 ? m.words[0] : m.words[1]}`))
+        lane.append(bar, name, value, ...(r.runs[m.id].length > 1 ? r.runs[m.id] : []).map(v => { const dot = el('i', 'run'); dot.style.left = `${v / all * 100}%`; return dot }))
+        lanes.push({ v: r.v, bar, out })
+        return lane
+      }))
+      replay.hidden = m.unit !== 'ms' || m.id === 'longest' || matchMedia('(prefers-reduced-motion: reduce)').matches
+      note.textContent = m.note
+      inputs.forEach((b, i) => b.setAttribute('aria-pressed', String(i === at)))
+      kinds.forEach((b, i) => b.setAttribute('aria-pressed', String(i === kind)))
+    }
+    inputs.forEach((b, i) => b.addEventListener('click', () => { at = i; draw() }))
+    kinds.forEach((b, i) => b.addEventListener('click', () => { kind = i; draw() }))
+    replay.onclick = () => {
+      cancelAnimationFrame(frame)
+      box.classList.add('playing')
+      const from = performance.now(), last = Math.max(...lanes.map(l => l.v))
+      const step = (now: number) => {
+        const t = Math.max(0, now - from)
+        for (const l of lanes) { l.bar.style.transform = `scaleX(${Math.min(t / l.v, 1)})`; l.out.data = say(Math.min(t, l.v), 'ms') }
+        if (t < last) frame = requestAnimationFrame(step)
+        else box.classList.remove('playing')
+      }
+      frame = requestAnimationFrame(step)
+    }
+    draw()
+  }
+</script>

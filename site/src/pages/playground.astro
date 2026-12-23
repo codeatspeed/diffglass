@@ -1,5 +1,6 @@
 ---
 import Layout from '../layout.astro'
+import Live from '../components/Live.astro'
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
 const samples = [['reformatted', 'Reformatted'], ['moved', 'Moved code'], ['pictures', 'Image and table'], ['release', '258 files'], ['linux', 'Linux 6.1 (10 MB)']]
 ---
@@ -8,28 +9,28 @@ const samples = [['reformatted', 'Reformatted'], ['moved', 'Moved code'], ['pict
     <header>
       <a class="logo" href={base} aria-label="Diffglass, home"><img src={`${base}icon.svg`} alt="" width="26" height="26"></a>
       <nav aria-label="Samples">
-        {samples.map(([id, name]) => <button type="button" data-sample={id}>{name}</button>)}
-        <button type="button" data-sample="">Your own diff</button>
+        {samples.map(([id, name]) => <button class="key" type="button" data-sample={id}>{name}</button>)}
+        <button class="key" type="button" data-sample="">Your own diff</button>
       </nav>
       <span class="offline" role="status"></span>
-      <a class="get" href={`${base}#install`}>Install</a>
+      <a class="get key main" href={`${base}#install`}>Install</a>
     </header>
+    <Live>Your files stay on your device.</Live>
     <p class="narrow">Diffglass needs a wider screen. Open this page on a computer to try it properly.</p>
     <iframe title="Diffglass" src="about:blank" allow="clipboard-write" data-app={`${base}playground/app/index.html`}></iframe>
   </div>
 </Layout>
 <style>
-  .page { display: grid; grid-template-rows: auto auto 1fr; height: 100dvh; }
+  .page { display: grid; grid-template-rows: auto auto auto 1fr; height: 100dvh; }
   header { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--raised); font-size: 15px; }
   .logo { display: grid; flex: none; }
-  nav { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; margin-right: auto; }
-  button { flex: none; min-height: 36px; padding: 0 13px; border: 0; border-radius: 8px; background: none; color: var(--soft); font: 500 15px var(--body); cursor: pointer; }
-  button:hover { color: var(--text); } button[aria-pressed=true] { background: #30332f; color: var(--text); }
+  nav { display: flex; gap: 7px; padding: 2px 1px 0; min-width: 0; overflow-x: auto; scrollbar-width: none; margin-right: auto; }
+  .key { flex: none; min-height: 34px; margin-bottom: 4px; padding: 0 13px; border-radius: 8px; font-size: 15px; --deep: 4px; }
+  .key:active { translate: 0 4px; } .key[aria-pressed=true] { translate: 0 2px; --deep: 2px; }
   .offline { flex: none; color: var(--soft); } .offline[data-ready] { color: var(--add); }
-  .get { flex: none; }
   .narrow { display: none; max-width: none; padding: 10px 16px; background: #2b2415; color: #e9dcc0; font-size: 15px; }
-  iframe { grid-row: 3; display: block; width: 100%; height: 100%; border: 0; background: #161616; }
-  @media (max-width: 680px) { .offline { display: none; } .narrow { display: block; } button { min-height: 44px; } }
+  iframe { grid-row: 4; display: block; width: 100%; height: 100%; border: 0; background: #161616; }
+  @media (max-width: 680px) { .offline { display: none; } .narrow { display: block; } .key { min-height: 42px; } }
 </style>
 <script>
   const frame = document.querySelector('iframe')!, says = document.querySelector<HTMLElement>('.offline')!

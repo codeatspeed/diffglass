@@ -1,0 +1,19 @@
+---
+// Says what a window on this website is. `kind` is live, or what else it is.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { gzipSync } from 'node:zlib'
+const { kind = 'live' } = Astro.props
+const size = kind === 'live' ? Math.round(gzipSync(readFileSync(resolve('../dist/surface.wasm')), { level: 9 }).length / 1000) : 0
+---
+<p class:list={['what', kind]}>
+  {kind === 'live'
+    ? <><strong>Live</strong><span>The Diffglass app itself, compiled to WebAssembly ({size} KB) and running in this tab. <em><slot>Not a video.</slot></em></span></>
+    : <><strong>{kind}</strong><span><slot /></span></>}
+</p>
+<style>
+  .what { display: flex; align-items: baseline; gap: 12px; max-width: none; margin: 0; padding: 9px 16px; background: var(--raised); color: var(--soft); font-size: 15.5px; line-height: 1.35; text-wrap: auto; }
+  strong { flex: none; padding: 1px 9px 2px; border-radius: 5px; background: #30332f; color: var(--text); font-weight: 600; }
+  .live strong { background: var(--add); color: var(--bg); }
+  em { font-style: normal; color: var(--text); }
+</style>
