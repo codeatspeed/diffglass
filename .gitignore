@@ -13,3 +13,5 @@
 /npm/README.md
 /npm/LICENSE
 *.tgz
+/bench/.data/
+__pycache__/

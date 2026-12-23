@@ -1,0 +1,396 @@
+{
+ "Linux 6.1.1: a patch of 1,127 lines": {
+  "Diffglass --web": [
+   {
+    "first": 156,
+    "mb": 2.09,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 159,
+    "mb": 2.09,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 155,
+    "mb": 2.09,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 158,
+    "mb": 2.09,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 157,
+    "mb": 2.09,
+    "late": 0,
+    "longest": 17
+   }
+  ],
+  "difit": [
+   {
+    "first": 239,
+    "mb": 0.99,
+    "late": 2,
+    "longest": 33
+   },
+   {
+    "first": 251,
+    "mb": 0.99,
+    "late": 2,
+    "longest": 33
+   },
+   {
+    "first": 239,
+    "mb": 0.99,
+    "late": 2,
+    "longest": 33
+   },
+   {
+    "first": 242,
+    "mb": 0.99,
+    "late": 2,
+    "longest": 33
+   },
+   {
+    "first": 242,
+    "mb": 0.99,
+    "late": 3,
+    "longest": 33
+   }
+  ]
+ },
+ "Linux 6.1.50: a patch of 619,179 lines": {
+  "Diffglass --web": [
+   {
+    "first": 180,
+    "mb": 22.2,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 187,
+    "mb": 22.2,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 177,
+    "mb": 22.2,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 170,
+    "mb": 22.2,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 174,
+    "mb": 22.2,
+    "late": 0,
+    "longest": 17
+   }
+  ],
+  "difit": [
+   {
+    "first": 1935,
+    "mb": 53.7,
+    "late": 5,
+    "longest": 183
+   },
+   {
+    "first": 1958,
+    "mb": 53.7,
+    "late": 6,
+    "longest": 183
+   },
+   {
+    "first": 1932,
+    "mb": 53.7,
+    "late": 5,
+    "longest": 183
+   },
+   {
+    "first": 2001,
+    "mb": 53.7,
+    "late": 4,
+    "longest": 183
+   },
+   {
+    "first": 1948,
+    "mb": 53.7,
+    "late": 5,
+    "longest": 183
+   }
+  ]
+ },
+ "Linux 6.1: a patch of 1,466,983 lines": {
+  "Diffglass --web": [
+   {
+    "first": 189,
+    "mb": 55.12,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 192,
+    "mb": 55.12,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 205,
+    "mb": 55.12,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 191,
+    "mb": 55.12,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 175,
+    "mb": 55.12,
+    "late": 0,
+    "longest": 17
+   }
+  ],
+  "difit": [
+   {
+    "first": 3954,
+    "mb": 130.28,
+    "late": 7,
+    "longest": 317
+   },
+   {
+    "first": 3952,
+    "mb": 130.28,
+    "late": 5,
+    "longest": 317
+   },
+   {
+    "first": 4025,
+    "mb": 130.28,
+    "late": 5,
+    "longest": 333
+   },
+   {
+    "first": 3992,
+    "mb": 130.28,
+    "late": 5,
+    "longest": 317
+   },
+   {
+    "first": 4005,
+    "mb": 130.28,
+    "late": 5,
+    "longest": 317
+   }
+  ]
+ },
+ "flags.rs: two versions of a file of 11,698 lines": {
+  "Diffglass --web": [
+   {
+    "first": 155,
+    "mb": 2.12,
+    "late": 1,
+    "longest": 33
+   },
+   {
+    "first": 156,
+    "mb": 2.12,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 158,
+    "mb": 2.12,
+    "late": 1,
+    "longest": 33
+   },
+   {
+    "first": 167,
+    "mb": 2.12,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 158,
+    "mb": 2.12,
+    "late": 0,
+    "longest": 17
+   }
+  ],
+  "difit": [
+   {
+    "first": 485,
+    "mb": 1.07,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 427,
+    "mb": 1.07,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 431,
+    "mb": 1.07,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 441,
+    "mb": 1.07,
+    "late": 1,
+    "longest": 33
+   },
+   {
+    "first": 418,
+    "mb": 1.07,
+    "late": 0,
+    "longest": 17
+   }
+  ],
+  "Visual Studio Code": [
+   {
+    "first": 1995,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1939,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1981,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 2027,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 18
+   },
+   {
+    "first": 2040,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 17
+   }
+  ]
+ },
+ "checker.ts: two versions of a file of 52,220 lines": {
+  "Diffglass --web": [
+   {
+    "first": 192,
+    "mb": 3.88,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 247,
+    "mb": 3.88,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 175,
+    "mb": 3.88,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 181,
+    "mb": 3.88,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 186,
+    "mb": 3.88,
+    "late": 0,
+    "longest": 17
+   }
+  ],
+  "difit": [
+   {
+    "first": 4682,
+    "mb": 4.38,
+    "late": 30,
+    "longest": 100
+   },
+   {
+    "first": 4905,
+    "mb": 4.38,
+    "late": 30,
+    "longest": 100
+   },
+   {
+    "first": 4757,
+    "mb": 4.38,
+    "late": 30,
+    "longest": 100
+   },
+   {
+    "first": 4732,
+    "mb": 4.38,
+    "late": 28,
+    "longest": 100
+   },
+   {
+    "first": 4820,
+    "mb": 4.38,
+    "late": 30,
+    "longest": 117
+   }
+  ],
+  "Visual Studio Code": [
+   {
+    "first": 4243,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 18
+   },
+   {
+    "first": 4224,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 18
+   },
+   {
+    "first": 4627,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 18
+   },
+   {
+    "first": 4222,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 4136,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 18
+   }
+  ]
+ }
+}

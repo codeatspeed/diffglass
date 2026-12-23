@@ -1,0 +1,6 @@
+{
+  "name": "diffglass-bench-tools",
+  "private": true,
+  "description": "The versions of other tools that bench/ compares with",
+  "dependencies": { "difit": "5.0.12", "hunkdiff": "0.26.0" }
+}
