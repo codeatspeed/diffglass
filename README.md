@@ -28,7 +28,7 @@ Changed PNG, JPEG, GIF, WebP, BMP and SVG images are shown old and new: side by 
 as an onion skin. They come from the pull request, from the git repository you run `bdiff` in, or from
 the patch itself when it was made with `git diff --binary`. The native window draws SVG without text,
 style sheets, masks, filters or radial gradients, and says "simplified" when an image has any; the
-browser leaves nothing out. Animations show their first frame in the native window.
+browser draws those too. Animations show their first frame in the native window.
 
 Building needs a `clang` based on LLVM 19 or newer.
 File, pipe and empty input, the keyboard, the palette, scrolling, the scrollbar, the sidebar and
