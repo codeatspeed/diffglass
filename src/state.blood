@@ -203,6 +203,12 @@ pub struct State {
     priv cols: u64 = 0
     /// The lines that scroll, for this layout and the open files.
     pub lines: diffglass.split.Lines = diffglass.split.Lines {}
+    /// The keys of files with something saved (see `saved`); the host fills it in before `load`.
+    pub known: Vec<u64> = []
+    /// Every file's key, once one is needed.
+    priv keys: Vec<u64> = []
+    /// What the host should save.
+    pub outbox: Vec<diffglass.saved.Entry> = []
     /// For every file: only its header shows, and the reader is done with it.
     pub closed: Vec<bool> = []
     pub viewed: Vec<bool> = []
@@ -347,6 +353,7 @@ pub fn State.load(mut s: State, move text: str) {
     s.doc = if s.fetchable { diffglass.parser.parse_pictures(move text) } else { diffglass.parser.parse_diff(move text) }
     s.closed = []
     s.viewed = []
+    s.keys = []
     s.file_icons = []
     for f in 0..s.doc.files.len() {
         s.closed.push(diffglass.generated.is_generated(s.doc, f))
@@ -457,6 +464,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let light = !s.light()
             // Back at what the system uses, it follows the system again.
             s.theme = if light == s.system_light { .None } else { .Some(light) }
+            save_settings(mut s)
         }
         .FilterOpen => {
             if s.has_doc() {
@@ -541,18 +549,21 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.split = !s.split
                 lay_out(mut s)
                 s.scroll_x = std.num.min(s.scroll_x, scroll_x_max(s))
+                save_settings(mut s)
             }
             // Space must page the diff again, not press the button that was just clicked.
             cmds.focus(ui.Id.none())
         }
         .ToggleWrap => {
             s.wrap = !s.wrap
+            save_settings(mut s)
             s.scroll_x = 0.0
             lay_out(mut s)
             cmds.focus(ui.Id.none())
         }
         .ToggleSpace => {
             s.no_space = !s.no_space
+            save_settings(mut s)
             s.mates = if s.no_space { diffglass.space.mates(s.doc) } else { [] }
             s.change = Rows {}
             lay_out(mut s)
@@ -1019,6 +1030,59 @@ priv fn set_closed(mut s: State, f: u64, closed: bool) {
 priv fn set_viewed(mut s: State, f: u64, viewed: bool) {
     s.viewed[f] = viewed
     set_closed(mut s, f, viewed)
+    save_file(mut s, f)
+}
+
+// ── What is kept between runs ─────────────────────────────────────────────────────────────────
+
+priv fn save_settings(mut s: State) {
+    let theme = match s.theme { .None => "system", .Some(light) => if light { "light" } else { "dark" } }
+    s.outbox.push(diffglass.saved.Entry {
+        name: diffglass.saved.SETTINGS.clone()
+        text: "split=${s.split}\nwrap=${s.wrap}\nno_space=${s.no_space}\ntheme=$theme\n"
+    })
+}
+
+priv fn need_keys(mut s: State) {
+    if s.keys.len() == s.doc.files.len() { return }
+    for f in 0..s.doc.files.len() { s.keys.push(diffglass.saved.key(s.doc, f)) }
+}
+
+priv fn save_file(mut s: State, f: u64) {
+    need_keys(mut s)
+    s.outbox.push(diffglass.saved.Entry { name: diffglass.saved.name(s.keys[f]), text: if s.viewed[f] { "viewed\n" } else { "" } })
+}
+
+/// The names of the entries to read for the document that was just loaded.
+pub fn State.asked(mut s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.known.len() == 0 { return move out }
+    need_keys(mut s)
+    for k in s.keys { for x in s.known { if x == k { out.push(diffglass.saved.name(k)); break } } }
+    out
+}
+
+/// Takes back what was saved: settings at any time, the marks of files after `load`.
+pub fn State.recall(mut s: State, entries: [diffglass.saved.Entry]) {
+    let changed = false
+    for e in entries {
+        if e.name == diffglass.saved.SETTINGS {
+            if e.text.contains("split=false") { s.split = false }
+            if e.text.contains("wrap=false") { s.wrap = false }
+            if e.text.contains("no_space=true") { s.no_space = true }
+            s.theme = if e.text.contains("theme=light") { .Some(true) } else if e.text.contains("theme=dark") { .Some(false) } else { .None }
+            continue
+        }
+        let .Some(key) = diffglass.saved.key_of(e.name) else { continue }
+        for f in 0..s.keys.len() {
+            if s.keys[f] != key || !e.text.starts_with("viewed") { continue }
+            s.viewed[f] = true
+            s.closed[f] = true
+            changed = true
+        }
+    }
+    if changed { lay_out(mut s) }
+    s.refresh()
 }
 
 /// A press on a file header: its right end marks the file as viewed, the rest closes or opens it.

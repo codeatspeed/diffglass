@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { EV, HEADER, HEADER_BYTES, HEADER_WORDS, RUN, decodeWakeup } from '../dist/js/abi.js'
 
 import { typeOf } from './pictures.js'
+import { openStore } from './store.js'
 import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
 const { module, instance: { exports: w } } =
@@ -369,4 +370,21 @@ test('icons say what they are and where they go', () => {
   const len = w.diffglass_icon(p.h, v[9])
   assert.ok(len > 100)
   assert.equal(w.diffglass_icon(p.h, 9999), 0)
+})
+
+test('the store keeps entries under its own prefix and survives a browser without storage', () => {
+  const map = new Map([['other', 'x']])
+  const disk = {
+    get length() { return map.size }, key: i => [...map.keys()][i],
+    getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: k => map.delete(k),
+  }
+  const store = openStore(() => disk)
+  store.save('settings\x1fwrap=true\n\x1eab\x1fviewed\n\x1e')
+  assert.equal(store.names(), 'settings\nab')
+  assert.equal(store.read('ab\n'), 'ab\x1fviewed\n\x1e')
+  store.save('ab\x1f\x1e')
+  assert.equal(store.names(), 'settings')
+  const none = openStore(() => { throw Error('blocked') })
+  none.save('a\x1fb\x1e')
+  assert.equal(none.names() + none.read('a'), 'a\x1f\x1e')
 })

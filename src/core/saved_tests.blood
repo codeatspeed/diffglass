@@ -1,0 +1,18 @@
+namespace diffglass.saved
+
+priv const ONE: str = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
+
+priv fn key_in(text: str) -> u64 { key(diffglass.parser.parse_diff(text.clone()), 0) }
+
+test "a key follows the changes and not the line numbers" {
+    assert key_in(ONE) == key_in("--- a/x\n+++ b/x\n@@ -9 +12 @@ fn y\n-a\n+b\n")
+    assert key_in(ONE) != key_in("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+c\n")
+    assert key_in(ONE) != key_in("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-b\n+a\n")
+    assert key_in(ONE) != key_in("--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n")
+}
+
+test "keys and names go both ways" {
+    assert name(0x0123456789abcdef) == "0123456789abcdef"
+    assert key_of("0123456789abcdef") == .Some(0x0123456789abcdef)
+    assert key_of("settings") is .None && key_of("../../../../etc/") is .None
+}

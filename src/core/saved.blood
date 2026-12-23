@@ -1,0 +1,46 @@
+/// What is kept between runs, as small named texts: the reader's choices under `SETTINGS`, and for
+/// every file they marked one text named after the file's changes. The hosts only store and return
+/// texts, so another version of a file starts without marks.
+namespace diffglass.saved
+
+pub const SETTINGS: str = "settings"
+
+/// An empty `text` means the entry can go.
+@derive(Eq, Show)
+pub struct Entry { pub name: str, pub text: str }
+
+/// Identifies the changes of file `f`: its path and its changed and unchanged lines, but not its line
+/// numbers, which move when other parts of the branch do.
+pub fn key(doc: diffglass.parser.DiffDoc, f: u64) -> u64 {
+    let file = doc.files[f]
+    let h = std.hash.wyhash(file.path, 7)
+    h = std.hash.wyhash(file.old_id, h)
+    h = std.hash.wyhash(file.new_id, h)
+    let from = file.start_row.to_u64()
+    for i in from + 1..from + file.row_count.to_u64() {
+        let r = doc.rows[i]
+        if r.kind == .HunkHeader || r.kind == .Preview { continue }
+        let side: u64 = if r.kind == .Added { 1 } else if r.kind == .Removed { 2 } else { 3 }
+        h = std.hash.wyhash(doc.row_text(i), h ^ side)
+    }
+    h
+}
+
+/// A key as an entry's name, and back. A name that is not a key gives `.None`.
+pub fn name(key: u64) -> str {
+    let hex: [u8] = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    for i in 0..16u32 { out.push_byte(hex[(key >> (60 - 4 * i)) & 15]) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn key_of(name: str) -> Option<u64> {
+    let b: [u8] = name
+    if b.len() != 16 { return .None }
+    let k: u64 = 0
+    for c in b {
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { return .None }
+        k = (k << 4) | d.to_u64()
+    }
+    .Some(k)
+}

@@ -3,6 +3,9 @@
 /// Single-threaded by target, so nothing here uses `PoolTasks`.
 namespace diffglass.web
 
+priv const US: u8 = 31
+priv const RS: u8 = 30
+
 struct App {
     surf: ui.web.Surface<diffglass.state.Msg>
     s: diffglass.state.State
@@ -53,9 +56,9 @@ fn App.parse(mut a: App) -> u32 {
 
 /// Bit 0: the stress button was pressed. Bit 1: the palette is open. Bit 2: the search bar is.
 /// Bit 3: the diff has image previews. Bit 4: something moves, so the next display frame paints.
-/// Bit 5: the theme is light. Bit 6: letters go to the file filter.
+/// Bit 5: the theme is light. Bit 6: letters go to the file filter. Bit 7: there is something to save.
 fn App.status(a: App) -> u32 {
-    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 }) | (if a.s.moving() { 16u32 } else { 0u32 }) | (if a.s.light() { 32u32 } else { 0u32 }) | (if a.s.filter.typing { 64u32 } else { 0u32 })
+    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 }) | (if a.s.moving() { 16u32 } else { 0u32 }) | (if a.s.light() { 32u32 } else { 0u32 }) | (if a.s.filter.typing { 64u32 } else { 0u32 }) | (if a.s.outbox.len() > 0 { 128u32 } else { 0u32 })
 }
 
 /// Applies a message that did not come from the view.
@@ -196,6 +199,68 @@ pub fn warm() -> u32 {
 @export("diffglass_set_parse_us")
 pub fn set_parse_us(h: u64, us: u32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.parse_us = us.to_u64(); a.surf.win.invalidate(); true }
+}
+
+// What is kept between visits. The page stores the texts; `web/store.js` describes how they travel.
+
+/// The names of everything stored, one per line, before the next `diffglass_parse`.
+@export("diffglass_known")
+pub fn known(h: u64, names: [u8]) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
+        a.s.known.clear()
+        let at: u64 = 0
+        while at < names.len() {
+            let end = std.bytes.find_byte(names, at, names.len(), '\n')
+            if diffglass.saved.key_of(std.text.from_utf8_lossy(names[at..end])) is .Some(key) { a.s.known.push(key) }
+            at = end + 1
+        }
+        true
+    }
+}
+
+/// Puts the names of the entries the open diff can use into the blob and returns its length.
+@export("diffglass_asked")
+pub fn asked(h: u64) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a =>
+        let out = std.bytes.Bytes.new()
+        for name in a.s.asked() { out.push_str(name); out.push_byte('\n') }
+        a.blob = std.bytes.of_str(std.text.from_utf8_lossy(out.view_of()))
+        a.blob.len().to_u32()
+    } ?? 0
+}
+
+@export("diffglass_recall")
+pub fn recall(h: u64, data: [u8]) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
+        let entries: Vec<diffglass.saved.Entry> = []
+        let at: u64 = 0
+        while at < data.len() {
+            let end = std.bytes.find_byte(data, at, data.len(), RS)
+            let mid = std.bytes.find_byte(data, at, end, US)
+            if mid < end { entries.push(diffglass.saved.Entry { name: std.text.from_utf8_lossy(data[at..mid]), text: std.text.from_utf8_lossy(data[mid + 1..end]) }) }
+            at = end + 1
+        }
+        a.s.recall(entries)
+        a.surf.win.invalidate()
+        true
+    }
+}
+
+/// Puts what is to be saved into the blob and returns its length.
+@export("diffglass_saves")
+pub fn saves(h: u64) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a =>
+        let out = std.bytes.Bytes.new()
+        for e in a.s.outbox {
+            out.push_str(e.name)
+            out.push_byte(US)
+            out.push_str(e.text)
+            out.push_byte(RS)
+        }
+        a.s.outbox.clear()
+        a.blob = std.bytes.of_str(std.text.from_utf8_lossy(out.view_of()))
+        a.blob.len().to_u32()
+    } ?? 0
 }
 
 /// Whether the system prefers light pages.

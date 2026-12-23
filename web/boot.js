@@ -4,10 +4,11 @@
 import { EV } from './js/abi.js'
 import { showIcons } from './icons.js'
 import { showPictures } from './pictures.js'
+import { openStore } from './store.js'
 import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
-const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64
+const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128
 // The key codes AppKit sends, which `pkg/ui` uses on every host.
 const CODES = {
   Enter: 13, Escape: 27, ' ': 32,
@@ -22,6 +23,7 @@ const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')
 const pictures = showPictures(document.getElementById('pictures'), () => repaint())
 const icons = showIcons(document.getElementById('icons'), () => repaint())
+const store = openStore()
 let wasm = null, handle = 0n, pointer = { x: -1, y: -1 }, loading = false
 
 // Settles after the app's first frame. A pull request can arrive before the module has started.
@@ -39,6 +41,7 @@ WebAssembly.instantiate = async (bytes, imports) => {
       handle = wasm.open_surface(w, h, reduced)
       wasm.diffglass_set_cell(handle, cellWidth())
       wasm.diffglass_system_light(handle, lightPages.matches ? 1 : 0)
+      send('diffglass_recall', store.read('settings'))
       idle(warm)
       return handle
     },
@@ -47,6 +50,7 @@ WebAssembly.instantiate = async (bytes, imports) => {
       started()
       const status = wasm.diffglass_status(handle)
       document.documentElement.classList.toggle('light', !!(status & LIGHT))
+      if (status & TO_SAVE) store.save(take(wasm.diffglass_saves(handle)))
       icons.step(wasm, handle)
       pictures.step(wasm, handle, !!(status & HAS_PICTURES))
       if (!loading && status & WANTS_STRESS) {
@@ -78,6 +82,24 @@ function cellWidth() {
   return ink.measureText('0'.repeat(100)).width / 100
 }
 
+// Hands the app a text, and reads the one it left for the page.
+function send(call, text) {
+  const bytes = new TextEncoder().encode(text), size = Math.max(bytes.length, 1)
+  const at = wasm.blood_alloc(size, 16) >>> 0
+  if (!at) return
+  new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes)
+  wasm[call](handle, at, bytes.length)
+  wasm.blood_free(at, size)
+}
+function take(n) {
+  const at = n && wasm.blood_alloc(n, 16) >>> 0
+  if (!at) return ''
+  wasm.diffglass_blob(handle, at, n)
+  const text = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, at, n))
+  wasm.blood_free(at, n)
+  return text
+}
+
 const clamp = v => Math.max(-0x7fffffff, Math.min(0x7fffffff, Math.round(v)))
 function input(kind, mods = 0, a = 0, b = 0) {
   wasm.diffglass_input(handle, BigInt(Math.round(performance.now() * 1e6)), kind, mods, clamp(a), clamp(b))
@@ -94,9 +116,12 @@ function repaint() {
 function parse(files = null) {
   wasm.diffglass_fetchable(handle, files ? 1 : 0)
   pictures.reset(files)
+  send('diffglass_known', store.names())
   const t0 = performance.now()
   wasm.diffglass_parse(handle)
   wasm.diffglass_set_parse_us(handle, Math.max(1, Math.round((performance.now() - t0) * 1000)))
+  const asked = take(wasm.diffglass_asked(handle))
+  if (asked) send('diffglass_recall', store.read(asked))
   surface.focus({ preventScroll: true })
   repaint()
 }

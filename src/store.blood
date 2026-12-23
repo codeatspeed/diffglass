@@ -1,0 +1,41 @@
+/// Keeps the entries of `diffglass.saved` as one small file each, in the user's own folder for app
+/// data or in `DIFFGLASS_DATA`. Nothing here may stop a review, so every failure reads as "nothing
+/// saved".
+namespace diffglass.store
+
+/// The folder, or "" when there is nowhere to keep anything.
+pub fn folder() -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("DIFFGLASS_DATA") is .Some(dir) { return move dir }
+    match std.sys.Env.var_non_empty("HOME") {
+        .Some(home) => "$home/Library/Application Support/Diffglass"
+        .None => ""
+    }
+}
+
+/// The keys of all marked files.
+pub fn known(dir: str) -> Vec<u64> needs { std.sys.Fs } {
+    let out: Vec<u64> = []
+    if dir == "" { return move out }
+    let entries = try { std.sys.Fs.list(dir)? } catch { _ => return move out }
+    for e in entries { if diffglass.saved.key_of(e.name) is .Some(key) { out.push(key) } }
+    out
+}
+
+pub fn read(dir: str, name: str) -> str needs { std.sys.Fs } {
+    if dir == "" { return "" }
+    try { std.sys.Fs.read_text("$dir/$name")? } catch { _ => "" }
+}
+
+/// Returns whether it is done.
+pub fn save(dir: str, e: diffglass.saved.Entry) -> bool needs { std.sys.Fs } {
+    if dir == "" { return false }
+    try {
+        if e.text == "" {
+            std.sys.Fs.remove("$dir/${e.name}")?
+        } else {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.Fs.write_atomic("$dir/${e.name}", std.bytes.of_str(e.text))?
+        }
+        true
+    } catch { _ => false }
+}

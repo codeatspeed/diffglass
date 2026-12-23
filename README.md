@@ -39,6 +39,10 @@ moves the diff directly.
 Click a file's heading to close or open it, or its "Viewed" box when you are done with it. Lock files,
 minified code and other generated files start closed; a search opens them when it finds something inside.
 
+Your choices of layout, wrapping, white space and theme are remembered, and so are viewed files until
+their changes are different ones. Both stay on your computer: in `~/Library/Application Support/Diffglass`
+(or the folder in `DIFFGLASS_DATA`), or in the browser's storage for the page.
+
 Changed PNG, JPEG, GIF, WebP, BMP and SVG images are shown old and new: side by side, with a swipe, or
 as an onion skin. They come from the pull request, from the git repository you run `diffglass`
 in, or from the patch itself when it was made with `git diff --binary`. The native window draws SVG
