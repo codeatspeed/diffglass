@@ -145,15 +145,15 @@ You only need this to change Diffglass.
 
 **1. Install a C compiler.** On a Mac, run `xcode-select --install`. On Linux, install `clang`. It must be based on LLVM 19 or newer.
 
-**2. Install Blood:**
+**2. Install Blood 0.0.19:**
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh
+sh install.sh --version 0.0.19
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
-The project needs Blood 0.0.19. Blood downloads that version by itself.
+Use exactly this version. There are newer ones, but Diffglass is built and tested with 0.0.19.
 
 **3. Build the native window** (Mac with Apple silicon):
 
