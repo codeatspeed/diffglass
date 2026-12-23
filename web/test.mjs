@@ -42,12 +42,13 @@ function open(width = 1200, height = 800) {
       const wakeup = decodeWakeup(v.getUint32(HEADER.flags, true), v.getBigUint64(HEADER.deadlineNs, true))
       return { text, runs: v.getUint32(HEADER.runs, true), focus: v.getBigUint64(HEADER.focus, true), moving: wakeup.kind === 'now' }
     },
-    /// The text runs of the last frame, as `{ height, size, align }`.
+    /// The text runs of the last frame, as `{ x, height, size, align }`.
     runs(n) {
       const at = w.blood_alloc(n * RUN_BYTES, 16)
       assert.equal(w.read_surface_runs(h, at, n), n)
       const v = new DataView(w.memory.buffer, at, n * RUN_BYTES)
       const out = Array.from({ length: n }, (_, i) => ({
+        x: v.getFloat32(i * RUN_BYTES + RUN.rect, true),
         height: v.getFloat32(i * RUN_BYTES + RUN.rect + 12, true),
         size: v.getUint16(i * RUN_BYTES + RUN.sizeMilli, true) / 16,
         align: v.getUint8(i * RUN_BYTES + RUN.align),
@@ -143,6 +144,19 @@ test('50,000 rows: j springs to the next file, and a frame holds only what is on
   const frames = p.settle()
   assert.ok(frames > 5 && frames < 200, `${frames} frames`)
   assert.ok(p.step().runs < 1000)
+})
+
+test('s puts the two sides next to each other, and back', () => {
+  const p = open()
+  p.load(TWO)
+  const text = p.step().text
+  p.key('s')
+  const split = p.step()
+  for (const s of ['alpha', 'beta', 'Unified']) assert.ok(split.text.includes(s), s)
+  const right = p.runs(split.runs).filter(r => r.x > 288 + (1200 - 288) / 2)
+  assert.ok(right.length > 4, `${right.length} runs on the right`)
+  p.key('s')
+  assert.equal(p.step().text, text)
 })
 
 test('the wheel scrolls down and stops at the end', () => {

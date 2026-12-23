@@ -1,0 +1,52 @@
+namespace bdiff.split
+
+priv fn lines(text: str) -> Vec<Line> {
+    let s = pair_rows(bdiff.parser.parse_diff(text.clone()))
+    move s.lines
+}
+
+test "changes pair up and the longer side runs on alone" {
+    let l = lines("--- a/x\n+++ b/x\n@@ -1,4 +1,4 @@\n same\n-a\n-b\n+A\n end\n+new\n")
+    assert l.len() == 7
+    assert l[2] == Line { left: 2, right: 2 }
+    assert l[3] == Line { left: 3, right: 5 }
+    assert l[4] == Line { left: 4, right: NONE }
+    assert l[5] == Line { left: 6, right: 6 }
+    assert l[6] == Line { left: NONE, right: 7 }
+    assert l[6].row() == 7 && l[3].row() == 3
+}
+
+test "a missing-newline marker stays on its own side" {
+    let l = lines("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+b\n\\ No newline at end of file\n")
+    assert l.len() == 4
+    assert l[2] == Line { left: 2, right: 4 }
+    assert l[3] == Line { left: 3, right: 5 }
+}
+
+test "every row appears once per side it belongs to, in order" {
+    let doc = bdiff.parser.parse_diff(bdiff.stress.synth_diff(50_000, 200))
+    let s = pair_rows(doc)
+    assert s.file_starts.len() == 200
+    for f in 0..200u64 {
+        let l = s.lines[s.file_starts[f].to_u64()]
+        assert l.left == doc.files[f].start_row && l.right == l.left
+    }
+    let old: u64 = 0
+    let new: u64 = 0
+    let both: u64 = 0
+    let last_left: u32 = 0
+    let last_right: u32 = 0
+    for l in s.lines {
+        if l.left != NONE { assert l.left >= last_left; last_left = l.left }
+        if l.right != NONE { assert l.right >= last_right; last_right = l.right }
+        if l.left == l.right { both += 1; continue }
+        if l.left != NONE { assert doc.rows[l.left.to_u64()].kind == .Removed; old += 1 }
+        if l.right != NONE { assert doc.rows[l.right.to_u64()].kind == .Added; new += 1 }
+    }
+    assert old == doc.removed && new == doc.added
+    assert both + old + new == doc.rows.len()
+}
+
+test "an empty document has no lines" {
+    assert lines("").len() == 0
+}

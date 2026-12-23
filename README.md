@@ -10,7 +10,8 @@ blood build bdiff.main --release -o bdiff
 git diff | ./bdiff
 ```
 
-`./bdiff change.patch` opens a file instead. Building needs a `clang` based on LLVM 19 or newer.
+`./bdiff change.patch` opens a file instead. Press `S` for side by side, `J`/`K` for the next and
+previous file, and `Cmd+K` to jump to one. Building needs a `clang` based on LLVM 19 or newer.
 File, pipe and empty input, the keyboard, the palette, scrolling, the scrollbar, the sidebar and
 resizing all work in the native window.
 

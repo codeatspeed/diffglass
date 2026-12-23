@@ -189,3 +189,50 @@ test "messages on an empty app do nothing" {
     s.load("hello")
     assert !s.has_doc() && s.note != ""
 }
+
+test "split view keeps the top row, and scrolls and jumps by its own lines" {
+    let s = loaded(4000, 20)
+    let rows = s.content_h()
+    send(mut s, .Wheel { dx: 0.0, dy: 30007.0 })
+    let (top, _) = s.window()
+    let active = s.active
+    send(mut s, .ToggleSplit)
+    assert s.split && s.content_h() < rows && s.active == active
+    let (first, last) = s.window()
+    let line = s.lines.lines[first]
+    assert line.left.to_u64() == top || line.right.to_u64() == top
+    assert last - first == 38 + 1 + OVERSCAN
+    assert ((s.scroll_y() - first.to_f64() * ROW_H) - 7.0).abs() < 0.01
+    for i in first..last {
+        let l = s.lines.lines[i]
+        for row in [l.left, l.right] {
+            if row == bdiff.split.NONE { continue }
+            let r = s.doc.rows[row.to_u64()]
+            assert r.kind == .FileHeader || r.kind == .HunkHeader || s.cache.spans(row.to_u64()).len() > 0
+        }
+    }
+    send(mut s, .NextFile)
+    let _ = settle(mut s)
+    let (at, _) = s.window()
+    let row = s.line_row(at)
+    assert s.doc.rows[row].kind == .FileHeader && s.doc.rows[row].file_idx.to_u64() == active + 1
+    send(mut s, .ToggleSplit)
+    assert !s.split && s.scroll_y() == row.to_f64() * ROW_H
+    send(mut s, .ToggleSplit)
+    send(mut s, .Bottom)
+    let (_, end) = s.window()
+    assert end == s.lines.lines.len() && s.active == 19
+}
+
+test "split view survives a new document and an empty one" {
+    let s = State.new(.Mac)
+    send(mut s, .ToggleSplit)
+    assert !s.split
+    s.load(bdiff.stress.synth_diff(500, 5))
+    send(mut s, .ToggleSplit)
+    s.load(bdiff.stress.synth_diff(2000, 10))
+    assert s.split && s.lines.file_starts.len() == 10
+    s.load("hello")
+    assert s.max_scroll() == 0.0
+    send(mut s, .Bottom)
+}

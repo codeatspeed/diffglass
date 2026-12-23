@@ -7,6 +7,8 @@ priv const CODE_PT: f32 = 13.0
 priv const ROW: f32 = 20.0
 priv const PALETTE_W: f32 = 620.0
 priv const PALETTE_TOP: f32 = 96.0
+priv const FIND_W: f32 = 132.0
+priv const SPLIT_W: f32 = 92.0
 
 priv const BG: u32 = 0x0D0F13
 priv const PANEL: u32 = 0x13161C
@@ -63,6 +65,7 @@ priv fn keys(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
     v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .PaletteOpen)
     v.key(.Char { ch: 'j' }, none, .NextFile)
     v.key(.Char { ch: 'k' }, none, .PrevFile)
+    v.key(.Char { ch: 's' }, none, .ToggleSplit)
     v.key(.Down, none, .Lines { n: 3 })
     v.key(.Up, none, .Lines { n: -3 })
     v.key(.PageDown, none, .Pages { n: 1 })
@@ -197,9 +200,9 @@ priv fn top_bar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
         rect(mut v, 0.0, h - 1.0, w, 1.0, ink(LINE), 0.0)
         v.stack("stats", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let f = s.doc.files[s.active]
-            let room = w - 132.0
+            let room = w - FIND_W - SPLIT_W
             let x = room - 8.0
-            if s.parse_us > 0 {
+            if s.parse_us > 0 && room > 560.0 {
                 text(mut v, "parsed in ${millis(s.parse_us)} ms", x - 130.0, 0.0, 130.0, h, FAINT, mono_right(11.0))
                 x -= 142.0
             }
@@ -218,7 +221,10 @@ priv fn top_bar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
             border_w: 1.0, border: .Some(ink(LINE)), radius: 6.0
             font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
         })
-        v.col("find_box", ui.Box { w: .Fixed { pt: 132.0 }, h: .Fill, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
+        v.col("split_box", ui.Box { w: .Fixed { pt: SPLIT_W }, h: .Fill, pad: ui.Insets { left: 8.0, top: 8.0, bottom: 8.0 } }) { mut v =>
+            v.button_box("split", if s.split { "Unified  S" } else { "Split  S" }, .Fill, .Fill, btn, .ToggleSplit)
+        }
+        v.col("find_box", ui.Box { w: .Fixed { pt: FIND_W }, h: .Fill, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
             v.button_box("find", if s.os == .Mac { "Jump  ⌘K" } else { "Jump  ⌘K / ^K" }, .Fill, .Fill, btn, .PaletteOpen)
         }
     }
@@ -247,61 +253,117 @@ pub fn millis(us: u64) -> str {
 
 // ── Diff viewport ─────────────────────────────────────────────────────────────────────────────
 
+/// What every code cell of a frame shares.
+@derive(Copy)
+priv struct Grid { font: ui.Font, cell: f32, scroll: f64, no_w: f32 }
+
+/// The sides of the diff a pane shows.
+@derive(Copy, Eq)
+priv enum Side { Both, Old, New }
+
+/// The row a pane shows on a line, or `NONE`.
+priv fn pane_row(s: bdiff.state.State, side: Side, line: u64) -> u32 {
+    match side {
+        .Both => line.to_u32()
+        .Old => s.lines.lines[line].left
+        .New => s.lines.lines[line].right
+    }
+}
+
 priv fn diff(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
     let font = mono(CODE_PT)
     let cell = if s.cell_w > 0.0 { s.cell_w } else { v.measure_text("0000000000", font) / 10.0 }
-    let no_w = s.no_digits.to_f32() * 6.7 + 12.0
-    let gutter_w = no_w * 2.0 + 22.0
-    let code_w = std.num.max(s.vw - bdiff.state.SIDE_W - gutter_w - 12.0, 0.0)
-    let (first, last) = s.window()
-    let scroll = s.scroll_y()
+    let g = Grid { font, cell, scroll: s.scroll_y(), no_w: s.no_digits.to_f32() * 6.7 + 12.0 }
+    let room = std.num.max(s.vw - bdiff.state.SIDE_W - 12.0, 0.0)
+    v.row("diff", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if s.split {
+            pane(s, mut v, "old", .Old, room / 2.0, g)
+            pane(s, mut v, "new", .New, room / 2.0, g)
+        } else {
+            pane(s, mut v, "rows", .Both, room, g)
+        }
+        scrollbar(s, mut v)
+    }
+}
+
+/// One column of code with its line numbers.
+priv fn pane(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, key: str, side: Side, w: f32, g: Grid) {
     let clip = v.style(ui.Style { clip_children: true })
-    v.row("diff", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+    let numbers: f32 = if side == .Both { 2.0 } else { 1.0 }
+    let gutter_w = g.no_w * numbers + 22.0
+    let code_w = std.num.max(w - gutter_w, 0.0)
+    let (first, last) = s.window()
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fill, style: clip }) { mut v =>
         v.stack("gutter", ui.Box { w: .Fixed { pt: gutter_w }, h: .Fill, style: clip }) { mut v =>
             for i in first..last {
-                let r = s.doc.rows[i]
-                let y = (i.to_f64() * bdiff.state.ROW_H - scroll).to_f32()
-                rect(mut v, 0.0, y, gutter_w, ROW, row_fill(r.kind, true), 0.0)
-                if r.old_no > 0 { text(mut v, "${r.old_no}", 0.0, y, no_w, ROW, FAINT, mono_right(11.0)) }
-                if r.new_no > 0 { text(mut v, "${r.new_no}", no_w, y, no_w, ROW, if r.kind == .Added { GREEN } else { FAINT }, mono_right(11.0)) }
-                match r.kind {
-                    .Added => text(mut v, "+", gutter_w - 13.0, y, 10.0, ROW, GREEN, font)
-                    .Removed => text(mut v, "-", gutter_w - 13.0, y, 10.0, ROW, RED, font)
-                    _ => ()
+                let y = (i.to_f64() * bdiff.state.ROW_H - g.scroll).to_f32()
+                let at = pane_row(s, side, i)
+                if at == bdiff.split.NONE {
+                    rect(mut v, 0.0, y, gutter_w, ROW, ink(PANEL), 0.0)
+                    continue
                 }
+                gutter_row(mut v, s.doc.rows[at.to_u64()], side, y, gutter_w, g)
             }
+            if side == .New { rect(mut v, 0.0, 0.0, 1.0, s.view_h(), ink(LINE), 0.0) }
         }
-        v.on_input { move e => wheel(e) }
         v.stack("code", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
             for i in first..last {
-                let r = s.doc.rows[i]
-                let y = (i.to_f64() * bdiff.state.ROW_H - scroll).to_f32()
-                let fill = row_fill(r.kind, false)
-                if fill.a > 0.0 { rect(mut v, 0.0, y, code_w, ROW, fill, 0.0) }
-                match r.kind {
-                    .FileHeader => {
-                        let f = s.doc.files[r.file_idx.to_u64()]
-                        text(mut v, f.path, 6.0, y, code_w - 170.0, ROW, TEXT, sans(12.5, ui.FACE_SEMIBOLD))
-                        text(mut v, header_note(f), code_w - 170.0, y, 154.0, ROW, MUTED, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right))
-                    }
-                    .HunkHeader => text(mut v, s.doc.row_text(i), 6.0, y, code_w, ROW, 0x7D93B8, mono(12.0))
-                    _ => code_line(mut v, s.doc.row_text(i), s.cache.spans(i), y, 6.0 - s.scroll_x, cell, code_w, font)
+                let y = (i.to_f64() * bdiff.state.ROW_H - g.scroll).to_f32()
+                let at = pane_row(s, side, i)
+                if at == bdiff.split.NONE {
+                    rect(mut v, 0.0, y, code_w, ROW, ink(PANEL), 0.0)
+                    continue
                 }
+                code_row(s, mut v, at.to_u64(), side, y, code_w, g)
             }
         }
-        v.on_input { move e => wheel(e) }
-        v.stack("bar", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fill, style: clip }) { mut v =>
-            let (top, h) = s.thumb()
-            if h > 0.0 { rect(mut v, 3.0, top + 2.0, 6.0, h - 4.0, ink(if s.dragging { MUTED } else { 0x3A414E }), 3.0) }
+    }
+    v.on_input { move e => wheel(e) }
+}
+
+priv fn gutter_row(mut v: ui.View<bdiff.state.Msg>, r: bdiff.parser.DiffRow, side: Side, y: f32, w: f32, g: Grid) {
+    rect(mut v, 0.0, y, w, ROW, row_fill(r.kind, true), 0.0)
+    if r.old_no > 0 && side != .New { text(mut v, "${r.old_no}", 0.0, y, g.no_w, ROW, FAINT, mono_right(11.0)) }
+    if r.new_no > 0 && side != .Old {
+        let x = if side == .Both { g.no_w } else { 0.0 }
+        text(mut v, "${r.new_no}", x, y, g.no_w, ROW, if r.kind == .Added { GREEN } else { FAINT }, mono_right(11.0))
+    }
+    match r.kind {
+        .Added => text(mut v, "+", w - 13.0, y, 10.0, ROW, GREEN, g.font)
+        .Removed => text(mut v, "-", w - 13.0, y, 10.0, ROW, RED, g.font)
+        _ => ()
+    }
+}
+
+priv fn code_row(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, i: u64, side: Side, y: f32, w: f32, g: Grid) {
+    let r = s.doc.rows[i]
+    let fill = row_fill(r.kind, false)
+    if fill.a > 0.0 { rect(mut v, 0.0, y, w, ROW, fill, 0.0) }
+    match r.kind {
+        // Side by side, a header is written once: its name on the left, its note on the right.
+        .FileHeader => {
+            let f = s.doc.files[r.file_idx.to_u64()]
+            let note_w: f32 = if side == .Both { 170.0 } else { 16.0 }
+            if side != .New { text(mut v, f.path, 6.0, y, w - note_w, ROW, TEXT, sans(12.5, ui.FACE_SEMIBOLD)) }
+            if side != .Old { text(mut v, header_note(f), w - 170.0, y, 154.0, ROW, MUTED, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right)) }
         }
-        v.on_input { move e =>
-            match e.kind {
-                .Down { .. } => .Send(.ThumbDown { y: e.y })
-                .Move => .Send(.ThumbMove { y: e.y })
-                .Up { .. } | .Cancel => .Send(.ThumbUp)
-                .Wheel { dx, dy, .. } => .Send(.Wheel { dx, dy })
-                _ => .Pass
-            }
+        .HunkHeader => { if side != .New { text(mut v, s.doc.row_text(i), 6.0, y, w, ROW, 0x7D93B8, mono(12.0)) } }
+        _ => code_line(mut v, s.doc.row_text(i), s.cache.spans(i), y, 6.0 - s.scroll_x, g.cell, w, g.font)
+    }
+}
+
+priv fn scrollbar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+    v.stack("bar", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let (top, h) = s.thumb()
+        if h > 0.0 { rect(mut v, 3.0, top + 2.0, 6.0, h - 4.0, ink(if s.dragging { MUTED } else { 0x3A414E }), 3.0) }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Down { .. } => .Send(.ThumbDown { y: e.y })
+            .Move => .Send(.ThumbMove { y: e.y })
+            .Up { .. } | .Cancel => .Send(.ThumbUp)
+            .Wheel { dx, dy, .. } => .Send(.Wheel { dx, dy })
+            _ => .Pass
         }
     }
 }

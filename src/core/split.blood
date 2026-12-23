@@ -1,0 +1,53 @@
+/// The side-by-side layout: which row stands on the left and which on the right of every line.
+/// Like the parser's output it is one flat array of indices, so scrolling stays an array lookup.
+namespace bdiff.split
+
+/// No row on this side of the line.
+pub const NONE: u32 = 4294967295u32
+
+/// One line as indices into `DiffDoc.rows`. Headers and context name the same row twice.
+@derive(Copy, Eq, Show)
+pub struct Line { pub left: u32, pub right: u32 }
+
+pub struct Lines {
+    pub lines: Vec<Line> = []
+    /// The line of each file's header.
+    pub file_starts: Vec<u32> = []
+}
+
+/// "\ No newline at end of file": it belongs to the row above it, on that row's side.
+priv fn is_marker(r: bdiff.parser.DiffRow) -> bool {
+    r.kind == .Context && r.old_no == 0 && r.new_no == 0
+}
+
+/// Pairs each run of removed rows with the added rows right after it, first with first; the
+/// longer run goes on against an empty side.
+pub fn pair_rows(doc: bdiff.parser.DiffDoc) -> Lines {
+    let out = Lines {}
+    let n = doc.rows.len()
+    out.lines.reserve(n)
+    let i: u64 = 0
+    while i < n {
+        let r = doc.rows[i]
+        if r.kind == .Removed || r.kind == .Added {
+            let left = i
+            while i < n && (doc.rows[i].kind == .Removed || (i > left && is_marker(doc.rows[i]))) { i += 1 }
+            let right = i
+            while i < n && (doc.rows[i].kind == .Added || (i > right && is_marker(doc.rows[i]))) { i += 1 }
+            for k in 0..std.num.max(right - left, i - right) {
+                out.lines.push(Line {
+                    left: if left + k < right { (left + k).to_u32() } else { NONE }
+                    right: if right + k < i { (right + k).to_u32() } else { NONE }
+                })
+            }
+            continue
+        }
+        if r.kind == .FileHeader { out.file_starts.push(out.lines.len().to_u32()) }
+        out.lines.push(Line { left: i.to_u32(), right: i.to_u32() })
+        i += 1
+    }
+    out
+}
+
+/// The first row of a line, reading left to right.
+pub fn Line.row(l: Line) -> u64 { (if l.left != NONE { l.left } else { l.right }).to_u64() }

@@ -11,7 +11,7 @@ const CODES = {
   ArrowUp: 63232, ArrowDown: 63233, Home: 63273, End: 63275, PageUp: 63276, PageDown: 63277,
 }
 const PALETTE_KEYS = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown'])
-const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', ' ', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', ' ', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')
