@@ -2,10 +2,11 @@
 // request links pasted into it or given as `?pr=`, the shortcuts it does not forward (Cmd+K, arrows), and the clock around a parse.
 
 import { EV } from './js/abi.js'
-import { fetchPullRequest, pullRequest } from './pr.js'
+import { showPictures } from './pictures.js'
+import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
-const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4
+const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8
 // The key codes AppKit sends, which `pkg/ui` uses on every host.
 const CODES = {
   Enter: 13, Escape: 27, ' ': 32,
@@ -18,6 +19,7 @@ const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'n', 'p', '/', ' ', 'Escap
 
 const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')
+const pictures = showPictures(document.getElementById('pictures'), () => repaint())
 let wasm = null, handle = 0n, pointer = { x: -1, y: -1 }, loading = false
 
 // The host keeps its instance to itself, so take the exports as they pass and watch each step.
@@ -35,7 +37,9 @@ WebAssembly.instantiate = async (bytes, imports) => {
     },
     step_surface(...args) {
       const ok = wasm.step_surface(...args)
-      if (!loading && wasm.bdiff_status(handle) & WANTS_STRESS) {
+      const status = wasm.bdiff_status(handle)
+      pictures.step(wasm, handle, !!(status & HAS_PICTURES))
+      if (!loading && status & WANTS_STRESS) {
         loading = true
         setTimeout(loadStress)
       }
@@ -69,7 +73,10 @@ function repaint() {
   }))
 }
 
-function parse() {
+// `files` fetches what the diff leaves out, when there is somewhere to fetch it from.
+function parse(files = null) {
+  wasm.bdiff_fetchable(handle, files ? 1 : 0)
+  pictures.reset(files)
   const t0 = performance.now()
   wasm.bdiff_parse(handle)
   wasm.bdiff_set_parse_us(handle, Math.max(1, Math.round((performance.now() - t0) * 1000)))
@@ -92,7 +99,7 @@ function loadStress() {
   }
 }
 
-async function load(name, read) {
+async function load(name, read, files = null) {
   const mine = ++request
   errorBox.hidden = true
   try {
@@ -105,7 +112,7 @@ async function load(name, read) {
     wasm.bdiff_stage(handle, at, bytes.length)
     wasm.blood_free(at, size)
     errorBox.hidden = true
-    parse()
+    parse(files)
   } catch (err) {
     if (mine === request) fail(err)
   }
@@ -116,7 +123,7 @@ function loadPullRequest(pr) {
   load(pr.name, () => {
     say(`Loading ${pr.name}…`)
     return fetchPullRequest(pr)
-  })
+  }, pullRequestFiles(pr))
 }
 
 function say(text) {

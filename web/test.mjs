@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { EV, HEADER, HEADER_BYTES, HEADER_WORDS, RUN, decodeWakeup } from '../dist/js/abi.js'
 
-import { fetchPullRequest, pullRequest } from './pr.js'
+import { typeOf } from './pictures.js'
+import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
 const { module, instance: { exports: w } } =
   await WebAssembly.instantiate(readFileSync(new URL('../dist/surface.wasm', import.meta.url)))
@@ -179,7 +180,7 @@ test('the wheel scrolls down and stops at the end', () => {
 })
 
 test('pull request links become API addresses, and nothing else does', () => {
-  const want = { name: 'some-org/a.repo_1#42', api: 'https://api.github.com/repos/some-org/a.repo_1/pulls/42' }
+  const want = { name: 'some-org/a.repo_1#42', repo: 'some-org/a.repo_1', number: 42, api: 'https://api.github.com/repos/some-org/a.repo_1/pulls/42' }
   for (const t of ['https://github.com/some-org/a.repo_1/pull/42', ' github.com/some-org/a.repo_1/pull/42/files\n', 'https://www.github.com/some-org/a.repo_1/pull/42?w=1#x'])
     assert.deepEqual(pullRequest(t), want)
   for (const t of ['', 'x', 'https://github.com/a/b/issues/1', 'https://github.com/a/b/pull/0', 'https://github.com/a/b/pull/1x',
@@ -245,4 +246,84 @@ test('a closed or unknown surface is refused', () => {
   w.close_surface(p.h)
   assert.equal(w.bdiff_parse(p.h), 0)
   assert.equal(w.bdiff_status(0n), 0)
+})
+
+const DOT = `diff --git a/x.png b/x.png
+index 1111111..2222222 100644
+GIT binary patch
+literal 11
+Scmc~u&B@7UD9<m-NdW*EO9VXt
+
+literal 4
+LcmYdHN@f5619Sl=
+
+`
+
+function boxes(h) {
+  const at = w.blood_alloc(400, 16)
+  const n = w.bdiff_boxes(h, at, 100)
+  const all = Array.from(new Float32Array(w.memory.buffer, at, 4 + 9 * n))
+  w.blood_free(at, 400)
+  return { area: all.slice(0, 4), images: Array.from({ length: n }, (_, i) => all.slice(4 + 9 * i, 13 + 9 * i)) }
+}
+
+test('a changed image is asked for once, unpacked from the patch, and placed', () => {
+  const p = open()
+  p.load(DOT)
+  p.step()
+  assert.equal(w.bdiff_status(p.h) & 8, 8)
+  assert.deepEqual([w.bdiff_want(p.h), w.bdiff_want(p.h), w.bdiff_want(p.h)], [2, 1, 0])
+  const at = w.blood_alloc(16, 16)
+  assert.equal(w.bdiff_contents(p.h, 0, 0), 11)
+  assert.equal(w.bdiff_blob(p.h, at, 16), 11)
+  assert.equal(Buffer.from(w.memory.buffer, at, 11).toString(), 'hello\0world')
+  assert.equal(w.bdiff_contents(p.h, 0, 1), 4)
+  w.blood_free(at, 16)
+  assert.match(p.step().text, /Loading/)
+  assert.equal(boxes(p.h).images.length, 0)
+  w.bdiff_picture(p.h, 0, 1, 7, 100, 50, 4)
+  w.bdiff_picture(p.h, 0, 0, 8, 200, 50, 11)
+  assert.match(p.step().text, /200 × 50/)
+  const { area, images } = boxes(p.h)
+  assert.deepEqual(images.map(b => [b[0], b[3], b[4]]), [[7, 100, 50], [8, 200, 50]])
+  for (const [, x, y, bw, bh] of images) assert.ok(x >= 0 && y >= 0 && x + bw <= area[2] && y + bh <= area[3])
+  // The Swipe button, then another diff frees both.
+  const h = 20 + 320 - 38 + 20
+  p.step(EV.move, (area[0] + area[2] / 2) * 16, (area[1] + h) * 16)
+  p.step(EV.down, (area[0] + area[2] / 2) * 16, (area[1] + h) * 16)
+  p.step(EV.up, (area[0] + area[2] / 2) * 16, (area[1] + h) * 16)
+  const swipe = boxes(p.h).images
+  assert.deepEqual(swipe.map(b => [b[0], b[8]]), [[8, 0], [7, 1]])
+  p.load(TWO)
+  assert.deepEqual([w.bdiff_released(p.h), w.bdiff_released(p.h), w.bdiff_released(p.h)].sort(), [0, 7, 8])
+  assert.equal(w.bdiff_status(p.h) & 8, 0)
+})
+
+test('an image that cannot be loaded says so', () => {
+  const p = open()
+  p.load(DOT)
+  p.step()
+  while (w.bdiff_want(p.h));
+  w.bdiff_picture(p.h, 0, 1, 0, 0, 0, 0)
+  assert.match(p.step().text, /cannot be shown/)
+})
+
+test('files of a pull request come from its head and from where it left the base', async () => {
+  const asked = []
+  const answers = { 'pulls/1': { base: { sha: 'aaaa' }, head: { sha: 'bbbb' } }, 'aaaa...bbbb?per_page=1': { merge_base_commit: { sha: 'cccc' } } }
+  const files = pullRequestFiles(pullRequest('github.com/a/b/pull/1'), async (url, init) => {
+    assert.equal(init.credentials, 'omit')
+    asked.push(url)
+    const known = Object.keys(answers).find(k => url.endsWith(k))
+    return known ? Response.json(answers[known]) : new Response(url.includes('gone') ? '' : 'bytes', { status: url.includes('gone') ? 404 : 200 })
+  })
+  assert.equal(Buffer.from(await files('a b/#1.png', false)).toString(), 'bytes')
+  await Promise.all([files('x.png', true), files('y.png', true)])
+  assert.deepEqual(asked.filter(u => u.includes('raw')), [
+    'https://raw.githubusercontent.com/a/b/refs/pull/1/head/a%20b/%231.png',
+    'https://raw.githubusercontent.com/a/b/cccc/x.png', 'https://raw.githubusercontent.com/a/b/cccc/y.png',
+  ])
+  assert.equal(asked.length, 5)
+  await assert.rejects(files('gone.png', false), /404/)
+  assert.equal(typeOf('a/B.PNG'), 'image/png')
 })
