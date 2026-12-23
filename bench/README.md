@@ -71,6 +71,8 @@ delta, difftastic and Visual Studio Code are the versions you have installed.
   For the local tools a first round warms up and is not counted. The tables show the median, the fastest and the slowest.
 - **Late frames** are those over 25 ms while a wheel turns for two seconds, 120 pixels every 8 ms. This is with a 60 Hz display.
 - **Memory** is the resident memory of the program and all it started, 0.7 seconds after its first screen; for printers the most they held.
+- **Diffglass shows the first changes while it reads the rest.** The largest patch is loaded after about a second. Its memory is
+  then 267 MB, a little more than the table says.
 
 ## What it does not say
 

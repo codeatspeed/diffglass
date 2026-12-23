@@ -91,20 +91,23 @@ Median times on an Apple M2. The inputs are real and public. [Run the benchmarks
 
 | | 1,127 lines | 619,179 lines | 1,466,983 lines | Memory for the last |
 |---|---|---|---|---|
-| **Diffglass** | **278 ms** | **332 ms** | **457 ms** | **314 MB** |
-| hunk | 326 ms | 2,980 ms | 6,742 ms | 4,013 MB |
-| delta, which prints all of it | 62 ms | 12,669 ms | 32,547 ms | 58 MB |
+| **Diffglass** | **236 ms** | **211 ms** | **239 ms** | **243 MB** |
+| hunk | 311 ms | 2,961 ms | 6,731 ms | 5,344 MB |
+| delta, which prints all of it | 60 ms | 12,457 ms | 31,313 ms | 59 MB |
+
+Diffglass shows the first screen while it reads the rest. All of the largest patch is loaded after about a second, and then it
+uses 267 MB.
 
 **Comparing two versions of a file.** The last four print text and open no viewer, so they are faster on small files:
 
 | | 11,698 lines | 52,220 lines |
 |---|---|---|
-| **Diffglass** | **283 ms** | **335 ms** |
-| hunk, with a patch from git | 305 ms | 553 ms |
-| hunk, comparing them itself | 430 ms | 31,403 ms |
-| Visual Studio Code | 1,995 ms | 4,224 ms |
-| delta | 103 ms | 2,541 ms |
-| difftastic | 2,247 ms | 309 ms¹ |
+| **Diffglass** | **243 ms** | **251 ms** |
+| hunk, with a patch from git | 296 ms | 561 ms |
+| hunk, comparing them itself | 443 ms | 31,085 ms |
+| Visual Studio Code | 1,956 ms | 4,268 ms |
+| delta | 99 ms | 2,547 ms |
+| difftastic | 2,064 ms | 310 ms¹ |
 | bdiff | 4 ms | 8 ms |
 | git diff | 17 ms | 61 ms |
 
@@ -114,16 +117,16 @@ Median times on an Apple M2. The inputs are real and public. [Run the benchmarks
 
 | | 1,127 lines | 619,179 lines | 1,466,983 lines | Longest frame while scrolling the last |
 |---|---|---|---|---|
-| **Diffglass --web** | **157 ms** | **177 ms** | **191 ms** | **17 ms** |
-| difit | 242 ms | 1,948 ms | 3,992 ms | 317 ms |
+| **Diffglass --web** | **155 ms** | **176 ms** | **186 ms** | **17 ms** |
+| difit | 244 ms | 1,930 ms | 3,917 ms | 317 ms |
 
 **A public pull request**, from opening the link to the first changes. Median and range of five loads:
 
 | | [vite #15000](https://github.com/vitejs/vite/pull/15000)<br>+61 −3 | [vite #3588](https://github.com/vitejs/vite/pull/3588)<br>+2,993 −2,114 | [deno #12369](https://github.com/denoland/deno/pull/12369)<br>+2,972 −5,118 |
 |---|---|---|---|
-| **Diffglass** | **573 ms (558–1,260)** | **569 ms (563–1,129)** | **577 ms (575–999)** |
-| GitHub | 825 ms (526–1,628) | 900 ms (491–1,601) | 904 ms (539–3,126) |
-| DiffsHub | 1,590 ms (1,289–2,013) | 2,326 ms (1,867–2,544) | 2,003 ms (1,424–2,602) |
+| **Diffglass** | **575 ms (553–1,075)** | **574 ms (545–1,173)** | **575 ms (539–1,439)** |
+| GitHub | 868 ms (670–1,483) | 1,207 ms (619–2,405) | 1,345 ms (1,091–2,468) |
+| DiffsHub | 1,290 ms (1,138–2,579) | 2,292 ms (1,800–2,587) | 1,873 ms (1,454–2,438) |
 
 Diffglass's page came from the same computer for this test, with a simulated network delay.
 All three scroll about equally smoothly.

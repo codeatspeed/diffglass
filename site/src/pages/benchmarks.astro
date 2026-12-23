@@ -39,7 +39,7 @@ const parts = sections(await html(about, 'bench'))
     <p>Measured on an Apple M2 with a 60 Hz display. Every input is real and public. These are replays of our measurements: nothing is measured on your computer.</p>
   </div>
   <Results id="files" title="Opening a diff" start={2} cases={files} metrics={[time, memory]}>
-    <Fragment slot="say">From the command to the first screen of changes. Some tools print the whole diff and have no viewer. For small diffs they win.</Fragment>
+    <Fragment slot="say">From the command to the first screen of changes. Diffglass reads the rest while you look: the largest patch takes about a second. Some tools print the whole diff and have no viewer. For small diffs they win.</Fragment>
     <Fragment set:html={await html(filesTable, 'bench/results')} />
   </Results>
   <Results id="local" title="In your browser" start={2} cases={local} metrics={[first, smooth]}>

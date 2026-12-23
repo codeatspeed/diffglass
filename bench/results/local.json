@@ -2,65 +2,65 @@
  "Linux 6.1.1: a patch of 1,127 lines": {
   "Diffglass --web": [
    {
-    "first": 156,
-    "mb": 2.09,
-    "late": 0,
-    "longest": 17
-   },
-   {
-    "first": 159,
-    "mb": 2.09,
+    "first": 155,
+    "mb": 2.11,
     "late": 0,
     "longest": 17
    },
    {
     "first": 155,
-    "mb": 2.09,
+    "mb": 2.11,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 158,
-    "mb": 2.09,
+    "first": 159,
+    "mb": 2.11,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 157,
-    "mb": 2.09,
+    "first": 154,
+    "mb": 2.11,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 159,
+    "mb": 2.11,
     "late": 0,
     "longest": 17
    }
   ],
   "difit": [
    {
-    "first": 239,
+    "first": 258,
     "mb": 0.99,
     "late": 2,
     "longest": 33
    },
    {
-    "first": 251,
+    "first": 244,
     "mb": 0.99,
     "late": 2,
     "longest": 33
    },
    {
-    "first": 239,
+    "first": 241,
     "mb": 0.99,
     "late": 2,
     "longest": 33
    },
    {
-    "first": 242,
+    "first": 243,
     "mb": 0.99,
     "late": 2,
     "longest": 33
    },
    {
-    "first": 242,
+    "first": 246,
     "mb": 0.99,
-    "late": 3,
+    "late": 2,
     "longest": 33
    }
   ]
@@ -68,63 +68,63 @@
  "Linux 6.1.50: a patch of 619,179 lines": {
   "Diffglass --web": [
    {
-    "first": 180,
-    "mb": 22.2,
-    "late": 0,
-    "longest": 17
-   },
-   {
-    "first": 187,
-    "mb": 22.2,
+    "first": 191,
+    "mb": 22.22,
     "late": 0,
     "longest": 17
    },
    {
     "first": 177,
-    "mb": 22.2,
+    "mb": 22.22,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 170,
-    "mb": 22.2,
+    "first": 173,
+    "mb": 22.22,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 174,
-    "mb": 22.2,
+    "first": 176,
+    "mb": 22.22,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 163,
+    "mb": 22.22,
     "late": 0,
     "longest": 17
    }
   ],
   "difit": [
    {
-    "first": 1935,
-    "mb": 53.7,
-    "late": 5,
-    "longest": 183
-   },
-   {
-    "first": 1958,
+    "first": 1927,
     "mb": 53.7,
     "late": 6,
     "longest": 183
    },
    {
-    "first": 1932,
+    "first": 1930,
     "mb": 53.7,
-    "late": 5,
-    "longest": 183
+    "late": 3,
+    "longest": 200
    },
    {
-    "first": 2001,
+    "first": 1935,
     "mb": 53.7,
     "late": 4,
     "longest": 183
    },
    {
-    "first": 1948,
+    "first": 1911,
+    "mb": 53.7,
+    "late": 6,
+    "longest": 183
+   },
+   {
+    "first": 1994,
     "mb": 53.7,
     "late": 5,
     "longest": 183
@@ -134,63 +134,63 @@
  "Linux 6.1: a patch of 1,466,983 lines": {
   "Diffglass --web": [
    {
-    "first": 189,
-    "mb": 55.12,
+    "first": 196,
+    "mb": 55.14,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 192,
-    "mb": 55.12,
+    "first": 182,
+    "mb": 55.14,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 205,
-    "mb": 55.12,
+    "first": 186,
+    "mb": 55.14,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 191,
-    "mb": 55.12,
+    "first": 200,
+    "mb": 55.14,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 175,
-    "mb": 55.12,
+    "first": 186,
+    "mb": 55.14,
     "late": 0,
     "longest": 17
    }
   ],
   "difit": [
    {
-    "first": 3954,
+    "first": 3900,
     "mb": 130.28,
-    "late": 7,
+    "late": 6,
     "longest": 317
    },
    {
-    "first": 3952,
+    "first": 3927,
     "mb": 130.28,
-    "late": 5,
+    "late": 4,
     "longest": 317
    },
    {
-    "first": 4025,
+    "first": 3917,
     "mb": 130.28,
-    "late": 5,
-    "longest": 333
-   },
-   {
-    "first": 3992,
-    "mb": 130.28,
-    "late": 5,
+    "late": 6,
     "longest": 317
    },
    {
-    "first": 4005,
+    "first": 3927,
+    "mb": 130.28,
+    "late": 6,
+    "longest": 317
+   },
+   {
+    "first": 3905,
     "mb": 130.28,
     "late": 5,
     "longest": 317
@@ -200,39 +200,45 @@
  "flags.rs: two versions of a file of 11,698 lines": {
   "Diffglass --web": [
    {
-    "first": 155,
-    "mb": 2.12,
-    "late": 1,
-    "longest": 33
-   },
-   {
-    "first": 156,
-    "mb": 2.12,
+    "first": 161,
+    "mb": 2.14,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 158,
-    "mb": 2.12,
-    "late": 1,
-    "longest": 33
-   },
-   {
-    "first": 167,
-    "mb": 2.12,
+    "first": 159,
+    "mb": 2.14,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 158,
-    "mb": 2.12,
+    "first": 152,
+    "mb": 2.14,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 164,
+    "mb": 2.14,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 141,
+    "mb": 2.14,
     "late": 0,
     "longest": 17
    }
   ],
   "difit": [
    {
-    "first": 485,
+    "first": 422,
+    "mb": 1.07,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 426,
     "mb": 1.07,
     "late": 0,
     "longest": 17
@@ -244,19 +250,13 @@
     "longest": 17
    },
    {
-    "first": 431,
+    "first": 422,
     "mb": 1.07,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 441,
-    "mb": 1.07,
-    "late": 1,
-    "longest": 33
-   },
-   {
-    "first": 418,
+    "first": 439,
     "mb": 1.07,
     "late": 0,
     "longest": 17
@@ -264,132 +264,132 @@
   ],
   "Visual Studio Code": [
    {
-    "first": 1995,
-    "mb": 30.42,
-    "late": 0,
-    "longest": 17
-   },
-   {
-    "first": 1939,
-    "mb": 30.42,
-    "late": 0,
-    "longest": 17
-   },
-   {
-    "first": 1981,
-    "mb": 30.42,
-    "late": 0,
-    "longest": 17
-   },
-   {
-    "first": 2027,
+    "first": 1956,
     "mb": 30.42,
     "late": 0,
     "longest": 18
    },
    {
-    "first": 2040,
+    "first": 2000,
     "mb": 30.42,
     "late": 0,
     "longest": 17
+   },
+   {
+    "first": 2062,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 1941,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 18
+   },
+   {
+    "first": 1947,
+    "mb": 27.97,
+    "late": 0,
+    "longest": 18
    }
   ]
  },
  "checker.ts: two versions of a file of 52,220 lines": {
   "Diffglass --web": [
    {
-    "first": 192,
-    "mb": 3.88,
-    "late": 0,
-    "longest": 17
-   },
-   {
-    "first": 247,
-    "mb": 3.88,
-    "late": 0,
-    "longest": 17
-   },
-   {
-    "first": 175,
-    "mb": 3.88,
-    "late": 0,
-    "longest": 17
-   },
-   {
     "first": 181,
-    "mb": 3.88,
+    "mb": 3.9,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 186,
-    "mb": 3.88,
+    "first": 180,
+    "mb": 3.9,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 192,
+    "mb": 3.9,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 188,
+    "mb": 3.9,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 173,
+    "mb": 3.9,
     "late": 0,
     "longest": 17
    }
   ],
   "difit": [
    {
-    "first": 4682,
+    "first": 4752,
+    "mb": 4.38,
+    "late": 31,
+    "longest": 100
+   },
+   {
+    "first": 4836,
+    "mb": 4.38,
+    "late": 31,
+    "longest": 100
+   },
+   {
+    "first": 4725,
     "mb": 4.38,
     "late": 30,
     "longest": 100
    },
    {
-    "first": 4905,
+    "first": 4599,
     "mb": 4.38,
-    "late": 30,
+    "late": 31,
     "longest": 100
    },
    {
-    "first": 4757,
+    "first": 4822,
     "mb": 4.38,
-    "late": 30,
+    "late": 32,
     "longest": 100
-   },
-   {
-    "first": 4732,
-    "mb": 4.38,
-    "late": 28,
-    "longest": 100
-   },
-   {
-    "first": 4820,
-    "mb": 4.38,
-    "late": 30,
-    "longest": 117
    }
   ],
   "Visual Studio Code": [
    {
-    "first": 4243,
-    "mb": 30.42,
-    "late": 0,
-    "longest": 18
-   },
-   {
-    "first": 4224,
-    "mb": 30.42,
-    "late": 0,
-    "longest": 18
-   },
-   {
-    "first": 4627,
-    "mb": 30.42,
-    "late": 0,
-    "longest": 18
-   },
-   {
-    "first": 4222,
+    "first": 4270,
     "mb": 30.42,
     "late": 0,
     "longest": 17
    },
    {
-    "first": 4136,
+    "first": 4203,
     "mb": 30.42,
     "late": 0,
     "longest": 18
+   },
+   {
+    "first": 4637,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 4268,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 17
+   },
+   {
+    "first": 4178,
+    "mb": 30.42,
+    "late": 0,
+    "longest": 17
    }
   ]
  }
