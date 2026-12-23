@@ -25,7 +25,8 @@ const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')
 const pictures = showPictures(document.getElementById('pictures'), () => repaint())
 const icons = showIcons(document.getElementById('icons'), () => repaint())
-const store = openStore()
+// `?forget` is for the website's tour: it keeps nothing, and starts with the settings a new visitor has.
+const store = new URLSearchParams(location.search).has('forget') ? openStore(() => null) : openStore()
 const token = openToken()
 let wasm = null, handle = 0n, pointer = { x: -1, y: -1 }, loading = false
 

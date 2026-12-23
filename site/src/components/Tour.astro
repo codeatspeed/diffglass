@@ -1,0 +1,128 @@
+---
+// The real tool, driven by scrolling. Where the screen is too narrow for it, recordings take its place.
+import Clip from './Clip.astro'
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
+const steps = [
+  { sample: 'reformatted', keys: 'x', key: 'X', does: 'Switch between lines and code', title: 'It compares code, not lines', text: 'One long call became eight short lines. Diffglass knows it is the same call, and marks only the number that changed.', clip: 'syntax', label: 'The same change compared line by line and then as code' },
+  { sample: 'moved', keys: 'o', key: 'O', does: 'Jump to the moved code', title: 'It follows code that moved', text: 'Violet code is not new. It came from another file, and one key takes you there.', clip: 'moved', label: 'Jumping between the old and the new place of a function' },
+  { sample: 'release', keys: 'j', key: 'J', does: 'Go to the next file', title: 'It keeps up with you', text: 'This is a real Deno release: 258 files and 12,000 lines. Hold the key and fly through it.', clip: 'large', label: 'Scrolling through a very large diff while it loads' },
+  { sample: 'pictures', keys: '', key: '', does: '', title: 'It shows pictures', text: 'Compare the old and new image side by side, with a swipe, or on top of each other. Tables and Markdown have a preview too.', clip: 'preview', label: 'Swiping between two versions of an image' },
+  { sample: 'reformatted', keys: 'nm', key: 'M', does: 'Write a note', title: 'It talks to your agent', text: 'Leave notes on lines, then copy them all as one prompt. Or send them to GitHub as a review.', clip: 'notes', label: 'Writing a note on a line and copying all notes' },
+]
+---
+<section class="tour" id="tour">
+  <h2 class="wide">This is the real tool,<br>running in this page.</h2>
+  <h2 class="slim">See what it does.</h2>
+  <div class="both">
+    <ol>
+      {steps.map(s => (
+        <li data-sample={s.sample} data-keys={s.keys}>
+          <h3>{s.title}</h3>
+          <p>{s.text}</p>
+          {s.key && <button type="button"><kbd>{s.key}</kbd>{s.does}</button>}
+          <div class="clip-box"><Clip name={s.clip} label={s.label} /></div>
+        </li>
+      ))}
+    </ol>
+    <div class="stage">
+      <div class="frame">
+        <iframe title="Diffglass, live" data-app={`${base}playground/app/index.html`} tabindex="-1"></iframe>
+        <button class="cover" type="button"><span>Click to use it yourself</span></button>
+      </div>
+    </div>
+  </div>
+</section>
+<style>
+  .tour { padding: clamp(90px, 13vw, 200px) var(--side) 0; }
+  .both { display: grid; grid-template-columns: minmax(260px, 3fr) 8fr; gap: 4vw; margin-right: calc(var(--side) * -1); }
+  ol { margin: 0; padding: 0 0 12vh; list-style: none; }
+  li { display: grid; align-content: center; justify-items: start; gap: 16px; min-height: 86vh; transition: opacity .35s; }
+  .live li:not(.on) { opacity: .28; }
+  h3 { font-size: clamp(1.7rem, 2.6vw, 2.6rem); line-height: 1.04; }
+  li p { color: var(--soft); }
+  li button { display: flex; align-items: center; gap: 14px; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--text); font: 500 17px var(--body); text-align: left; cursor: pointer; }
+  kbd { display: grid; place-items: center; min-width: 54px; height: 54px; border: 1px solid #434743; border-bottom-width: 5px; border-radius: 11px; background: var(--raised); font-size: 22px; transition: translate .08s, border-width .08s, background .15s; }
+  li button:hover kbd { background: var(--add-row); border-color: var(--add); }
+  li button:active kbd, .down kbd { translate: 0 3px; border-bottom-width: 2px; background: var(--add); color: var(--bg); }
+  .stage { position: relative; }
+  .frame { position: sticky; top: 9vh; height: 82vh; border: 1px solid #383c38; border-right: 0; border-radius: 16px 0 0 16px; overflow: hidden; background: #161616; box-shadow: 0 40px 120px #000c; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; }
+  .cover { position: absolute; inset: 0; display: grid; place-items: end center; padding: 22px; border: 0; background: none; cursor: pointer; }
+  .cover span { padding: 11px 20px; border-radius: 10px; background: var(--text); color: var(--bg); font: 600 16px var(--body); box-shadow: 0 8px 30px #000a; transition: background .15s; }
+  .cover:hover span { background: var(--add); }
+  .using .cover { display: none; } .using { border-color: var(--add); }
+  .clip-box { display: none; width: 100%; }
+  h2 { font-size: clamp(2.7rem, 7.4vw, 7.6rem); letter-spacing: -.04em; line-height: .92; } .slim { display: none; }
+  @media (max-width: 1080px) {
+    .wide { display: none; } .slim { display: block; }
+    .stage { display: none; } .both { display: block; margin-right: 0; } ol { padding: 0; }
+    li { min-height: 0; margin-top: 72px; } li button { display: none; } .clip-box { display: block; margin-top: 8px; }
+  }
+</style>
+<script>
+  const tour = document.querySelector<HTMLElement>('.tour')!, box = tour.querySelector<HTMLElement>('.frame')!
+  const frame = box.querySelector('iframe')!, steps = [...tour.querySelectorAll<HTMLElement>('li')]
+  const wide = matchMedia('(min-width: 1081px)')
+  let on: HTMLElement | null = null, turn = 0
+
+  const press = (keys: string) => {
+    const body = frame.contentDocument?.body
+    for (const key of keys) body?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  }
+  const push = (li: HTMLElement) => {
+    li.classList.add('down')
+    setTimeout(() => li.classList.remove('down'), 160)
+    press(li.dataset.keys!)
+  }
+  const wait = (ms: number) => new Promise(done => setTimeout(done, ms))
+  /// Until the tool has drawn: it takes the canvas's size with its first frame.
+  const drawn = async () => {
+    for (let i = 0; i < 60; i++) {
+      const c = frame.contentDocument?.querySelector<HTMLCanvasElement>('#labels')
+      if (frame.contentDocument?.readyState === 'complete' && c && c.width > 300) return wait(250)
+      await wait(80)
+    }
+  }
+  const go = async (li: HTMLElement) => {
+    if (on === li) return
+    on = li
+    const mine = ++turn
+    for (const s of steps) s.classList.toggle('on', s === li)
+    box.classList.remove('using')
+    frame.contentWindow!.location.replace(`${frame.dataset.app}?forget&sample=${li.dataset.sample}`)
+    await wait(120)
+    await drawn()
+    // The key goes down by itself once, to show what it does.
+    await wait(900)
+    const free = () => mine === turn && li.dataset.keys && !box.classList.contains('using')
+    if (free()) push(li)
+    // Line by line first, and then as code.
+    if (li.dataset.keys !== 'x') return
+    await wait(1900)
+    if (free()) push(li)
+  }
+  const watch = new IntersectionObserver(all => { for (const e of all) if (e.isIntersecting && wide.matches) go(e.target as HTMLElement) }, { rootMargin: '-45% 0px -45% 0px' })
+  for (const li of steps) {
+    watch.observe(li)
+    const key = li.querySelector('button')
+    let again = 0, held = false
+    const stop = () => { clearTimeout(again); clearInterval(again) }
+    key?.addEventListener('pointerdown', () => {
+      stop(); held = false
+      // Held down, it repeats, as a key does.
+      if (on === li && li.dataset.keys === 'j') again = window.setTimeout(() => { held = true; again = window.setInterval(() => push(li), 110) }, 350)
+    })
+    for (const n of ['pointerup', 'pointerleave', 'pointercancel']) key?.addEventListener(n, stop)
+    key?.addEventListener('click', () => {
+      turn++
+      if (held) held = false
+      else if (on === li) push(li)
+      else li.scrollIntoView({ block: 'center' })
+    })
+  }
+  tour.classList.toggle('live', wide.matches)
+  wide.addEventListener('change', () => tour.classList.toggle('live', wide.matches))
+  // Until it is clicked, the wheel scrolls this page and not the diff.
+  box.querySelector<HTMLButtonElement>('.cover')!.onclick = () => { box.classList.add('using'); frame.contentWindow!.focus() }
+  box.addEventListener('pointerleave', () => box.classList.remove('using'))
+</script>

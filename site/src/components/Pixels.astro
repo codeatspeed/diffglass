@@ -1,0 +1,28 @@
+---
+// Every line of a real patch as one pixel. scripts/pixels.py made the picture.
+const src = `${import.meta.env.BASE_URL.replace(/\/?$/, '/')}media/linux.png`
+---
+<div class="field">
+  <img src={src} width="1600" height="917" loading="lazy" alt="1,466,983 pixels in rows: green for added lines, red for removed ones, and dark for lines that did not change.">
+  <div class="lens" style={`background-image: url(${src})`} aria-hidden="true"></div>
+</div>
+<style>
+  .field { position: relative; overflow: hidden; margin-inline: calc(var(--side) * -1); touch-action: pan-y; }
+  img { display: block; width: 100%; min-width: 1600px; height: auto; image-rendering: pixelated; }
+  .lens { position: absolute; left: 0; top: 0; width: 260px; height: 260px; margin: -130px 0 0 -130px; border-radius: 50%; image-rendering: pixelated; background-repeat: no-repeat; pointer-events: none; scale: 0; transition: scale .3s cubic-bezier(.2, .9, .3, 1.2);
+    box-shadow: 0 0 0 3px #f4f4ee, 0 22px 60px 6px #000c, inset 0 10px 30px -10px #fff6, inset 0 -20px 40px -20px #000; }
+  .field.over .lens { scale: 1; }
+  @media (hover: hover) { .field { cursor: none; } }
+</style>
+<script>
+  const field = document.querySelector<HTMLElement>('.field')!, img = field.querySelector('img')!, lens = field.querySelector<HTMLElement>('.lens')!
+  const ZOOM = 9, HALF = 130
+  field.addEventListener('pointermove', e => {
+    const f = field.getBoundingClientRect(), x = e.clientX - f.left, y = e.clientY - f.top
+    field.classList.add('over')
+    lens.style.translate = `${x}px ${y}px`
+    lens.style.backgroundSize = `${img.clientWidth * ZOOM}px ${img.clientHeight * ZOOM}px`
+    lens.style.backgroundPosition = `${HALF - x * ZOOM}px ${HALF - y * ZOOM}px`
+  })
+  for (const n of ['pointerleave', 'pointercancel']) field.addEventListener(n, () => field.classList.remove('over'))
+</script>
