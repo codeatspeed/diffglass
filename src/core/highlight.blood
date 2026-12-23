@@ -1,17 +1,19 @@
 /// Viewport-only syntax highlighting over `pkg/syntax`. Nothing is tokenized on load: `ensure`
-/// lexes the 32-row blocks a viewport touches, and a small direct-mapped cache keeps them by row
-/// index, so scrolling lexes one new block at a time and allocates nothing once warm.
+/// lexes the 32-row blocks a viewport touches, and a small cache keeps the most recently used ones,
+/// so scrolling lexes one new block at a time and allocates nothing once warm.
 namespace bdiff.highlight
 
 pub const BLOCK: u64 = 32
-/// 16 blocks hold 512 consecutive rows, several times the tallest viewport.
-pub const SLOTS: u64 = 16
+/// 32 blocks hold 1,024 rows, several times the tallest viewport. The rows need not be consecutive:
+/// the two sides of a split view can be far apart.
+pub const SLOTS: u64 = 32
 /// A longer (minified) line is highlighted up to here and plain after it.
 pub const MAX_LEX_BYTES: u64 = 2048
 priv const EMPTY: u64 = 18446744073709551615u64
 
 priv struct Block {
     id: u64 = EMPTY
+    used: u64 = 0
     spans: Vec<syntax.Span> = []
     /// Row `i` of the block owns `spans[from[i]..from[i + 1]]`.
     from: [u32; 33] = [0u32; 33]
@@ -19,6 +21,7 @@ priv struct Block {
 
 pub struct Cache {
     priv slots: Vec<Block> = []
+    priv clock: u64 = 0
     /// Rows tokenized since `new`, for tests and the "never the whole diff" promise.
     pub lexed_rows: u64 = 0
 }
@@ -31,7 +34,7 @@ pub fn Cache.new() -> Cache {
 
 /// Forgets every row; call it when the document changes.
 pub fn Cache.reset(mut c: Cache) {
-    for slot in mut c.slots { slot.id = EMPTY }
+    for slot in mut c.slots { slot.id = EMPTY; slot.used = 0 }
     c.lexed_rows = 0
 }
 
@@ -40,24 +43,31 @@ pub fn Cache.ensure(mut c: Cache, doc: bdiff.parser.DiffDoc, first: u64, last: u
     let end = std.num.min(last, doc.rows.len())
     if first >= end { return }
     for id in first / BLOCK..=(end - 1) / BLOCK {
-        let slot = id % SLOTS
-        if c.slots[slot].id != id {
-            c.lexed_rows += fill(mut c.slots[slot], doc, id)
-        }
+        c.clock += 1
+        let slot = find(c, id) ?? oldest(c)
+        if c.slots[slot].id != id { c.lexed_rows += fill(mut c.slots[slot], doc, id) }
+        c.slots[slot].used = c.clock
     }
+}
+
+priv fn find(c: Cache, id: u64) -> Option<u64> {
+    for i in 0..c.slots.len() { if c.slots[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn oldest(c: Cache) -> u64 {
+    let at: u64 = 0
+    for i in 1..c.slots.len() { if c.slots[i].used < c.slots[at].used { at = i } }
+    at
 }
 
 /// The token spans of `row` (byte ranges of its text), or empty when it was never ensured.
 /// Callers draw what the spans do not cover as plain text.
 pub fn Cache.spans(c: Cache, row: u64) -> [syntax.Span] {
-    let id = row / BLOCK
-    let slot = id % SLOTS
     let i = row % BLOCK
-    let hit = c.slots.len() > 0 && c.slots[slot].id == id
-    if hit {
-        c.slots[slot].spans.view_of()[c.slots[slot].from[i].to_u64()..c.slots[slot].from[i + 1].to_u64()]
-    } else {
-        c.slots[slot].spans.view_of()[0..0]
+    match find(c, row / BLOCK) {
+        .Some(slot) => c.slots[slot].spans.view_of()[c.slots[slot].from[i].to_u64()..c.slots[slot].from[i + 1].to_u64()]
+        .None => c.slots[0].spans.view_of()[0..0]
     }
 }
 

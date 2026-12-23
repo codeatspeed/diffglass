@@ -74,3 +74,22 @@ test "warm scrolling allocates nothing" {
     for i in 0..100u64 { c.ensure(doc, i * 40, i * 40 + 70) }
     assert std.perf.heap_allocs() == before
 }
+
+test "two far-apart ranges stay cached together" {
+    let doc = bdiff.parser.parse_diff(bdiff.stress.synth_diff(20_000, 80))
+    let c = Cache.new()
+    // Any distance between the two sides of a split view, multiples of the table size included.
+    for gap in 1..80u64 {
+        let far = 4000 + gap * BLOCK
+        for i in 0..60u64 {
+            c.ensure(doc, 4000 + i, 4001 + i)
+            c.ensure(doc, far + i, far + 1 + i)
+        }
+        for i in 0..60u64 {
+            for row in [4000 + i, far + i] {
+                let code = doc.rows[row].kind != .HunkHeader && doc.rows[row].kind != .FileHeader
+                assert !code || c.spans(row).len() > 0
+            }
+        }
+    }
+}
