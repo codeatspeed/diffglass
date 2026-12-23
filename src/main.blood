@@ -4,8 +4,50 @@ namespace bdiff
 
 priv const USAGE: str = "usage: git diff | bdiff\n       bdiff <file.patch>\n       bdiff https://github.com/OWNER/REPO/pull/N\n"
 
+priv fn work(jobs: std.sync.Channel<bdiff.loader.Job>, done: std.sync.Channel<bdiff.loader.Done>, from: bdiff.loader.Source, base: std.sync.Mutex<str>) needs { std.sys.Process, std.sys.Fs } {
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return }
+        let _ = done.send(bdiff.loader.run(job, from, base))
+    }
+}
+
+/// Moves finished pixels to the window and tells the state.
+priv fn show(mut s: bdiff.state.State, mut r: ui.app.Runner<ui.app.Main, bdiff.state.Msg>, d: bdiff.loader.Done) needs { ui.WindowHost } {
+    let pixels: u32 = 0
+    if d.ok { let _ = r.with_window(ui.app.MAIN) { mut sh => pixels = sh.upload_image(d.pixels, d.pw.to_u64(), d.ph.to_u64()).raw } }
+    let none = ui.Cmds.new<bdiff.state.Msg>()
+    let m: bdiff.state.Msg = if pixels == 0 { .PictureFailed { at: d.at, old: d.old } }
+        else { .PictureReady { at: d.at, old: d.old, w: d.w, h: d.h, bytes: d.bytes, image: pixels, rough: d.rough } }
+    bdiff.state.on(mut s, move m, mut none)
+    r.invalidate(ui.app.MAIN)
+}
+
 /// Returns the exit status: 1 when macOS would not open a window.
-priv fn mac_window(mut s: bdiff.state.State) -> u8 needs { ui.WindowHost } {
+priv fn mac_window(mut s: bdiff.state.State, from: bdiff.loader.Source) -> u8 needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process, std.sys.Fs } {
+    let jobs = std.sync.Channel.new<bdiff.loader.Job>(0)
+    let done = std.sync.Channel.new<bdiff.loader.Done>(0)
+    let base = std.sync.Mutex.new<str>("")
+    let failed = scope {
+        // Most diffs have no images, so these mostly sleep.
+        let a = fork { work(jobs, done, from, base) }
+        let b = fork { work(jobs, done, from, base) }
+        let c = fork { work(jobs, done, from, base) }
+        let failed = window_loop(mut s, jobs, done)
+        // A download under way must not hold the program open.
+        if s.pictures_pending() { std.sys.Process.exit(if failed { 1 } else { 0 }) }
+        std.sync.Channel.close(jobs)
+        std.tasks.Task.join_ok(move a)
+        std.tasks.Task.join_ok(move b)
+        std.tasks.Task.join_ok(move c)
+        failed
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move done)
+    let _ = std.sync.Mutex.into_inner(move base)
+    if failed { 1 } else { 0 }
+}
+
+priv fn window_loop(mut s: bdiff.state.State, jobs: std.sync.Channel<bdiff.loader.Job>, done: std.sync.Channel<bdiff.loader.Done>) -> bool needs { ui.WindowHost } {
     let r = ui.app.Runner.open<ui.app.Main, bdiff.state.Msg>()
     defer { r.close() }
     while r.next(mut s,
@@ -13,7 +55,7 @@ priv fn mac_window(mut s: bdiff.state.State) -> u8 needs { ui.WindowHost } {
             sh.window(ui.app.MAIN, "bdiff", 1280.0, 820.0)
             sh.on_change { i => .Resize { w: i.w, h: i.h } }
             // Paced by the display: presenting blocks until a Metal drawable is free.
-            if s.moving() { sh.frame() }
+            if s.moving() { sh.frame() } else if s.pictures_pending() { sh.every("pictures", std.time.millis(30), .PictureWait) }
         },
         { _, s, mut v => bdiff.view.draw(s, mut v) },
         { mut s, move m, mut c => bdiff.state.on(mut s, move m, mut c) },
@@ -24,13 +66,20 @@ priv fn mac_window(mut s: bdiff.state.State) -> u8 needs { ui.WindowHost } {
             let copied = s.selected_text()
             if copied.len() > 0 { let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.clipboard_write(copied) } }
         }
+        while s.take_wanted() is .Some(want) {
+            let (at, old) = want
+            let _ = jobs.try_send(bdiff.loader.job(s.doc, at, old))
+        }
+        while done.try_recv() is .Ok(d) { show(mut s, mut r, d) }
+        for id in s.released { let _ = r.with_window(ui.app.MAIN) { mut sh => sh.release_image(ui.ImageId { raw: id }) } }
+        s.released.clear()
         if s.moving() {
             let none = ui.Cmds.new<bdiff.state.Msg>()
             bdiff.state.on(mut s, .Frame { now_ns: r.now_ns() }, mut none)
             r.invalidate(ui.app.MAIN)
         }
     }
-    if r.open_error_count() > 0 { 1 } else { 0 }
+    r.open_error_count() > 0
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
@@ -50,6 +99,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         std.sys.Stdio.eprintln("bdiff: not a link to a GitHub pull request: ${args[0]}")
         return 1
     }
+    let from: bdiff.loader.Source = match link {
+        .Some(pr) => .PullRequest { pr: pr.clone() }
+        .None => .Nowhere
+    }
     try {
         let input = match link {
             .Some(pr) => {
@@ -59,6 +112,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
             .None => bdiff.input.read(args)?
         }
         if move input is .Some(text) {
+            // Asking git costs a few milliseconds, so ask only for a diff that can use the answer.
+            if from is .Nowhere && (text.contains("\nBinary files ") || text.contains(".svg")) { from = bdiff.loader.work_tree() }
+            s.fetchable = !(from is .Nowhere)
             let t0 = std.sys.Clock.now()
             s.load(move text)
             s.parse_us = (std.sys.Clock.now() - t0) / 1000
@@ -77,5 +133,5 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
             return 1
         }
     }
-    provide { ui.WindowHost } { mac_window(mut s) }
+    provide { ui.WindowHost, std.tasks.PoolTasks } { mac_window(mut s, from) }
 }

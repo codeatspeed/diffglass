@@ -84,6 +84,15 @@ pub enum Msg {
     SelectNone
     SelectAll
     Copy
+    /// A press at a point of preview `at`, and the drag after it.
+    PictureDown { at: u64, x: f32, y: f32 }
+    PictureMove { x: f32 }
+    PictureUp
+    /// A host finished loading one side.
+    PictureReady { at: u64, old: bool, w: u32, h: u32, bytes: u64, image: u32, rough: bool }
+    /// Nothing to do; it wakes the native host while images load.
+    PictureWait
+    PictureFailed { at: u64, old: bool }
     LoadStress
     DragOver { on: bool }
 }
@@ -140,6 +149,14 @@ pub struct State {
     /// Points the pointer is past the top (negative) or bottom edge while selecting, and its column.
     priv pull: f32 = 0.0
     priv pull_col: f32 = 0.0
+    pub picture_mode: bdiff.pictures.Mode = .Beside
+    /// How far the swipe or the onion skin is toward the new image, 0 to 1.
+    pub picture_mix: f32 = 0.5
+    priv picture_held: Option<u64> = .None
+    /// Pixels no longer needed; the host frees them.
+    pub released: Vec<u32> = []
+    /// The host can fetch file contents, so images get previews.
+    pub fetchable: bool = false
     /// Copy was asked for; the host takes `selected_text` to the clipboard.
     pub copy_wanted: bool = false
     /// Advance of one monospace cell in points, measured by the host; 0 means `draw` measures it.
@@ -216,7 +233,11 @@ priv fn side_max(s: State) -> f32 {
 
 /// Replaces the document. `text` moves in and is never copied.
 pub fn State.load(mut s: State, move text: str) {
-    s.doc = bdiff.parser.parse_diff(move text)
+    for p in s.doc.pictures {
+        for side in [p.old, p.new] { if side.image != 0 { s.released.push(side.image) } }
+    }
+    s.picture_held = .None
+    s.doc = if s.fetchable { bdiff.parser.parse_pictures(move text) } else { bdiff.parser.parse_diff(move text) }
     s.lines = if s.split { bdiff.split.pair_rows(s.doc) } else { bdiff.split.Lines {} }
     s.cache.reset()
     s.scroll = 0.0
@@ -255,6 +276,7 @@ pub fn State.load(mut s: State, move text: str) {
 /// Tokenizes what the viewport shows. Runs after every message, so `draw` only reads.
 pub fn State.refresh(mut s: State) {
     let (first, last) = s.window()
+    want_pictures(mut s, first, last)
     if !s.split {
         s.cache.ensure(s.doc, first, last)
         return
@@ -365,6 +387,34 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Copy => s.copy_wanted = s.selection is .Some(_)
+        .PictureDown { at, x, y } => {
+            let w = s.picture_w()
+            let h = PICTURE_H
+            if at < s.doc.pictures.len() && s.doc.pictures[at].pair() {
+                if bdiff.pictures.button_at(x, y, w, h) is .Some(mode) {
+                    s.picture_mode = mode
+                    s.picture_mix = 0.5
+                } else if s.picture_mode != .Beside {
+                    s.picture_held = .Some(at)
+                    picture_drag(mut s, x)
+                }
+            }
+        }
+        .PictureMove { x } => picture_drag(mut s, x)
+        .PictureUp => s.picture_held = .None
+        .PictureWait => ()
+        .PictureReady { at, old, w, h, bytes, image, rough } => {
+            // An answer for a document that is gone, or for a side dropped since, only frees itself.
+            if at < s.doc.pictures.len() && s.doc.pictures[at].side(old).load == .Loading {
+                set_side(mut s, at, old, bdiff.pictures.Side { load: .Ready, w, h, bytes, image, rough })
+                drop_far_pictures(mut s)
+            } else if image != 0 { s.released.push(image) }
+        }
+        .PictureFailed { at, old } => {
+            if at < s.doc.pictures.len() && s.doc.pictures[at].side(old).load == .Loading {
+                set_side(mut s, at, old, bdiff.pictures.Side { load: .Failed })
+            }
+        }
         .LoadStress => s.stress_wanted = true
         .DragOver { on } => s.drag_over = on
     }
@@ -401,6 +451,94 @@ priv fn reveal(mut s: State, row: u64) {
     // The search bar covers the first rows.
     let head = (if s.finding { 3.0 } else { 1.0 }) * ROW_H
     if y < s.scroll_y() + head || y + 3.0 * ROW_H > s.scroll_y() + view { scroll_to(mut s, y - std.f64.floor(view / 3.0 / ROW_H) * ROW_H) }
+}
+
+// ── Image previews ────────────────────────────────────────────────────────────────────────────
+
+pub const PICTURE_H: f32 = bdiff.pictures.ROWS.to_f32() * 20.0
+
+/// The width of a preview: the whole diff, in either layout.
+pub fn State.picture_w(s: State) -> f32 { std.num.max(s.vw - SIDE_W - 12.0, 0.0) }
+
+/// The previews with a row in lines `first..last`, as a range of `doc.pictures`.
+pub fn State.pictures_in(s: State, first: u64, last: u64) -> (u64, u64) {
+    let from: u64 = 0
+    while from < s.doc.pictures.len() && row_line(s, s.doc.pictures[from].row.to_u64()) + bdiff.pictures.ROWS.to_u64() <= first { from += 1 }
+    let to = from
+    while to < s.doc.pictures.len() && row_line(s, s.doc.pictures[to].row.to_u64()) < last { to += 1 }
+    (from, to)
+}
+
+/// The top of preview `at` in points from the top of the viewport.
+pub fn State.picture_y(s: State, at: u64) -> f32 {
+    (row_line(s, s.doc.pictures[at].row.to_u64()).to_f64() * ROW_H - s.scroll_y()).to_f32()
+}
+
+priv fn set_side(mut s: State, at: u64, old: bool, side: bdiff.pictures.Side) {
+    if old { s.doc.pictures[at].old = side } else { s.doc.pictures[at].new = side }
+}
+
+priv fn want_pictures(mut s: State, first: u64, last: u64) {
+    if s.doc.pictures.len() == 0 { return }
+    let (from, to) = s.pictures_in(first, last)
+    for at in from..to {
+        for old in [true, false] {
+            if s.doc.pictures[at].side(old).load == .Unasked { set_side(mut s, at, old, bdiff.pictures.Side { load: .Wanted }) }
+        }
+    }
+}
+
+/// The next side a host should load; it counts as loading from here on.
+pub fn State.take_wanted(mut s: State) -> Option<(u64, bool)> {
+    for at in 0..s.doc.pictures.len() {
+        for old in [true, false] {
+            if s.doc.pictures[at].side(old).load == .Wanted {
+                set_side(mut s, at, old, bdiff.pictures.Side { load: .Loading })
+                return .Some((at, old))
+            }
+        }
+    }
+    .None
+}
+
+/// Whether a side is on its way.
+pub fn State.pictures_pending(s: State) -> bool {
+    for p in s.doc.pictures {
+        for side in [p.old, p.new] { if side.load == .Wanted || side.load == .Loading { return true } }
+    }
+    false
+}
+
+priv fn drop_far_pictures(mut s: State) {
+    let ready: u64 = 0
+    for p in s.doc.pictures {
+        if p.old.load == .Ready { ready += 1 }
+        if p.new.load == .Ready { ready += 1 }
+    }
+    let here = top_row(s)
+    while ready > bdiff.pictures.KEEP {
+        let far: u64 = 0
+        let distance: u64 = 0
+        for at in 0..s.doc.pictures.len() {
+            let p = s.doc.pictures[at]
+            let row = p.row.to_u64()
+            let d = if row > here { row - here } else { here - row }
+            if (p.old.load == .Ready || p.new.load == .Ready) && d >= distance { far = at; distance = d }
+        }
+        for old in [true, false] {
+            let side = s.doc.pictures[far].side(old)
+            if side.load != .Ready { continue }
+            if side.image != 0 { s.released.push(side.image) }
+            set_side(mut s, far, old, bdiff.pictures.Side {})
+            ready -= 1
+        }
+    }
+}
+
+priv fn picture_drag(mut s: State, x: f32) {
+    let .Some(at) = s.picture_held else { return }
+    let (left, right) = bdiff.pictures.frame(s.doc.pictures[at], s.picture_mode, s.picture_w(), PICTURE_H)
+    if right > left { s.picture_mix = std.num.clamp((x - left) / (right - left), 0.0, 1.0) }
 }
 
 // ── Search ────────────────────────────────────────────────────────────────────────────────────
@@ -539,7 +677,8 @@ pub fn State.selected_text(s: State) -> str {
     let .Some(x) = s.selection else { return "" }
     let (a, b) = x.span()
     for line in a.line..std.num.min(b.line + 1, s.line_count()) {
-        if s.pane_row(x.side, line) == bdiff.split.NONE { continue }
+        let row = s.pane_row(x.side, line)
+        if row == bdiff.split.NONE || s.doc.rows[row.to_u64()].kind == .Preview { continue }
         if s.selected(x.side, line) is .Some(part) {
             let (from, to, more) = part
             out.push_str(s.side_text(x.side, line)[from..to])

@@ -44,7 +44,7 @@ pub fn Find.step(mut f: Find, doc: bdiff.parser.DiffDoc) {
     let bytes: u64 = 0
     while f.next < last && bytes < STEP_BYTES {
         let r = doc.rows[f.next]
-        if r.kind != .FileHeader {
+        if r.kind != .FileHeader && r.kind != .Preview {
             let line: view str = doc.row_text(f.next)
             bytes += line.len()
             let at: u64 = 0

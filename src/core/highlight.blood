@@ -127,7 +127,7 @@ priv fn fill(mut b: Block, doc: bdiff.parser.DiffDoc, id: u64) -> u64 {
             fresh = bdiff.lex.start(doc.files[file.to_u64()].path)
         }
         match r.kind {
-            .FileHeader | .HunkHeader => {
+            .FileHeader | .HunkHeader | .Preview => {
                 old = fresh
                 new = fresh
             }

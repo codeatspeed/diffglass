@@ -4,7 +4,7 @@
 namespace bdiff.parser
 
 @derive(Copy, Eq, Show)
-pub enum RowKind { FileHeader, HunkHeader, Added, Removed, Context }
+pub enum RowKind { FileHeader, HunkHeader, Added, Removed, Context, Preview }
 
 /// One visible line. `start..start + len` is its text in `DiffDoc.text`, without the `+`/`-`/space
 /// marker and without a trailing CR. Line numbers are 1-based; 0 means "none on this side".
@@ -30,12 +30,20 @@ pub struct FileEntry {
     pub start_row: u32 = 0
     /// Rows the file owns, its header included.
     pub row_count: u32 = 0
+    /// For images with a preview: the old path, git's blob ids, and where binary contents start in
+    /// `DiffDoc.text` (0 when the patch does not carry them).
+    pub old_path: str = ""
+    pub old_id: str = ""
+    pub new_id: str = ""
+    pub binary_at: u32 = 0
 }
 
 pub struct DiffDoc {
     pub text: str = ""
     pub rows: Vec<DiffRow> = []
     pub files: Vec<FileEntry> = []
+    /// Images with preview rows, in document order.
+    pub pictures: Vec<bdiff.pictures.Picture> = []
     pub added: u64 = 0
     pub removed: u64 = 0
 }
@@ -55,7 +63,13 @@ priv struct Hunk { old_no: u32, new_no: u32, old_left: u32, new_left: u32 }
 /// Parses `input`, which the document then owns. Never fails: text that is not part of a diff
 /// (commit messages, `index` lines, mail headers) is skipped, and a truncated hunk keeps the
 /// rows it has.
-pub fn parse_diff(move input: str) -> DiffDoc requires input.len() <= MAX_INPUT {
+pub fn parse_diff(move input: str) -> DiffDoc requires input.len() <= MAX_INPUT { parse(move input, false) }
+
+/// `parse_diff` for a host that can fetch file contents: every changed image gets preview rows, not
+/// only those whose contents are in the patch.
+pub fn parse_pictures(move input: str) -> DiffDoc requires input.len() <= MAX_INPUT { parse(move input, true) }
+
+priv fn parse(move input: str, fetchable: bool) -> DiffDoc {
     let rows: Vec<DiffRow> = []
     let files: Vec<FileEntry> = []
     let b: [u8] = input
@@ -68,6 +82,10 @@ pub fn parse_diff(move input: str) -> DiffDoc requires input.len() <= MAX_INPUT 
     let added: u32 = 0
     let removed: u32 = 0
     let file: u32 = 0
+    let pictures: Vec<bdiff.pictures.Picture> = []
+    // The open file's `index` and `rename from` lines, as ranges of `b`.
+    let ids = (0u64, 0u64)
+    let renamed = (0u64, 0u64)
     let at: u64 = 0
     while at < n {
         let nl = std.bytes.find_byte(b, at, n, '\n')
@@ -126,11 +144,18 @@ pub fn parse_diff(move input: str) -> DiffDoc requires input.len() <= MAX_INPUT 
                 file = open_file(mut files, mut rows, at, end, move path)
                 if combined { files[file.to_u64()].status = .Combined }
                 want_paths = true
+                ids = (0, 0)
+                renamed = (0, 0)
             }
         } else if c == '@' && files.len() > 0 && has(b, at, end, "@@ -") {
             if parse_hunk(b, at + 4, end) is .Some(h) {
                 hunk = h
                 want_paths = false
+                // An SVG is text and an image. Its preview goes before the first hunk.
+                let f = file.to_u64()
+                if fetchable && rows.len() == files[f].start_row.to_u64() + 1 && bdiff.pictures.is_svg(files[f].path) {
+                    add_picture(mut files[f], mut rows, mut pictures, file, b, ids, renamed)
+                }
                 rows.push(DiffRow { kind: .HunkHeader, file_idx: file, start: at.to_u32(), len: (end - at).to_u32() })
             }
         } else if c == '-' && has(b, at, end, "--- ") && nl + 1 < n && has(b, nl + 1, n, "+++ ") {
@@ -161,10 +186,21 @@ pub fn parse_diff(move input: str) -> DiffDoc requires input.len() <= MAX_INPUT 
                 files[f].status = .Added
             } else if c == 'd' && has(b, at, end, "deleted file mode") {
                 files[f].status = .Deleted
+            } else if c == 'i' && has(b, at, end, "index ") {
+                ids = (at + 6, end)
+            } else if c == 'r' && has(b, at, end, "rename from ") {
+                renamed = (at + 12, end)
             } else if c == 'r' && has(b, at, end, "rename to ") {
                 files[f].status = .Renamed
                 files[f].path = clean_path(b, at + 10, end, "")
             } else if (c == 'B' && has(b, at, end, "Binary files ")) || (c == 'G' && has(b, at, end, "GIT binary patch")) {
+                let carried = c == 'G'
+                if (fetchable || carried) && bdiff.pictures.is_picture(files[f].path) {
+                    if carried { files[f].binary_at = (nl + 1).to_u32() }
+                    add_picture(mut files[f], mut rows, mut pictures, file, b, ids, renamed)
+                } else if carried {
+                    files[f].binary_at = (nl + 1).to_u32()
+                }
                 files[f].status = .Binary
                 want_paths = false
             }
@@ -178,7 +214,29 @@ pub fn parse_diff(move input: str) -> DiffDoc requires input.len() <= MAX_INPUT 
         total_added += f.added_count.to_u64()
         total_removed += f.removed_count.to_u64()
     }
-    DiffDoc { text: move input, rows: move rows, files: move files, added: total_added, removed: total_removed }
+    DiffDoc { text: move input, rows: move rows, files: move files, pictures: move pictures, added: total_added, removed: total_removed }
+}
+
+/// Opens the preview of `f`; its status still says whether a side is missing.
+priv fn add_picture(
+    mut f: FileEntry, mut rows: Vec<DiffRow>, mut pictures: Vec<bdiff.pictures.Picture>,
+    file: u32, b: [u8], ids: (u64, u64), renamed: (u64, u64),
+) {
+    let (from, to) = ids
+    // `old..new`, then the mode when it did not change.
+    let dots = from
+    while dots + 1 < to && !(b[dots] == '.' && b[dots + 1] == '.') { dots += 1 }
+    if dots + 1 < to {
+        f.old_id = std.text.from_utf8_lossy(b[from..dots])
+        f.new_id = std.text.from_utf8_lossy(b[dots + 2..std.bytes.find_byte(b, dots + 2, to, ' ')])
+    }
+    let (rf, rt) = renamed
+    f.old_path = if rt > rf { clean_path(b, rf, rt, "") } else { f.path.clone() }
+    let row = rows.len().to_u32()
+    let old = bdiff.pictures.Side { load: if f.status == .Added { .Absent } else { .Unasked } }
+    let new = bdiff.pictures.Side { load: if f.status == .Deleted { .Absent } else { .Unasked } }
+    pictures.push(bdiff.pictures.Picture { file, row, old, new })
+    for _i in 0..bdiff.pictures.ROWS { rows.push(DiffRow { kind: .Preview, file_idx: file, start: 0, len: 0 }) }
 }
 
 @inline

@@ -283,14 +283,119 @@ priv fn diff(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
     let cell = if s.cell_w > 0.0 { s.cell_w } else { v.measure_text("0000000000", font) / 10.0 }
     let g = Grid { font, cell, scroll: s.scroll_y(), no_w: s.no_digits.to_f32() * 6.7 + 12.0 }
     let room = std.num.max(s.vw - bdiff.state.SIDE_W - 12.0, 0.0)
-    v.row("diff", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        if s.split {
-            pane(s, mut v, "old", .Old, room / 2.0, g)
-            pane(s, mut v, "new", .New, room / 2.0, g)
-        } else {
-            pane(s, mut v, "rows", .Both, room, g)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("diff", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+        v.row("panes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.split {
+                pane(s, mut v, "old", .Old, room / 2.0, g)
+                pane(s, mut v, "new", .New, room / 2.0, g)
+            } else {
+                pane(s, mut v, "rows", .Both, room, g)
+            }
+            scrollbar(s, mut v)
         }
-        scrollbar(s, mut v)
+        let (first, last) = s.window()
+        let (from, to) = s.pictures_in(first, last)
+        for at in from..to { preview(s, mut v, at) }
+    }
+}
+
+/// A changed image, over the blank rows the parser left for it.
+priv fn preview(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, at: u64) {
+    let p = s.doc.pictures[at]
+    let w = s.picture_w()
+    let h = bdiff.state.PICTURE_H
+    let clip = v.style(ui.Style { clip_children: true })
+    // Padding cannot be negative. Above the top edge the box keeps only its visible height, and the
+    // picture hangs out of it from the bottom.
+    let y = s.picture_y(at)
+    let seen = std.num.min(h + y, h)
+    if seen <= 0.0 { return }
+    v.stack("preview$at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: std.num.max(y, 0.0) } }) { mut v => v.row("window", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: seen }, align: .End, style: clip }) { mut v =>
+        v.stack("picture", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ink(PANEL)), clip_children: true }) }) { mut v =>
+            let single = p.old.load == .Absent || p.new.load == .Absent
+            let caption = ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center)
+            for old in [true, false] {
+                let side = p.side(old)
+                if side.load == .Absent { continue }
+                let x = if single || old { 0.0 } else { w / 2.0 }
+                let room = if single { w } else { w / 2.0 }
+                text(mut v, side_note(side, old, single), x, 6.0, room, 20.0, if old { RED } else { GREEN }, caption)
+                let wait = match side.load { .Failed => "The image cannot be shown", .Ready => "", _ => "Loading…" }
+                text(mut v, wait, x, h / 2.0 - 14.0, room, 20.0, FAINT, ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center))
+            }
+            // A node's own marks go before its children.
+            if p.pair() {
+                let from = (w - 3.0 * bdiff.pictures.BUTTON_W) / 2.0
+                let y = h - bdiff.pictures.FOOT + 8.0
+                rect(mut v, from, y, 3.0 * bdiff.pictures.BUTTON_W, 24.0, ink(RAISED), 6.0)
+                let modes: [(bdiff.pictures.Mode, str); 3] = [(.Beside, "2-up"), (.Swipe, "Swipe"), (.Onion, "Onion skin")]
+                for i in 0..modes.len() {
+                    let (mode, name) = modes[i]
+                    let x = from + i.to_f32() * bdiff.pictures.BUTTON_W
+                    let on = mode == s.picture_mode
+                    if on { rect(mut v, x, y, bdiff.pictures.BUTTON_W, 24.0, ui.Color.from_rgb(BLUE, 0.28), 6.0) }
+                    text(mut v, name, x, y, bdiff.pictures.BUTTON_W, 24.0, if on { TEXT } else { MUTED }, ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center))
+                }
+                if s.picture_mode != .Beside {
+                    let (left, right) = bdiff.pictures.frame(p, s.picture_mode, w, h)
+                    let x = left + (right - left) * s.picture_mix
+                    rect(mut v, left, h - bdiff.pictures.FOOT + 2.0, right - left, 2.0, ink(LINE), 1.0)
+                    rect(mut v, x - 4.0, h - bdiff.pictures.FOOT - 1.0, 8.0, 8.0, ink(BLUE), 4.0)
+                }
+            }
+            // The browser host has no image plane; its page lays the images over these boxes itself.
+            let boxes: Vec<bdiff.pictures.Box> = if s.os == .Web { [] } else { bdiff.pictures.boxes(p, s.picture_mode, s.picture_mix, w, h) }
+            for b in boxes {
+                let side = p.side(b.old)
+                v.stack(if b.old { "old" } else { "new" }, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: b.x, top: b.y } }) { mut v =>
+                    let bg: Option<ui.Color> = if b.cover { .Some(ink(PANEL)) } else { .None }
+                    v.stack("crop", ui.Box { w: .Fixed { pt: b.seen_w }, h: .Fixed { pt: b.seen_h }, style: v.style(ui.Style { bg, clip_children: true, opacity: b.alpha }) }) { mut v =>
+                        // Fading in the checkers too would lay them over the image behind.
+                        if b.alpha == 1.0 { checkers(mut v, std.num.min(b.w, b.seen_w), b.h) }
+                        v.image("pixels", ui.Size { w: b.w, h: b.h }, ui.ImageId { raw: side.image })
+                    }
+                }
+            }
+        }
+        v.on_input { move e =>
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.PictureDown { at, x: e.x, y: e.y })
+                .Move => .Send(.PictureMove { x: e.x })
+                .Up { .. } | .Cancel => .Send(.PictureUp)
+                _ => wheel(e)
+            }
+        }
+    } }
+}
+
+/// What is known about one side: `Old · 640 × 480 · 12.3 KB`.
+pub fn side_note(side: bdiff.pictures.Side, old: bool, single: bool) -> str {
+    let name = if single { if old { "Deleted" } else { "Added" } } else if old { "Old" } else { "New" }
+    if side.load != .Ready { return name }
+    "$name  ·  ${side.w} × ${side.h}  ·  ${size(side.bytes)}${if side.rough { "  ·  simplified" } else { "" }}"
+}
+
+/// A size for people: `812 B`, `12.3 KB`, `4.0 MB`.
+pub fn size(bytes: u64) -> str {
+    if bytes < 1000 { return "$bytes B" }
+    let (unit, name): (u64, str) = if bytes < 1_000_000 { (1000, "KB") } else { (1_000_000, "MB") }
+    let tenths = bytes * 10 / unit
+    "${tenths / 10}.${tenths % 10} $name"
+}
+
+/// What shows through a transparent image.
+priv fn checkers(mut v: ui.View<bdiff.state.Msg>, w: f32, h: f32) {
+    let cell: f32 = 12.0
+    rect(mut v, 0.0, 0.0, w, h, ink(0xF0F2F5), 0.0)
+    let rows = std.f32.ceil(h / cell).to_u64()
+    let cols = std.f32.ceil(w / cell).to_u64()
+    for r in 0..rows {
+        for c in 0..cols {
+            if (r + c) % 2 == 0 { continue }
+            let (x, y) = (c.to_f32() * cell, r.to_f32() * cell)
+            rect(mut v, x, y, std.num.min(cell, w - x), std.num.min(cell, h - y), ink(0xD9DDE3), 0.0)
+        }
     }
 }
 
@@ -378,8 +483,9 @@ priv fn code_row(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, i: u64, 
             let f = s.doc.files[r.file_idx.to_u64()]
             let note_w: f32 = if side == .Both { 170.0 } else { 16.0 }
             if side != .New { text(mut v, f.path, 6.0, y, w - note_w, ROW, TEXT, sans(12.5, ui.FACE_SEMIBOLD)) }
-            if side != .Old { text(mut v, header_note(f), w - 170.0, y, 154.0, ROW, MUTED, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right)) }
+            if side != .Old { text(mut v, header_note(f, i + 1 < s.doc.rows.len() && s.doc.rows[i + 1].kind == .Preview), w - 170.0, y, 154.0, ROW, MUTED, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right)) }
         }
+        .Preview => ()
         .HunkHeader => { if side != .New { text(mut v, s.doc.row_text(i), 6.0, y, w, ROW, 0x7D93B8, mono(12.0)) } }
         _ => {
             let line = s.doc.row_text(i)
@@ -431,17 +537,17 @@ priv fn row_fill(k: bdiff.parser.RowKind, gutter: bool) -> ui.Color {
         .Removed => ui.Color.from_rgb(0xE5484D, if gutter { 0.24 } else { 0.13 })
         .FileHeader => ink(RAISED)
         .HunkHeader => ui.Color.from_rgb(BLUE, if gutter { 0.10 } else { 0.07 })
-        .Context => ui.Color.clear()
+        .Context | .Preview => ui.Color.clear()
     }
 }
 
-priv fn header_note(f: bdiff.parser.FileEntry) -> str {
+priv fn header_note(f: bdiff.parser.FileEntry, shown: bool) -> str {
     match f.status {
         .Modified => ""
         .Added => "new file"
         .Deleted => "deleted"
         .Renamed => "renamed"
-        .Binary => "binary, not shown"
+        .Binary => if shown { "image" } else { "binary, not shown" }
         .Combined => "merge diff, not shown"
     }
 }

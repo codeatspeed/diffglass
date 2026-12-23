@@ -11,6 +11,8 @@ struct App {
     staged: str = ""
     /// The selected text `bdiff_copy` gathered for `bdiff_copied`.
     copied: str = ""
+    /// Bytes on their way to the page, read by `bdiff_blob`.
+    blob: Vec<u8> = []
 }
 
 priv fn on_step(mut s: bdiff.state.State, move m: bdiff.state.Msg, move c: ui.Cmds<bdiff.state.Msg>) -> ui.Cmds<bdiff.state.Msg> {
@@ -50,8 +52,9 @@ fn App.parse(mut a: App) -> u32 {
 }
 
 /// Bit 0: the stress button was pressed. Bit 1: the palette is open. Bit 2: the search bar is.
+/// Bit 3: the diff has image previews.
 fn App.status(a: App) -> u32 {
-    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 })
+    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 })
 }
 
 /// Applies a message that did not come from the view.
@@ -217,6 +220,107 @@ pub fn copied(h: u64, mut out: [u8]) -> u32 {
         let n = std.num.min(b.len(), out.len())
         for i in 0..n { out[i] = b[i] }
         a.copied = ""
+        n.to_u32()
+    } ?? 0
+}
+
+// Image previews. The page fetches and decodes; these say what to load and where it goes.
+
+/// Whether the page can fetch the files of the diff it stages next.
+@export("bdiff_fetchable")
+pub fn fetchable(h: u64, on: u32) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.fetchable = on != 0; true }
+}
+
+/// The next side to load as `2 * at + old + 1`, or 0; its path is the blob.
+@export("bdiff_want")
+pub fn want(h: u64) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a =>
+        match a.s.take_wanted() {
+            .Some((at, old)) => {
+                let f = a.s.doc.files[a.s.doc.pictures[at].file.to_u64()]
+                a.blob = std.bytes.of_str(if old { f.old_path } else { f.path })
+                at.to_u32() * 2 + (if old { 2u32 } else { 1u32 })
+            }
+            .None => 0u32
+        }
+    } ?? 0
+}
+
+/// Unpacks the contents the patch itself carries into the blob. 0 when it carries none.
+@export("bdiff_contents")
+pub fn contents(h: u64, at: u32, old: u32) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a =>
+        a.blob = []
+        if at.to_u64() < a.s.doc.pictures.len() {
+            let from = a.s.doc.files[a.s.doc.pictures[at.to_u64()].file.to_u64()].binary_at
+            if from > 0 { a.blob = try { bdiff.gitbin.contents(a.s.doc.text, from.to_u64(), old != 0)? } catch { bdiff.gitbin.Bad {} => [] } }
+        }
+        a.blob.len().to_u32()
+    } ?? 0
+}
+
+@export("bdiff_blob_len")
+pub fn blob_len(h: u64) -> u32 { std.hot.try_with_box<App, u32>(h) { a => a.blob.len().to_u32() } ?? 0 }
+
+@export("bdiff_blob")
+pub fn blob(h: u64, mut out: [u8]) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a =>
+        let n = std.num.min(a.blob.len(), out.len())
+        for i in 0..n { out[i] = a.blob[i] }
+        a.blob = []
+        n.to_u32()
+    } ?? 0
+}
+
+/// One side is decoded (`image` is the page's number for it, never 0) or cannot be (`image` 0).
+@export("bdiff_picture")
+pub fn picture(h: u64, at: u32, old: u32, image: u32, w: u32, height: u32, bytes: u32) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
+        a.send(if image == 0 { .PictureFailed { at: at.to_u64(), old: old != 0 } }
+            else { .PictureReady { at: at.to_u64(), old: old != 0, w, h: height, bytes: bytes.to_u64(), image, rough: false } })
+        true
+    }
+}
+
+/// An image the page can free, or 0.
+@export("bdiff_released")
+pub fn released(h: u64) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a => a.s.released.pop() ?? 0u32 } ?? 0
+}
+
+/// Writes the diff area (x, y, w, h), then nine numbers for every image on screen, back to front:
+/// image, x and y in the area, w, h, the window's w and h, opacity, and 1 when the window covers
+/// what is behind it. Returns the number of images.
+@export("bdiff_boxes")
+pub fn boxes(h: u64, mut out: [f32]) -> u32 {
+    std.hot.try_with_box<App, u32>(h) { a =>
+        let s = a.s
+        if out.len() < 4 { return 0u32 }
+        out[0] = bdiff.state.SIDE_W
+        out[1] = bdiff.state.TOP_H
+        out[2] = s.picture_w()
+        out[3] = s.view_h()
+        let n: u64 = 0
+        let (first, last) = s.window()
+        let (from, to) = s.pictures_in(first, last)
+        for at in from..to {
+            let p = s.doc.pictures[at]
+            for b in bdiff.pictures.boxes(p, s.picture_mode, s.picture_mix, s.picture_w(), bdiff.state.PICTURE_H) {
+                let k = 4 + n * 9
+                if k + 9 > out.len() { return n.to_u32() }
+                out[k] = p.side(b.old).image.to_f32()
+                out[k + 1] = b.x
+                out[k + 2] = b.y + s.picture_y(at)
+                out[k + 3] = b.w
+                out[k + 4] = b.h
+                out[k + 5] = b.seen_w
+                out[k + 6] = b.seen_h
+                out[k + 7] = b.alpha
+                out[k + 8] = if b.cover { 1.0 } else { 0.0 }
+                n += 1
+            }
+        }
         n.to_u32()
     } ?? 0
 }

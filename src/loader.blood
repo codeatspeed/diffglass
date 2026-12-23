@@ -1,0 +1,122 @@
+/// Loads the images the native window previews, on worker threads: contents from the patch, the
+/// pull request or the local repository, then pixels. The browser loads its own in `web/boot.js`.
+namespace bdiff.loader
+
+/// Previews are at most a few hundred points high, so larger rasters are shrunk before upload.
+pub const MAX_SIDE: u32 = 1600
+
+/// Where contents come from when the patch does not carry them.
+pub enum Source {
+    /// The top directory of a git work tree.
+    Repo { root: str }
+    PullRequest { pr: bdiff.pr.Pr }
+    Nowhere
+}
+
+/// One side of one image. `patch` is the file's binary part of the patch, or empty.
+pub struct Job { pub at: u64, pub old: bool, pub path: str, pub id: str, pub patch: str }
+
+pub struct Done {
+    pub at: u64
+    pub old: bool
+    pub ok: bool = false
+    /// The size of the image itself; `pixels` may be a smaller copy, `pw` by `ph`.
+    pub w: u32 = 0
+    pub h: u32 = 0
+    pub bytes: u64 = 0
+    pub rough: bool = false
+    pub pw: u32 = 0
+    pub ph: u32 = 0
+    pub pixels: Vec<u8> = []
+}
+
+pub struct Pixels { pub w: u32, pub h: u32, pub rough: bool, pub raster: image.Image }
+
+pub struct Unreadable {}
+
+/// The job for side `old` of preview `at`.
+pub fn job(doc: bdiff.parser.DiffDoc, at: u64, old: bool) -> Job {
+    let f = doc.files[doc.pictures[at].file.to_u64()]
+    let patch = ""
+    if f.binary_at > 0 {
+        let from = f.binary_at.to_u64()
+        patch = doc.text[from..bdiff.gitbin.end_of(doc.text, from)].clone()
+    }
+    Job { at, old, path: if old { f.old_path.clone() } else { f.path.clone() }, id: if old { f.old_id.clone() } else { f.new_id.clone() }, patch: move patch }
+}
+
+/// Decodes `data`, shrunk to `MAX_SIDE`.
+pub fn decode(path: str, data: [u8]) -> Pixels fails { Unreadable } {
+    if bdiff.pictures.is_svg(path) {
+        let own = try { svg.probe_svg_viewport(data, 0, 0)? } catch { _ => fail Unreadable {} }
+        let long = std.num.max(own.width, own.height)
+        if long == 0 { fail Unreadable {} }
+        // Twice the size for sharp edges on a dense display.
+        let k = std.num.min(2.0f64, MAX_SIDE.to_f64() / long.to_f64())
+        let w = std.num.max((own.width.to_f64() * k).to_u64(), 1u64)
+        let h = std.num.max((own.height.to_f64() * k).to_u64(), 1u64)
+        let s = try { svg.render(data, w, h)? } catch { _ => fail Unreadable {} }
+        let raster = image.Image { w: s.width.to_u32(), h: s.height.to_u32(), pixels: move s.pixels }
+        return Pixels { w: own.width.to_u32(), h: own.height.to_u32(), rough: bdiff.pictures.svg_is_rough(data), raster: move raster }
+    }
+    let full = try { image.decode(data, image.Caps.default())? } catch { _ => fail Unreadable {} }
+    let (w, h) = (full.w, full.h)
+    let long = std.num.max(w, h)
+    if long <= MAX_SIDE { return Pixels { w, h, rough: false, raster: move full } }
+    let k = MAX_SIDE.to_f64() / long.to_f64()
+    let sw = std.num.max((w.to_f64() * k).to_u32(), 1u32)
+    let sh = std.num.max((h.to_f64() * k).to_u32(), 1u32)
+    let small = try { image.resample(full, sw, sh, .Box)? } catch { _ => fail Unreadable {} }
+    Pixels { w, h, rough: false, raster: move small }
+}
+
+/// Runs one job to its end. `base` keeps the pull request's base commit between jobs.
+pub fn run(j: Job, from: Source, base: std.sync.Mutex<str>) -> Done needs { std.sys.Process, std.sys.Fs } {
+    try {
+        let data = if j.patch != "" {
+            try { bdiff.gitbin.contents(j.patch, 0, j.old)? } catch { bdiff.gitbin.Bad {} => stored(j, from, base)? }
+        } else { stored(j, from, base)? }
+        let p = decode(j.path, data)?
+        let (pw, ph) = (p.raster.w, p.raster.h)
+        Done { at: j.at, old: j.old, ok: true, w: p.w, h: p.h, bytes: data.len(), rough: p.rough, pw, ph, pixels: move p.raster.pixels }
+    } catch { Unreadable {} => Done { at: j.at, old: j.old } }
+}
+
+priv fn stored(j: Job, from: Source, base: std.sync.Mutex<str>) -> Vec<u8> needs { std.sys.Process, std.sys.Fs } fails { Unreadable } {
+    match from {
+        .Nowhere => fail Unreadable {}
+        .PullRequest { pr } => {
+            let commit = if j.old {
+                // Held while asking, so jobs side by side ask once.
+                base.with { mut b =>
+                    if b == "" { b = pr.merge_base({ argv => bdiff.pr.run_command(argv) }) ?? "-" }
+                    b.clone()
+                }
+            } else { pr.head() }
+            if commit == "-" { fail Unreadable {} }
+            match pr.contents(commit, j.path, { argv => bdiff.pr.run_command(argv) }) {
+                .Some(data) => data
+                .None => fail Unreadable {}
+            }
+        }
+        .Repo { root } => {
+            // An id from the patch must not read as an option.
+            if !bdiff.pictures.is_blob_id(j.id) { fail Unreadable {} }
+            let blob = bdiff.pr.run_command(["git", "-C", root.clone(), "cat-file", "blob", j.id.clone()])
+            if blob.ok { return move blob.out }
+            // `git diff` names contents that are only in the work tree. Take the file if it still
+            // is what the diff was made from.
+            let file = "$root/${j.path}"
+            let hashed = bdiff.pr.run_command(["git", "-C", root.clone(), "hash-object", "--", file.clone()])
+            if !hashed.ok || !std.bytes.starts_with(hashed.out, j.id) { fail Unreadable {} }
+            try { std.sys.Fs.read(file)? } catch { _ => fail Unreadable {} }
+        }
+    }
+}
+
+/// The work tree around the current directory.
+pub fn work_tree() -> Source needs { std.sys.Process } {
+    let r = bdiff.pr.run_command(["git", "rev-parse", "--show-toplevel"])
+    let root = std.text.from_utf8_lossy(r.out).trim().clone()
+    if r.ok && root != "" { .Repo { root: move root } } else { .Nowhere }
+}

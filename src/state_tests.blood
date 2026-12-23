@@ -383,3 +383,86 @@ test "dragging past the edge scrolls until the button is up" {
     let _ = settle(mut s)
     assert s.scroll_y() == y && !s.moving()
 }
+
+/// `n` changed images, each with a header and its preview rows.
+priv fn album(n: u64) -> State {
+    let out = std.bytes.Bytes.new()
+    for i in 0..n { out.push_str("diff --git a/$i.png b/$i.png\nindex 1111..2222 100644\nBinary files a/$i.png and b/$i.png differ\n") }
+    let s = State.new(.Mac)
+    s.fetchable = true
+    s.reduced = true
+    s.vw = 1280.0
+    s.vh = 820.0
+    s.load(std.text.from_utf8_lossy(out.view_of()))
+    s
+}
+
+/// Answers every request; returns how many there were.
+priv fn answer(mut s: State, mut next: u32) -> u64 {
+    let n: u64 = 0
+    while s.take_wanted() is .Some(want) {
+        let (at, old) = want
+        next += 1
+        n += 1
+        send(mut s, .PictureReady { at, old, w: 100, h: 100, bytes: 9, image: next, rough: false })
+    }
+    n
+}
+
+test "images load only when they are on screen" {
+    let s = album(100)
+    let next: u32 = 0
+    let first = answer(mut s, mut next)
+    assert first >= 4 && first <= 10
+    assert !s.pictures_pending() && answer(mut s, mut next) == 0
+    send(mut s, .Bottom)
+    assert answer(mut s, mut next) > 0
+    assert s.doc.pictures[99].pair() && s.doc.pictures[50].old.load == .Unasked
+}
+
+test "far images are given back, and load again when they return" {
+    let s = album(100)
+    let next: u32 = 0
+    let pages: u64 = 0
+    while pages < 30 {
+        let _ = answer(mut s, mut next)
+        send(mut s, .Pages { n: 1 })
+        pages += 1
+    }
+    let ready: u64 = 0
+    for p in s.doc.pictures {
+        if p.old.load == .Ready { ready += 1 }
+        if p.new.load == .Ready { ready += 1 }
+    }
+    assert ready <= bdiff.pictures.KEEP && s.released.len() + ready == next.to_u64()
+    send(mut s, .Top)
+    assert answer(mut s, mut next) > 0 && s.doc.pictures[0].pair()
+}
+
+test "a late answer for another diff only frees itself" {
+    let s = album(2)
+    send(mut s, .PictureReady { at: 9, old: false, w: 1, h: 1, bytes: 1, image: 5, rough: false })
+    send(mut s, .PictureReady { at: 0, old: false, w: 1, h: 1, bytes: 1, image: 6, rough: false })
+    assert s.released.len() == 2 && s.doc.pictures[0].new.load == .Wanted
+}
+
+test "dragging moves the swipe and stops at the edges" {
+    let s = album(1)
+    let next: u32 = 0
+    let _ = answer(mut s, mut next)
+    let mid = s.picture_w() / 2.0
+    send(mut s, .PictureDown { at: 0, x: mid, y: 100.0 })
+    send(mut s, .PictureMove { x: mid + 25.0 })
+    assert s.picture_mix == 0.5
+    send(mut s, .PictureUp)
+    send(mut s, .PictureDown { at: 0, x: mid, y: PICTURE_H - 10.0 })
+    assert s.picture_mode == .Swipe
+    send(mut s, .PictureDown { at: 0, x: mid, y: 100.0 })
+    send(mut s, .PictureMove { x: mid + 25.0 })
+    assert (s.picture_mix - 0.75).abs() < 0.01
+    send(mut s, .PictureMove { x: 0.0 })
+    assert s.picture_mix == 0.0
+    send(mut s, .PictureUp)
+    send(mut s, .PictureMove { x: mid })
+    assert s.picture_mix == 0.0
+}

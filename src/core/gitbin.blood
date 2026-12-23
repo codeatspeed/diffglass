@@ -1,0 +1,138 @@
+/// File contents carried inside a patch by `git diff --binary`: zlib data in git's base85, first
+/// the new file and then the old one, each whole (`literal`) or as edits to the other (`delta`).
+namespace bdiff.gitbin
+
+/// Larger contents are refused before any memory is reserved for them.
+pub const MAX_BYTES: u64 = 67_108_864
+
+pub struct Bad {}
+
+priv struct Block { literal: bool, data: Vec<u8> }
+
+/// The new (`old: false`) or old contents from the lines after `GIT binary patch`, at `from`.
+pub fn contents(text: str, from: u64, old: bool) -> Vec<u8> fails { Bad } {
+    let at = from
+    let new_block = read_block(text, mut at)?
+    if new_block.literal && !old { return new_block.data }
+    let old_block = read_block(text, mut at)?
+    if old {
+        if old_block.literal { return old_block.data }
+        // Without the repository, a delta is only good against a side that is whole.
+        if !new_block.literal { fail Bad {} }
+        return apply(new_block.data, old_block.data)?
+    }
+    if !old_block.literal { fail Bad {} }
+    apply(old_block.data, new_block.data)?
+}
+
+/// Where the binary part that starts at `from` ends: the next file, or the end of the text.
+pub fn end_of(text: str, from: u64) -> u64 {
+    let b: [u8] = text
+    let at = from
+    while at < b.len() {
+        if b[at] == 'd' && std.bytes.starts_with(b[at..b.len()], "diff ") { return at }
+        at = std.bytes.find_byte(b, at, b.len(), '\n') + 1
+    }
+    b.len()
+}
+
+priv fn read_block(text: str, mut at: u64) -> Block fails { Bad } {
+    let b: [u8] = text
+    while at < b.len() && (b[at] == '\n' || b[at] == '\r') { at += 1 }
+    let rest = b[at..b.len()]
+    let literal = std.bytes.starts_with(rest, "literal ")
+    if !literal && !std.bytes.starts_with(rest, "delta ") { fail Bad {} }
+    let p = at + (if literal { 8u64 } else { 6u64 })
+    let size: u64 = 0
+    while p < b.len() && b[p] >= '0' && b[p] <= '9' {
+        size = size * 10 + (b[p] - '0').to_u64()
+        if size > MAX_BYTES { fail Bad {} }
+        p += 1
+    }
+    p = std.bytes.find_byte(b, p, b.len(), '\n') + 1
+    let packed: Vec<u8> = []
+    while p < b.len() && b[p] != '\n' && b[p] != '\r' {
+        let end = std.bytes.find_byte(b, p, b.len(), '\n')
+        let stop = if end > p && b[end - 1] == '\r' { end - 1 } else { end }
+        line(b[p..stop], mut packed)?
+        p = end + 1
+    }
+    at = p
+    let data = try {
+        std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options { max_out: size, size_hint: size })?
+    } catch { _ => fail Bad {} }
+    if data.len() != size { fail Bad {} }
+    Block { literal, data: move data }
+}
+
+/// One line: a letter for the number of bytes, then five characters for every four of them.
+priv fn line(b: [u8], mut out: Vec<u8>) fails { Bad } {
+    let c = b[0]
+    let n: u64 = if c >= 'A' && c <= 'Z' { (c - 'A').to_u64() + 1 } else if c >= 'a' && c <= 'z' { (c - 'a').to_u64() + 27 } else { fail Bad {} }
+    if b.len() != 1 + (n + 3) / 4 * 5 { fail Bad {} }
+    let left = n
+    let i: u64 = 1
+    while left > 0 {
+        let v: u64 = 0
+        for k in 0..5u64 { v = v * 85 + digit(b[i + k])? }
+        if v > 0xFFFF_FFFF { fail Bad {} }
+        for k in 0..std.num.min(left, 4u64) { out.push(((v >> (24 - 8 * k)) & 255).to_u8()) }
+        left -= std.num.min(left, 4u64)
+        i += 5
+    }
+}
+
+priv fn digit(c: u8) -> u64 fails { Bad } {
+    if c >= '0' && c <= '9' { return (c - '0').to_u64() }
+    if c >= 'A' && c <= 'Z' { return (c - 'A').to_u64() + 10 }
+    if c >= 'a' && c <= 'z' { return (c - 'a').to_u64() + 36 }
+    let rest: [u8] = "!#$$%&()*+-;<=>?@^_`{|}~"
+    for i in 0..rest.len() { if rest[i] == c { return i + 62 } }
+    fail Bad {}
+}
+
+/// Git's delta: copies from `base` and new bytes, in turn.
+fn apply(base: [u8], delta: [u8]) -> Vec<u8> fails { Bad } {
+    let at: u64 = 0
+    if size(delta, mut at)? != base.len() { fail Bad {} }
+    let want = size(delta, mut at)?
+    if want > MAX_BYTES { fail Bad {} }
+    let out: Vec<u8> = Vec.with_capacity<u8>(want)
+    while at < delta.len() {
+        let op = delta[at].to_u64()
+        at += 1
+        if op & 128 == 0 {
+            if op == 0 || at + op > delta.len() || out.len() + op > want { fail Bad {} }
+            for i in at..at + op { out.push(delta[i]) }
+            at += op
+            continue
+        }
+        let from: u64 = 0
+        let n: u64 = 0
+        for k in 0..7u64 {
+            if op & (1u64 << k) == 0 { continue }
+            if at >= delta.len() { fail Bad {} }
+            if k < 4 { from |= delta[at].to_u64() << (8 * k) } else { n |= delta[at].to_u64() << (8 * (k - 4)) }
+            at += 1
+        }
+        if n == 0 { n = 0x10000 }
+        if from + n > base.len() || out.len() + n > want { fail Bad {} }
+        for i in from..from + n { out.push(base[i]) }
+    }
+    if out.len() != want { fail Bad {} }
+    out
+}
+
+/// A little-endian number in groups of seven bits.
+priv fn size(b: [u8], mut at: u64) -> u64 fails { Bad } {
+    let v: u64 = 0
+    let shift: u64 = 0
+    loop {
+        if at >= b.len() || shift > 35 { fail Bad {} }
+        let c = b[at].to_u64()
+        at += 1
+        v |= (c & 127) << shift
+        shift += 7
+        if c & 128 == 0 { return v }
+    }
+}

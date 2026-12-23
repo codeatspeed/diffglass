@@ -83,12 +83,63 @@ pub fn fetch_with(p: Pr, run: |[str]| -> Ran) -> str fails { Unavailable } {
     fail Unavailable { why: move why }
 }
 
+/// The name GitHub gives the newest commit of `p`, forks included.
+pub fn Pr.head(p: Pr) -> str { "refs/pull/${p.number}/head" }
+
+/// The commit the diff of `p` starts from: where its branch left the base branch.
+pub fn Pr.merge_base(p: Pr, run: |[str]| -> Ran) -> Option<str> {
+    let .Some(pull) = p.ask("pulls/${p.number}", run) else { return .None }
+    let ends: Option<(str, str)> = try {
+        let c = std.json.Cursor.new(pull)
+        Option<(str, str)>.Some((c.field("base")?.field("sha")?.as_str()?, c.field("head")?.field("sha")?.as_str()?))
+    } catch { _ => .None }
+    let .Some((base, head)) = ends else { return .None }
+    if !bdiff.pictures.is_blob_id(base) || !bdiff.pictures.is_blob_id(head) { return .None }
+    let .Some(both) = p.ask("compare/$base...$head?per_page=1", run) else { return .None }
+    try {
+        let sha = std.json.Cursor.new(both).field("merge_base_commit")?.field("sha")?.as_str()?
+        if bdiff.pictures.is_blob_id(sha) { Option<str>.Some(sha) } else { Option<str>.None }
+    } catch { _ => .None }
+}
+
+priv fn Pr.ask(p: Pr, what: str, run: |[str]| -> Ran) -> Option<Vec<u8>> {
+    let api = "repos/${p.owner}/${p.repo}/$what"
+    let gh = run(["gh", "api", api.clone()])
+    if gh.ok { return .Some(move gh.out) }
+    let web = run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "60", "https://api.github.com/$api"])
+    if web.ok { .Some(move web.out) } else { .None }
+}
+
+/// The file at `path` in `commit`.
+pub fn Pr.contents(p: Pr, commit: str, path: str, run: |[str]| -> Ran) -> Option<Vec<u8>> {
+    let safe = encode_path(path)
+    let gh = run(["gh", "api", "-H", "Accept: application/vnd.github.raw", "repos/${p.owner}/${p.repo}/contents/$safe?ref=$commit"])
+    if gh.ok { return .Some(move gh.out) }
+    let web = run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "60", "https://raw.githubusercontent.com/${p.owner}/${p.repo}/$commit/$safe"])
+    if web.ok { .Some(move web.out) } else { .None }
+}
+
+/// `path` for a web address: everything but letters, digits, `-._~` and `/` as `%XX`.
+pub fn encode_path(path: str) -> str {
+    let hex: [u8] = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    let b: [u8] = path
+    for c in b {
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~' || c == '/'
+        if plain { out.push_byte(c); continue }
+        out.push_byte('%')
+        out.push_byte(hex[(c >> 4).to_u64()])
+        out.push_byte(hex[(c & 15).to_u64()])
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
 /// The unified diff of `p`. Bytes that are not UTF-8 become replacement characters.
 pub fn fetch(p: Pr) -> str needs { std.sys.Process } fails { Unavailable } {
     fetch_with(p, { argv => run_command(argv) })?
 }
 
-priv fn run_command(argv: [str]) -> Ran needs { std.sys.Process } {
+pub fn run_command(argv: [str]) -> Ran needs { std.sys.Process } {
     let cmd = std.sys.command(argv[0].clone())
     for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i].clone()) }
     cmd.timeout_ns = TIMEOUT_NS

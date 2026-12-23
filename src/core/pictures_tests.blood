@@ -1,0 +1,116 @@
+namespace bdiff.pictures
+
+priv const DELTA: str = "delta 13\nUcmb=ZonXV7k(!f}Kheep03(0|<NyEw\n\ndelta 7\nOcmb=em|!!}(FOnva{|x+\n\n"
+
+/// `n` bytes nobody would mistake for another run.
+priv fn sample(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..n { out.push(((i * 7 + 3) & 255).to_u8()) }
+    out
+}
+
+test "git's whole contents come back, new side and old side" {
+    // `git diff --binary` of a file going from "abc\0" to "hello\0world".
+    let text = "GIT binary patch\nliteral 11\nScmc~u&B@7UD9<m-NdW*EO9VXt\n\nliteral 4\nLcmYdHN@f5619Sl=\n\n"
+    let d = bdiff.parser.parse_diff("diff --git a/x.png b/x.png\nindex 1..2 100644\n${text}")
+    assert d.files[0].status == .Binary && d.files[0].binary_at > 0
+    let at = d.files[0].binary_at.to_u64()
+    let new = bdiff.gitbin.contents(d.text, at, false) catch { bdiff.gitbin.Bad {} => [] }
+    let old = bdiff.gitbin.contents(d.text, at, true) catch { bdiff.gitbin.Bad {} => [] }
+    assert new.len() == 11 && new[0] == 'h' && new[5] == 0 && new[10] == 'd'
+    assert old.len() == 4 && old[2] == 'c' && old[3] == 0
+}
+
+test "damaged or repository-only contents are refused" {
+    for bad in ["", "literal 3\nzzzz\n\n", "literal 99999999999\nA\n\n", DELTA, "literal 5\nDc$@*\n\n", "literal 4\n\u{1}abcde\n\n"] {
+        let got = try { bdiff.gitbin.contents(bad, 0, false)?; true } catch { bdiff.gitbin.Bad {} => false }
+        assert !got
+    }
+}
+
+test "a delta copies from the other side" {
+    let base = sample(120)
+    // 120 in, 125 out: copy 60 from 0, add "hello", copy 60 from 60.
+    let delta: [u8] = [120, 125, 0x90, 60, 5, 'h', 'e', 'l', 'l', 'o', 0x91, 60, 60]
+    let out = bdiff.gitbin.apply(base, delta) catch { bdiff.gitbin.Bad {} => [] }
+    assert out.len() == 125 && out[59] == base[59] && out[60] == 'h' && out[65] == base[60] && out[124] == base[119]
+    let short: [u8] = [120, 125, 0x90, 60]
+    let past: [u8] = [120, 10, 0x91, 119, 10]
+    for bad in [short, past] {
+        let ok = try { bdiff.gitbin.apply(base, bad)?; true } catch { bdiff.gitbin.Bad {} => false }
+        assert !ok
+    }
+}
+
+priv const IMAGES: str = "diff --git a/a.png b/a.png\nindex 11..22 100644\nBinary files a/a.png and b/a.png differ\ndiff --git a/b.bin b/b.bin\nindex 11..22 100644\nBinary files a/b.bin and b/b.bin differ\ndiff --git a/n.SVG b/n.SVG\nnew file mode 100644\nindex 0000000..33\n--- /dev/null\n+++ b/n.SVG\n@@ -0,0 +1 @@\n+<svg/>\ndiff --git a/old.jpg b/new.jpg\nsimilarity index 90%\nrename from old.jpg\nrename to new.jpg\nindex 44..55 100644\nBinary files a/old.jpg and b/new.jpg differ\n"
+
+test "images get preview rows only when their contents can be had" {
+    let plain = bdiff.parser.parse_diff(IMAGES.clone())
+    for r in plain.rows { assert r.kind != .Preview }
+    let d = bdiff.parser.parse_pictures(IMAGES.clone())
+    assert d.pictures.len() == 3
+    let first = d.pictures[0]
+    assert first.file == 0 && first.row == 1 && d.rows[1].kind == .Preview && d.rows[ROWS.to_u64()].kind == .Preview
+    assert d.files[0].row_count == ROWS + 1 && d.files[1].row_count == 1
+    assert d.files[0].old_id == "11" && d.files[0].new_id == "22"
+    // An added file has no old side, and its text still follows.
+    assert d.pictures[1].old.load == .Absent && d.pictures[1].new.load == .Unasked
+    assert d.files[2].added_count == 1 && d.files[2].row_count == ROWS + 3
+    assert d.files[3].old_path == "old.jpg" && d.files[3].path == "new.jpg"
+    let lines = bdiff.split.pair_rows(d)
+    assert lines.lines.len() == d.rows.len()
+}
+
+priv fn both(ow: u32, oh: u32, nw: u32, nh: u32) -> Picture {
+    Picture { file: 0, row: 1, old: Side { load: .Ready, w: ow, h: oh }, new: Side { load: .Ready, w: nw, h: nh } }
+}
+
+test "two images stand side by side, whole and centered" {
+    let b = boxes(both(4000, 1000, 64, 64), .Beside, 0.5, 800.0, 320.0)
+    assert b.len() == 2 && b[0].old && !b[1].old
+    // The large one shrinks to its half, the small one keeps its size.
+    assert (b[0].w - 352.0).abs() < 0.01 && (b[0].h - 88.0).abs() < 0.01
+    assert b[1].w == 64.0 && b[1].x == 400.0 + 168.0
+    for x in b { assert x.y >= HEAD && x.y + x.h <= 320.0 - FOOT + 0.01 }
+}
+
+test "comparing in place keeps one scale and one corner" {
+    let p = both(200, 100, 100, 100)
+    let b = boxes(p, .Swipe, 0.25, 800.0, 320.0)
+    assert !b[0].old && b[1].old && b[0].x == b[1].x && b[1].seen_w == 50.0 && b[1].cover && b[0].w * 2.0 == b[1].w
+    let o = boxes(p, .Onion, 0.25, 800.0, 320.0)
+    assert o[1].alpha == 0.75 && o[1].seen_w == o[1].w && !o[1].cover
+    assert frame(p, .Swipe, 800.0, 320.0) == (300.0, 500.0)
+}
+
+test "swiping covers all of a larger new image" {
+    let b = boxes(both(50, 50, 200, 200), .Swipe, 0.5, 800.0, 320.0)
+    assert b[1].w == 50.0 && b[1].seen_w == 100.0 && b[1].seen_h == 200.0
+}
+
+test "object ids are told from options and from the missing file" {
+    assert is_blob_id("a1b2c3d") && !is_blob_id("0000000") && !is_blob_id("--help") && !is_blob_id("") && !is_blob_id("HEAD~1")
+}
+
+test "a binary part ends where the next file begins" {
+    let text = "literal 4\nLcmYdHN@f5619Sl=\n\ndiff --git a/x b/x\n"
+    assert text[bdiff.gitbin.end_of(text, 0)..text.len()] == "diff --git a/x b/x\n"
+    assert bdiff.gitbin.end_of("literal 0\n", 0) == 10
+}
+
+test "an SVG with parts the native renderer lacks is marked" {
+    assert svg_is_rough("<svg><text>a</text></svg>") && !svg_is_rough("<svg><path d='M0 0'/></svg>")
+}
+
+test "one image is centered alone, and a missing one draws nothing" {
+    let p = Picture { file: 0, row: 1, old: Side { load: .Absent }, new: Side { load: .Ready, w: 100, h: 50 } }
+    let b = boxes(p, .Swipe, 0.5, 800.0, 320.0)
+    assert b.len() == 1 && b[0].x == 350.0
+    assert boxes(Picture { file: 0, row: 1 }, .Beside, 0.5, 800.0, 320.0).len() == 0
+}
+
+test "the buttons are where they are drawn" {
+    assert button_at(400.0, 300.0, 800.0, 320.0) == .Some(.Swipe)
+    assert button_at(270.0, 300.0, 800.0, 320.0) == .Some(.Beside) && button_at(530.0, 300.0, 800.0, 320.0) == .Some(.Onion)
+    assert button_at(400.0, 100.0, 800.0, 320.0) is .None && button_at(10.0, 300.0, 800.0, 320.0) is .None
+}

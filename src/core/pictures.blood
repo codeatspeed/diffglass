@@ -1,0 +1,142 @@
+/// Image previews: which sides of a changed image are loaded, and where they stand on screen.
+/// Loading and decoding belong to the hosts; the two hosts draw what `boxes` says.
+namespace bdiff.pictures
+
+/// Rows a preview takes under its file's header, so that every row keeps one height.
+pub const ROWS: u32 = 16
+/// Points kept for the captions above the images and the buttons below them.
+pub const HEAD: f32 = 30.0
+pub const FOOT: f32 = 38.0
+pub const BUTTON_W: f32 = 92.0
+/// Loaded sides kept. The one farthest from the screen goes first.
+pub const KEEP: u64 = 24
+
+@derive(Copy, Eq, Show)
+pub enum Load { Absent, Unasked, Wanted, Loading, Ready, Failed }
+
+@derive(Copy, Eq, Show)
+pub struct Side {
+    pub load: Load = .Unasked
+    pub w: u32 = 0
+    pub h: u32 = 0
+    pub bytes: u64 = 0
+    /// The host's name for the pixels.
+    pub image: u32 = 0
+    /// The host could not draw everything in it.
+    pub rough: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub struct Picture { pub file: u32, pub row: u32, pub old: Side = Side {}, pub new: Side = Side {} }
+
+pub fn Picture.side(p: Picture, old: bool) -> Side { if old { p.old } else { p.new } }
+/// Whether there are two images to compare.
+pub fn Picture.pair(p: Picture) -> bool { p.old.load == .Ready && p.new.load == .Ready }
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Beside, Swipe, Onion }
+
+/// An image, in points from the preview's top left corner. It shows through a window `seen_w` by
+/// `seen_h` at the same corner. `alpha` is its opacity. `cover` hides what lies behind the window.
+@derive(Copy, Eq, Show)
+pub struct Box { pub old: bool, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub seen_w: f32, pub seen_h: f32, pub alpha: f32 = 1.0, pub cover: bool = false }
+
+pub fn is_picture(path: str) -> bool {
+    match extension(path) {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" => true
+        _ => false
+    }
+}
+
+pub fn is_svg(path: str) -> bool { extension(path) == "svg" }
+
+/// Whether `id` is an abbreviated or whole git object id that names contents.
+pub fn is_blob_id(id: str) -> bool {
+    let b: [u8] = id
+    if b.len() < 4 || b.len() > 64 { return false }
+    let zeros = true
+    for c in b {
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+        if c != '0' { zeros = false }
+    }
+    !zeros
+}
+
+/// Whether an SVG uses what the native renderer leaves out, so its preview can say so.
+pub fn svg_is_rough(data: [u8]) -> bool {
+    for i in 0..data.len() {
+        if data[i] != '<' { continue }
+        let rest = data[i + 1..data.len()]
+        for tag in ["text", "style", "radialGradient", "mask", "clipPath", "pattern", "filter", "image", "marker", "foreignObject", "animate"] {
+            if std.bytes.starts_with(rest, tag) { return true }
+        }
+    }
+    false
+}
+
+priv fn extension(path: str) -> str {
+    let .Some(dot) = std.bytes.rfind_byte(path, '.') else { return "" }
+    let out = std.bytes.Bytes.new()
+    let b: [u8] = path
+    for i in dot + 1..b.len() { out.push_byte(if b[i] >= 'A' && b[i] <= 'Z' { b[i] + 32 } else { b[i] }) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Shrinks `w` by `h` pixels into the room. Images are never blown up.
+priv fn fit(w: f32, h: f32, room_w: f32, room_h: f32) -> f32 {
+    if w <= 0.0 || h <= 0.0 { return 0.0 }
+    std.num.max(std.num.min(std.num.min(room_w / w, room_h / h), 1.0), 0.0)
+}
+
+/// The images of a preview `w` by `h` points large, back to front.
+pub fn boxes(p: Picture, mode: Mode, mix: f32, w: f32, h: f32) -> Vec<Box> {
+    let out: Vec<Box> = []
+    let room_h = h - HEAD - FOOT
+    let single = p.old.load == .Absent || p.new.load == .Absent
+    if p.pair() && mode != .Beside {
+        // One scale for both, so a change of size shows.
+        let (ow, oh, nw, nh) = (p.old.w.to_f32(), p.old.h.to_f32(), p.new.w.to_f32(), p.new.h.to_f32())
+        let (fw, fh) = (std.num.max(ow, nw), std.num.max(oh, nh))
+        let k = fit(fw, fh, w - 48.0, room_h)
+        let x = (w - fw * k) / 2.0
+        let y = HEAD + (room_h - fh * k) / 2.0
+        let share = std.num.clamp(mix, 0.0, 1.0)
+        out.push(Box { old: false, x, y, w: nw * k, h: nh * k, seen_w: nw * k, seen_h: nh * k })
+        if mode == .Onion {
+            out.push(Box { old: true, x, y, w: ow * k, h: oh * k, seen_w: ow * k, seen_h: oh * k, alpha: 1.0 - share })
+        } else {
+            out.push(Box { old: true, x, y, w: ow * k, h: oh * k, seen_w: share * fw * k, seen_h: fh * k, cover: true })
+        }
+        return out
+    }
+    let slot = if single { w } else { w / 2.0 }
+    for old in [true, false] {
+        let s = p.side(old)
+        if s.load != .Ready { continue }
+        let k = fit(s.w.to_f32(), s.h.to_f32(), slot - 48.0, room_h)
+        let left = if single || old { 0.0 } else { slot }
+        let (sw, sh) = (s.w.to_f32() * k, s.h.to_f32() * k)
+        out.push(Box { old, x: left + (slot - sw) / 2.0, y: HEAD + (room_h - sh) / 2.0, w: sw, h: sh, seen_w: sw, seen_h: sh })
+    }
+    out
+}
+
+/// The left and right edge both images share while comparing in place.
+pub fn frame(p: Picture, mode: Mode, w: f32, h: f32) -> (f32, f32) {
+    let left = w
+    let right: f32 = 0.0
+    for b in boxes(p, mode, 1.0, w, h) {
+        left = std.num.min(left, b.x)
+        right = std.num.max(right, b.x + b.w)
+    }
+    (left, right)
+}
+
+/// The mode whose button is at `x`, `y`.
+pub fn button_at(x: f32, y: f32, w: f32, h: f32) -> Option<Mode> {
+    if y < h - FOOT { return .None }
+    let from = (w - 3.0 * BUTTON_W) / 2.0
+    if x < from || x >= from + 3.0 * BUTTON_W { return .None }
+    let at = ((x - from) / BUTTON_W).to_u64()
+    .Some(if at == 0 { .Beside } else if at == 1 { .Swipe } else { .Onion })
+}

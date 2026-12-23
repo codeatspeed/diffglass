@@ -58,6 +58,23 @@ test "a web page is not a diff, and failures say what to do" {
     assert !why("", "<html>", true).contains("gh auth login") && why("", "", false).contains("gh auth login")
 }
 
+test "file contents come from the head and from where the branch left" {
+    let asked = pr().merge_base({ argv =>
+        let last = argv[argv.len() - 1]
+        if argv[0] != "curl" { Ran {} }
+        else if last.ends_with("/pulls/42") { Ran { ok: true, out: std.bytes.of_str("{\"head\":{\"sha\":\"bbbb\"},\"base\":{\"sha\":\"aaaa\"}}") } }
+        else if last.ends_with("/compare/aaaa...bbbb?per_page=1") { Ran { ok: true, out: std.bytes.of_str("{\"merge_base_commit\":{\"sha\":\"cccc\"}}") } }
+        else { Ran {} }
+    })
+    assert asked == .Some("cccc")
+    let odd = pr().merge_base({ _ => Ran { ok: true, out: std.bytes.of_str("{\"head\":{\"sha\":\"../x\"},\"base\":{\"sha\":\"aaaa\"}}") } })
+    assert odd is .None
+    let file = pr().contents(pr().head(), "a b/#1.png", { argv =>
+        Ran { ok: argv[0] == "curl", out: std.bytes.of_str(argv[argv.len() - 1]) }
+    }) ?? []
+    assert std.text.from_utf8_lossy(file) == "https://raw.githubusercontent.com/some-org/a.repo_1/refs/pull/42/head/a%20b/%231.png"
+}
+
 test "web addresses are told from file names" {
     assert is_web_address("https://github.com/a/b/issues/1") && !is_web_address("https.patch")
 }
