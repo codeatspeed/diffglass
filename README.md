@@ -43,3 +43,7 @@ blood test src/state_tests.blood   # on Linux, add --engine vm (REPRO.md, 1)
 blood test src/view_tests.blood    # on Linux, add --engine vm
 node --test web/test.mjs   # after web/build.sh
 ```
+
+## License
+
+[MIT](LICENSE)
