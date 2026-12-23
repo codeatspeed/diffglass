@@ -1,0 +1,580 @@
+/// Markdown and tables as they read, row by row: a preview swaps the text of a file's rows and leaves
+/// the rows themselves, so numbers, changes, notes and search go on working on it.
+namespace diffglass.rich
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Markdown, Table }
+
+// What the tones of a preview stand for; `view` draws the first two in bold.
+pub const HEADING: syntax.Tone = .Function
+pub const STRONG: syntax.Tone = .Variable
+priv const SLANTED: syntax.Tone = .Property
+priv const CODE: syntax.Tone = .StringLit
+priv const LINK: syntax.Tone = .Type
+priv const QUIET: syntax.Tone = .Comment
+priv const RULE: syntax.Tone = .Punctuation
+
+/// A longer line is shown as it is.
+priv const LONG: u64 = 4096
+/// A wider cell is not lined up with.
+priv const WIDE: u64 = 60
+
+/// The preview of a file: its other rows, which `toggle` swaps in and out, and their colors.
+pub struct Dress {
+    pub file: u32
+    pub on: bool = true
+    /// The widest row that does not wrap, in cells.
+    pub cells: u64 = 0
+    /// The file's rows: `count` in the diff from `first`, then the ones between its hunks from `more`.
+    priv first: u32 = 0
+    priv count: u32 = 0
+    priv more: u32 = 0
+    priv other: Vec<diffglass.parser.DiffRow> = []
+    /// For each of them, its place in the file.
+    priv place: Vec<u32> = []
+    /// The `k`-th line of the file has the colors `spans[from[k]..from[k + 1]]`.
+    priv from: Vec<u32> = []
+    priv spans: Vec<syntax.Span> = []
+}
+
+pub fn kind_of(path: str) -> Option<Kind> {
+    let b: [u8] = path
+    let dot = b.len()
+    while dot > 0 && b[dot - 1] != '.' && b[dot - 1] != '/' { dot -= 1 }
+    if dot == 0 || b[dot - 1] != '.' { return .None }
+    let ext = b[dot..b.len()]
+    for one in ["md", "markdown", "MD"] { if is(ext, one) { return .Some(.Markdown) } }
+    for one in ["csv", "tsv", "CSV", "TSV"] { if is(ext, one) { return .Some(.Table) } }
+    .None
+}
+
+priv fn is(b: [u8], t: str) -> bool { b.len() == t.len() && std.bytes.starts_with(b, t) }
+
+priv fn Dress.index(d: Dress, row: u64) -> Option<u64> {
+    let (first, count, more) = (d.first.to_u64(), d.count.to_u64(), d.more.to_u64())
+    if row >= first && row < first + count { return .Some(row - first) }
+    if row >= more && row - more < d.other.len() - count { return .Some(row - more + count) }
+    .None
+}
+
+/// Whether file `f` shows as a preview.
+pub fn is_on(doc: diffglass.parser.DiffDoc, f: u64) -> bool {
+    for d in doc.dressed { if d.file.to_u64() == f { return d.on } }
+    false
+}
+
+/// The colors of `row`, when it is part of a preview.
+pub fn spans_of(doc: diffglass.parser.DiffDoc, row: u64) -> Option<[syntax.Span]> {
+    for d in doc.dressed {
+        if !d.on { continue }
+        if d.index(row) is .Some(k) {
+            let at = d.place[k].to_u64()
+            return .Some(d.spans.view_of()[d.from[at].to_u64()..d.from[at + 1].to_u64()])
+        }
+    }
+    .None
+}
+
+/// The row as the diff has it, whether or not its file shows as a preview.
+pub fn source_row(doc: diffglass.parser.DiffDoc, row: u64) -> diffglass.parser.DiffRow {
+    for d in doc.dressed { if d.on && d.index(row) is .Some(k) { return d.other[k] } }
+    doc.rows[row]
+}
+
+/// Forgets the preview of file `f` and shows its source.
+pub fn undress(mut doc: diffglass.parser.DiffDoc, f: u64) {
+    if is_on(doc, f) { toggle(mut doc, f) }
+    let rest: Vec<Dress> = []
+    for d in std.mem.replace(mut doc.dressed, []) { if d.file.to_u64() != f { rest.push(d.clone()) } }
+    doc.dressed = move rest
+}
+
+/// Switches file `f` between its preview and its source. The preview is made once, and its text is
+/// added to the document's.
+pub fn toggle(mut doc: diffglass.parser.DiffDoc, f: u64) {
+    for i in 0..doc.dressed.len() {
+        if doc.dressed[i].file.to_u64() != f { continue }
+        for k in 0..doc.dressed[i].other.len() {
+            let row = if k < doc.dressed[i].count.to_u64() { doc.dressed[i].first.to_u64() + k } else { doc.dressed[i].more.to_u64() + k - doc.dressed[i].count.to_u64() }
+            let r = doc.rows[row]
+            doc.rows[row] = doc.dressed[i].other[k]
+            doc.dressed[i].other[k] = r
+        }
+        doc.dressed[i].on = !doc.dressed[i].on
+        return
+    }
+    let .Some(kind) = kind_of(doc.files[f].path) else { return }
+    if doc.texts.len() >= 65000 { return }
+    let (d, text) = make(doc, f, kind)
+    doc.dressed.push(move d)
+    doc.texts.push(move text)
+    toggle(mut doc, f)
+}
+
+// ── A line being written ──────────────────────────────────────────────────────────────────────
+
+priv struct Page { text: std.bytes.Bytes, spans: Vec<syntax.Span> = [], from: Vec<u32> = [], start: u64 = 0 }
+
+priv fn Page.new() -> Page { Page { text: std.bytes.Bytes.new() } }
+/// The next line starts here.
+priv fn Page.turn(mut p: Page) {
+    p.start = p.text.len()
+    p.from.push(p.spans.len().to_u32())
+}
+
+priv fn Page.put(mut p: Page, t: str, tone: syntax.Tone) {
+    if t.len() == 0 { return }
+    let at = p.text.len() - p.start
+    p.text.push_str(t)
+    let n = p.spans.len()
+    let mine = if p.from.len() > 0 { p.from[p.from.len() - 1].to_u64() } else { 0u64 }
+    if n > mine && p.spans[n - 1].tone == tone { p.spans[n - 1].end = at + t.len() } else { p.spans.push(syntax.Span { start: at, end: at + t.len(), tone }) }
+}
+
+priv fn Page.fill(mut p: Page, t: str, n: u64, tone: syntax.Tone) { for _i in 0..n { p.put(t, tone) } }
+
+// ── A whole file ──────────────────────────────────────────────────────────────────────────────
+
+priv fn make(doc: diffglass.parser.DiffDoc, f: u64, kind: Kind) -> (Dress, str) {
+    let file = doc.files[f]
+    let (first, end) = (file.start_row, file.start_row + file.row_count)
+    // The rows in the order of the file: hunks, and what is known between them.
+    let order: Vec<u32> = []
+    let more: u32 = 0
+    let extra: u32 = 0
+    for g in doc.gaps {
+        if g.file.to_u64() != f { continue }
+        if extra == 0 { more = g.row - 1 }
+        extra = g.row + g.n - more
+    }
+    let at: u64 = 0
+    for i in first..=end {
+        while at < doc.gaps.len() && doc.gaps[at].at <= i {
+            let g = doc.gaps[at]
+            at += 1
+            if g.file.to_u64() == f { for k in 0..=g.n { order.push(g.row - 1 + k) } }
+        }
+        if i < end { order.push(i) }
+    }
+    let page = Page.new()
+    let flat: Vec<bool> = []
+    if kind == .Table { table_file(mut page, doc, file.path, order, mut flat) } else { markdown_file(mut page, doc, order, extra > 0, mut flat) }
+    page.turn()
+
+    let d = Dress { file: f.to_u32(), on: false, first, count: file.row_count, more }
+    let blank = diffglass.parser.DiffRow { kind: .Context, file_idx: f.to_u32(), start: 0, len: 0 }
+    for _i in 0..order.len() { d.other.push(blank); d.place.push(0) }
+    let src = doc.texts.len().to_u16() + 1
+    let text = std.text.from_utf8_lossy(page.text.view_of())
+    let start: u64 = 0
+    for k in 0..order.len() {
+        let row = order[k]
+        let r = doc.rows[row.to_u64()]
+        let to = start + line_len(page, k)
+        if changes_text(r.kind) {
+            r.start = start.to_u32()
+            r.len = (to - start).to_u32()
+            r.src = src
+            r.flat = flat[k]
+            if flat[k] { d.cells = std.num.max(d.cells, std.text.str_width(text[start..to])) }
+        }
+        start = to
+        let i = (if row < end && row >= first { row - first } else { row - more + file.row_count }).to_u64()
+        d.other[i] = r
+        d.place[i] = k.to_u32()
+    }
+    d.from = move page.from
+    d.spans = move page.spans
+    (d, text)
+}
+
+/// Every byte of a line has a tone, so its last span ends where it does.
+priv fn line_len(p: Page, k: u64) -> u64 {
+    let (a, b) = (p.from[k].to_u64(), p.from[k + 1].to_u64())
+    if b > a { p.spans[b - 1].end } else { 0u64 }
+}
+
+/// Rows with code. The others keep the text they have.
+priv fn changes_text(k: diffglass.parser.RowKind) -> bool { k == .Added || k == .Removed || k == .Context }
+
+/// A row that is a line of the file, and not a header or a missing-newline marker.
+priv fn is_line(r: diffglass.parser.DiffRow) -> bool { changes_text(r.kind) && (r.old_no > 0 || r.new_no > 0) }
+
+// ── Tables ────────────────────────────────────────────────────────────────────────────────────
+
+priv struct Column { width: u64 = 0, numbers: bool = true }
+
+priv fn table_file(mut p: Page, doc: diffglass.parser.DiffDoc, path: str, order: [u32], mut flat: Vec<bool>) {
+    let sep = separator(doc, path, order)
+    let rows: Vec<Vec<str>> = []
+    let columns: Vec<Column> = []
+    for row in order {
+        let r = doc.rows[row.to_u64()]
+        let cells = if is_line(r) && r.len.to_u64() <= LONG { split_cells(doc.row_text(row.to_u64()), sep) } else { Vec<str>.new() }
+        for i in 0..cells.len() {
+            if i >= columns.len() { columns.push(Column {}) }
+            let w = std.text.str_width(cells[i])
+            if w <= WIDE { columns[i].width = std.num.max(columns[i].width, w) }
+            if !is_head(r) && cells[i] != "" && !is_number(cells[i]) { columns[i].numbers = false }
+        }
+        rows.push(move cells)
+    }
+    for k in 0..order.len() {
+        let r = doc.rows[order[k].to_u64()]
+        p.turn()
+        flat.push(rows[k].len() > 0)
+        if rows[k].len() == 0 {
+            if changes_text(r.kind) { p.put(doc.row_text(order[k].to_u64()), .Plain) }
+            continue
+        }
+        for i in 0..rows[k].len() {
+            let c = columns[i]
+            if i > 0 { p.put(" │ ", RULE) }
+            let gap = c.width.saturating_sub(std.text.str_width(rows[k][i]))
+            if c.numbers { p.fill(" ", gap, .Plain) }
+            p.put(rows[k][i], if is_head(r) { STRONG } else if c.numbers { .Number } else { .Plain })
+            if !c.numbers && i + 1 < rows[k].len() { p.fill(" ", gap, .Plain) }
+        }
+    }
+}
+
+priv fn is_head(r: diffglass.parser.DiffRow) -> bool { r.old_no == 1 || r.new_no == 1 }
+
+/// Tabs for `.tsv`; otherwise commas, or semicolons when the first line has more of them.
+priv fn separator(doc: diffglass.parser.DiffDoc, path: str, order: [u32]) -> u8 {
+    if path.ends_with(".tsv") || path.ends_with(".TSV") { return '\t' }
+    for row in order {
+        if !is_line(doc.rows[row.to_u64()]) { continue }
+        let b: [u8] = doc.row_text(row.to_u64())
+        let (commas, others): (u64, u64) = (0, 0)
+        for c in b { if c == ',' { commas += 1 } else if c == ';' { others += 1 } }
+        return if others > commas { ';' } else { ',' }
+    }
+    ','
+}
+
+/// The cells of one line. Quotes go, and a quoted separator is text.
+pub fn split_cells(line: str, sep: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let b: [u8] = line
+    let cell = std.bytes.Bytes.new()
+    let quoted = false
+    let i: u64 = 0
+    while i < b.len() {
+        if quoted {
+            if b[i] == '"' && i + 1 < b.len() && b[i + 1] == '"' { cell.push_byte('"'); i += 2; continue }
+            if b[i] == '"' { quoted = false } else { cell.push_byte(b[i]) }
+        } else if b[i] == '"' && cell.len() == 0 { quoted = true }
+        else if b[i] == sep {
+            out.push(std.text.from_utf8_lossy(cell.view_of()))
+            cell = std.bytes.Bytes.new()
+        } else { cell.push_byte(b[i]) }
+        i += 1
+    }
+    if b.len() > 0 { out.push(std.text.from_utf8_lossy(cell.view_of())) }
+    out
+}
+
+priv fn is_number(t: str) -> bool {
+    let b: [u8] = t.trim()
+    let any = false
+    for c in b {
+        if c >= '0' && c <= '9' { any = true } else if c != '.' && c != ',' && c != '-' && c != '+' && c != '%' { return false }
+    }
+    any
+}
+
+// ── Markdown ──────────────────────────────────────────────────────────────────────────────────
+
+/// The fence a code block of one version was opened with: its character and length, or 0.
+@derive(Copy)
+priv struct Fence { c: u8 = 0, n: u64 = 0 }
+
+priv fn markdown_file(mut p: Page, doc: diffglass.parser.DiffDoc, order: [u32], whole: bool, mut flat: Vec<bool>) {
+    let old = Fence {}
+    let new = Fence {}
+    let k: u64 = 0
+    while k < order.len() {
+        let row = order[k].to_u64()
+        let r = doc.rows[row]
+        if !is_line(r) {
+            // Lines are missing here, so a block may have ended.
+            if r.kind == .HunkHeader && !whole { old = Fence {}; new = Fence {} }
+            p.turn()
+            if changes_text(r.kind) { p.put(doc.row_text(row), .Plain) }
+            flat.push(false)
+            k += 1
+            continue
+        }
+        let fence = if r.kind == .Removed { old } else { new }
+        if fence.n == 0 && is_table_row(doc, row) {
+            let end = k + 1
+            while end < order.len() && is_line(doc.rows[order[end].to_u64()]) && is_table_row(doc, order[end].to_u64()) { end += 1 }
+            markdown_table(mut p, doc, order[k..end])
+            for _i in k..end { flat.push(true) }
+            k = end
+            continue
+        }
+        p.turn()
+        let next = markdown_line(mut p, doc.row_text(row), fence)
+        if r.kind != .Added { old = next }
+        if r.kind != .Removed { new = next }
+        flat.push(false)
+        k += 1
+    }
+}
+
+priv fn is_table_row(doc: diffglass.parser.DiffDoc, row: u64) -> bool {
+    let t = doc.row_text(row).trim()
+    t.len() > 1 && t.len() <= LONG && t.starts_with("|")
+}
+
+/// Writes one line and returns the fence that is open after it.
+priv fn markdown_line(mut p: Page, line: str, fence: Fence) -> Fence {
+    let b: [u8] = line
+    let n = b.len()
+    let i: u64 = 0
+    while i < n && (b[i] == ' ' || b[i] == '\t') { i += 1 }
+    if n > LONG { p.put(line, .Plain); return fence }
+    let run = same(b, i)
+    if i < n && (b[i] == '`' || b[i] == '~') && run >= 3 {
+        let rest = line[i + run..n].trim()
+        if fence.n == 0 {
+            p.put(line[0..i], .Plain)
+            p.put("┌── ", RULE)
+            p.put(rest, QUIET)
+            return Fence { c: b[i], n: run }
+        }
+        if b[i] == fence.c && run >= fence.n && rest.len() == 0 {
+            p.put(line[0..i], .Plain)
+            p.put("└──", RULE)
+            return Fence {}
+        }
+    }
+    if fence.n > 0 { p.put(line, CODE); return fence }
+    if i >= n { return fence }
+    if b[i] == '#' && run <= 6 && i + run < n && b[i + run] == ' ' {
+        let end = n
+        while end > i + run && (b[end - 1] == '#' || b[end - 1] == ' ') { end -= 1 }
+        // Lower levels step in, so that a changed level shows.
+        p.fill("  ", run - 1, .Plain)
+        inline(mut p, line[std.num.min(i + run + 1, end)..end], if run <= 2 { HEADING } else { STRONG })
+        return fence
+    }
+    if (b[i] == '-' || b[i] == '*' || b[i] == '_') && is_rule(b[i..n], b[i]) { p.fill("─", 48, RULE); return fence }
+    if b[i] == '>' {
+        p.put(line[0..i], .Plain)
+        while i < n && (b[i] == '>' || b[i] == ' ') { if b[i] == '>' { p.put("▎ ", RULE) }; i += 1 }
+        inline(mut p, line[i..n], QUIET)
+        return fence
+    }
+    if (b[i] == '-' || b[i] == '*' || b[i] == '+') && i + 1 < n && b[i + 1] == ' ' {
+        p.put(line[0..i], .Plain)
+        i += 2
+        if i + 3 < n && b[i] == '[' && b[i + 2] == ']' && b[i + 3] == ' ' && (b[i + 1] == ' ' || b[i + 1] == 'x' || b[i + 1] == 'X') {
+            p.put(if b[i + 1] == ' ' { "☐ " } else { "☑ " }, RULE)
+            i += 4
+        } else { p.put("• ", RULE) }
+        inline(mut p, line[i..n], .Plain)
+        return fence
+    }
+    if std.bytes.starts_with(b[i..n], "<!--") { p.put(line, QUIET); return fence }
+    inline(mut p, line, .Plain)
+    fence
+}
+
+/// How often the character at `i` repeats.
+priv fn same(b: [u8], i: u64) -> u64 {
+    let n: u64 = 0
+    while i + n < b.len() && b[i + n] == b[i] { n += 1 }
+    n
+}
+
+priv fn is_rule(b: [u8], c: u8) -> bool {
+    let n: u64 = 0
+    for x in b { if x == c { n += 1 } else if x != ' ' { return false } }
+    n >= 3
+}
+
+/// Emphasis, code and links. A link keeps its address, since a change may be there.
+priv fn inline(mut p: Page, t: str, base: syntax.Tone) {
+    let b: [u8] = t
+    let n = b.len()
+    let (bold, slanted, struck) = (false, false, false)
+    let i: u64 = 0
+    // What is waiting to be written.
+    let from: u64 = 0
+    while i < n {
+        let tone = if struck { QUIET } else if bold { STRONG } else if slanted { SLANTED } else { base }
+        let c = b[i]
+        if c == '\\' && i + 1 < n && b[i + 1] < 128 && !diffglass.cells.is_word(b[i + 1]) && b[i + 1] != ' ' {
+            p.put(t[from..i], tone)
+            from = i + 1
+            i += 2
+            continue
+        }
+        if c == '`' {
+            let k = same(b, i)
+            let end = i + k
+            while end < n && !(b[end] == '`' && same(b, end) == k) { end += if b[end] == '`' { same(b, end) } else { 1u64 } }
+            if end >= n { i += k; continue }
+            p.put(t[from..i], tone)
+            p.put(t[i + k..end], CODE)
+            i = end + k
+            from = i
+            continue
+        }
+        if c == '*' || c == '_' || (c == '~' && same(b, i) == 2) {
+            let k = same(b, i)
+            let open = if c == '~' { struck } else if k >= 2 { bold } else { slanted }
+            let before = i > 0 && b[i - 1] != ' '
+            let after = i + k < n && b[i + k] != ' '
+            // An underscore inside a word is only that.
+            let edge = c != '_' || (if open { i + k >= n || !diffglass.cells.is_word(b[i + k]) } else { i == 0 || !diffglass.cells.is_word(b[i - 1]) })
+            if k <= 3 && edge && (if open { before } else { after && closes(b, i + k, c, k) }) {
+                p.put(t[from..i], tone)
+                if c == '~' { struck = !open } else {
+                    if k >= 2 { bold = !open }
+                    if k % 2 == 1 { slanted = !open }
+                }
+                from = i + k
+            }
+            i += k
+            continue
+        }
+        let image = c == '!' && i + 1 < n && b[i + 1] == '['
+        if (c == '[' || image) && link(b, if image { i + 1 } else { i }) is .Some(ends) {
+            let (mid, end) = ends
+            p.put(t[from..i], tone)
+            if image { p.put("▣ ", RULE) }
+            let label = t[i + (if image { 2u64 } else { 1u64 })..mid]
+            let to = t[mid + 2..end]
+            if label.len() > 0 { inline(mut p, label, LINK) }
+            if label != to {
+                if label.len() > 0 { p.put(" ", .Plain) }
+                p.put("($to)", QUIET)
+            }
+            i = end + 1
+            from = i
+            continue
+        }
+        if c == '<' && (std.bytes.starts_with(b[i..n], "<http://") || std.bytes.starts_with(b[i..n], "<https://")) {
+            let end = std.bytes.find_byte(b, i, n, '>')
+            if end < n {
+                p.put(t[from..i], tone)
+                p.put(t[i + 1..end], LINK)
+                i = end + 1
+                from = i
+                continue
+            }
+        }
+        i += 1
+    }
+    p.put(t[from..n], if struck { QUIET } else if bold { STRONG } else if slanted { SLANTED } else { base })
+}
+
+/// Whether `k` times `c` come again after a character that is no blank.
+priv fn closes(b: [u8], from: u64, c: u8, k: u64) -> bool {
+    let i = from + 1
+    while i < b.len() {
+        if b[i] != c { i += 1; continue }
+        let run = same(b, i)
+        if run >= k && b[i - 1] != ' ' { return true }
+        i += run
+    }
+    false
+}
+
+/// For a `[` at `i`, where its `](` is and where the address ends.
+priv fn link(b: [u8], i: u64) -> Option<(u64, u64)> {
+    let depth: u64 = 0
+    let at = i
+    while at < b.len() {
+        if b[at] == '[' { depth += 1 }
+        if b[at] == ']' { depth -= 1; if depth == 0 { break } }
+        at += 1
+    }
+    if at + 1 >= b.len() || b[at + 1] != '(' { return .None }
+    let end = at + 2
+    let deep: u64 = 0
+    while end < b.len() && (b[end] != ')' || deep > 0) {
+        if b[end] == '(' { deep += 1 }
+        if b[end] == ')' { deep -= 1 }
+        end += 1
+    }
+    if end < b.len() { .Some((at, end)) } else { .None }
+}
+
+/// The parts of a table row between its bars.
+priv fn bars(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let t = line.trim()
+    let b: [u8] = t
+    let from: u64 = 1
+    let code = false
+    let i: u64 = 1
+    while i < b.len() {
+        if b[i] == '\\' { i += 2; continue }
+        if b[i] == '`' { code = !code }
+        if b[i] == '|' && !code {
+            out.push(t[from..i].trim().clone())
+            from = i + 1
+        }
+        i += 1
+    }
+    if from < b.len() { out.push(t[from..b.len()].trim().clone()) }
+    out
+}
+
+/// `---`, `:--` and the like in every cell.
+priv fn is_divider(cells: [str]) -> bool {
+    for one in cells {
+        let b: [u8] = one
+        let dashes = false
+        for c in b { if c == '-' { dashes = true } else if c != ':' { return false } }
+        if !dashes { return false }
+    }
+    cells.len() > 0
+}
+
+/// Rows of one table, old and new ones together, with their columns lined up.
+priv fn markdown_table(mut p: Page, doc: diffglass.parser.DiffDoc, order: [u32]) {
+    let rows: Vec<Vec<str>> = []
+    let widths: Vec<u64> = []
+    let head: u64 = 0
+    for k in 0..order.len() {
+        let cells = bars(doc.row_text(order[k].to_u64()))
+        if is_divider(cells) { if head == 0 { head = k } } else {
+            for i in 0..cells.len() {
+                if i >= widths.len() { widths.push(1) }
+                let w = std.text.str_width(shown(cells[i]))
+                if w <= WIDE { widths[i] = std.num.max(widths[i], w) }
+            }
+        }
+        rows.push(move cells)
+    }
+    for k in 0..order.len() {
+        p.turn()
+        let line = is_divider(rows[k])
+        for i in 0..rows[k].len() {
+            let w = if i < widths.len() { widths[i] } else { 1u64 }
+            if line {
+                p.put(if i == 0 { "├─" } else { "─┼─" }, RULE)
+                p.fill("─", w, RULE)
+                continue
+            }
+            p.put(if i == 0 { "│ " } else { " │ " }, RULE)
+            inline(mut p, rows[k][i], if k < head { STRONG } else { .Plain })
+            p.fill(" ", w.saturating_sub(std.text.str_width(shown(rows[k][i]))), .Plain)
+        }
+        p.put(if line { "─┤" } else { " │" }, RULE)
+    }
+}
+
+/// `t` as `inline` writes it.
+priv fn shown(t: str) -> str {
+    let p = Page.new()
+    p.turn()
+    inline(mut p, t, .Plain)
+    std.text.from_utf8_lossy(p.text.view_of())
+}

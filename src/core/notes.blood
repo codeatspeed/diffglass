@@ -66,12 +66,12 @@ pub fn prompt(doc: diffglass.parser.DiffDoc, notes: [Note]) -> str {
         out.push_str("\n${k + 1}. ${n.place(doc)}\n")
         if n.rows.len() > 0 {
             let fence = "```"
-            for at in n.rows { while doc.row_text(at.to_u64()).contains(fence) { fence = "$fence`" } }
+            for at in n.rows { while doc.source_text(at.to_u64()).contains(fence) { fence = "$fence`" } }
             out.push_str("${fence}diff\n")
             for i in 0..std.num.min(n.rows.len(), QUOTE) {
                 let at = n.rows[i].to_u64()
                 out.push_str(match doc.rows[at].kind { .Added => "+", .Removed => "-", _ => " " })
-                out.push_str(doc.row_text(at))
+                out.push_str(doc.source_text(at))
                 out.push_byte('\n')
             }
             if n.rows.len() > QUOTE { out.push_str("… ${n.rows.len() - QUOTE} more lines\n") }

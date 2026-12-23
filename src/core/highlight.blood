@@ -146,6 +146,10 @@ priv fn fill(mut b: Block, doc: diffglass.parser.DiffDoc, id: u64) -> u64 {
 }
 
 priv fn lex(mut lexer: diffglass.lex.Lexer, doc: diffglass.parser.DiffDoc, row: u64, mut out: Vec<syntax.Span>) {
+    if doc.dressed.len() > 0 && diffglass.rich.spans_of(doc, row) is .Some(spans) {
+        for one in spans { out.push(one) }
+        return
+    }
     let text: view str = doc.row_text(row)
     let base = out.len()
     let stop = if text.len() > MAX_LEX_BYTES { text.floor_char_boundary(MAX_LEX_BYTES) } else { text.len() }

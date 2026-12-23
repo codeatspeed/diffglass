@@ -18,6 +18,8 @@ pub const MODIFIED: u8 = 2
 pub const DELETED: u8 = 4
 /// The "Viewed" box takes this much of a file header's right end.
 pub const VIEWED_W: f32 = 88.0
+/// And "Preview", where there is one, the next.
+pub const RICH_W: f32 = 76.0
 /// Where a file header's name starts, after its arrow and icon.
 pub const NAME_X: f32 = 44.0
 pub const PALETTE_LIMIT: u64 = 10
@@ -108,6 +110,8 @@ pub enum Msg {
     ToggleFile
     /// Closes every file, or opens them all when none is open.
     ToggleFiles
+    /// Shows the active file as it reads, or its source again; only for Markdown and tables.
+    ToggleRich
     /// Shows the whole active file, or only its changes again.
     ToggleWhole
     /// Marks the active file as viewed, which closes it, and goes to the next one that is not.
@@ -464,13 +468,13 @@ pub fn State.reload(mut s: State, move text: str) {
     if marks { need_keys(mut s) }
     let before: Vec<Seen> = []
     for f in 0..s.doc.files.len() {
-        before.push(Seen { path: s.doc.files[f].path.clone(), key: if marks { s.keys[f] } else { 0 }, viewed: s.viewed[f], closed: s.closed[f] })
+        before.push(Seen { rich: diffglass.rich.is_on(s.doc, f), path: s.doc.files[f].path.clone(), key: if marks { s.keys[f] } else { 0 }, viewed: s.viewed[f], closed: s.closed[f] })
     }
     let notes = std.mem.replace(mut s.notes, [])
     let quotes: Vec<Vec<str>> = []
     for n in notes {
         let q: Vec<str> = []
-        for at in n.rows { q.push(s.doc.row_text(at.to_u64()).to_owned()) }
+        for at in n.rows { q.push(s.doc.source_text(at.to_u64()).to_owned()) }
         quotes.push(move q)
     }
     let folded = s.tree.closed(s.doc.files)
@@ -513,6 +517,9 @@ pub fn State.reload(mut s: State, move text: str) {
         if changed { save_file(mut s, f) }
     }
     stand_notes(mut s)
+    for f in 0..s.doc.files.len() {
+        for b in before { if b.rich && b.path == s.doc.files[f].path { toggle_rich(mut s, f); break } }
+    }
     if move query is .Some(q) {
         s.finding = true
         s.find.start(move q, s.doc.base)
@@ -536,7 +543,7 @@ pub fn State.reload(mut s: State, move text: str) {
 }
 
 /// A file as it was before a reload.
-priv struct Seen { path: str, key: u64, viewed: bool, closed: bool }
+priv struct Seen { rich: bool, path: str, key: u64, viewed: bool, closed: bool }
 
 /// The rows of file `f` that read as `lines` do, one after another, or none.
 priv fn find_lines(doc: diffglass.parser.DiffDoc, f: u64, lines: [str]) -> Vec<u32> {
@@ -696,6 +703,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             for i in 0..s.closed.len() { s.closed[i] = close }
             lay_out(mut s)
         }
+        .ToggleRich => { if s.has_doc() { toggle_rich(mut s, s.active) } }
         .ToggleWhole => { if s.has_doc() { toggle_whole(mut s, s.active) } }
         .ToggleViewed => {
             if s.has_doc() {
@@ -1208,8 +1216,14 @@ pub fn State.selected_text(s: State) -> str {
 priv fn cell_or_guess(s: State) -> f32 { if s.cell_w > 0.0 { s.cell_w } else { 7.8 } }
 
 priv fn scroll_x_max(s: State) -> f32 {
-    if s.wrap { return 0.0 }
     let cell = cell_or_guess(s)
+    if s.wrap {
+        // Only tables run on.
+        let cells: u64 = 0
+        for d in s.doc.dressed { if d.on { cells = std.num.max(cells, d.cells) } }
+        let room = s.picture_w() / (if s.split { 2.0 } else { 1.0 }) - s.gutter_w() - 24.0
+        return if cells == 0 { 0.0 } else { std.num.max(cells.to_f32() * cell - room, 0.0) }
+    }
     // Half a column of slack, so the end of the longest line is easy to read.
     let column = (s.vw - SIDE_W) / (if s.split { 2.0 } else { 1.0 })
     std.num.max(s.max_line.to_f32() * cell - column / 2.0, 0.0)
@@ -1421,6 +1435,25 @@ priv fn toggle_whole(mut s: State, f: u64) {
     lay_out_at(mut s, (row, into))
 }
 
+/// Switches a Markdown file or a table between how it reads and its source.
+priv fn toggle_rich(mut s: State, f: u64) {
+    if diffglass.rich.kind_of(s.doc.files[f].path) is .None { return }
+    if s.closed[f] { set_closed(mut s, f, false) }
+    let at = pin(s)
+    drop_note_rows(mut s)
+    diffglass.rich.toggle(mut s.doc, f)
+    s.body_texts = s.doc.texts.len()
+    for r in s.doc.files[f].start_row..s.doc.files[f].start_row + s.doc.files[f].row_count { s.max_line = std.num.max(s.max_line, s.doc.rows[r.to_u64()].len.to_u64()) }
+    add_note_rows(mut s, at)
+    s.scroll_x = std.num.min(s.scroll_x, scroll_x_max(s))
+    if s.finding {
+        // What was found is somewhere else now.
+        s.find_from = top_row(s)
+        s.find_at = .None
+        s.find.start(s.find.query.clone(), s.doc.base)
+    }
+}
+
 priv fn noted(s: State, g: diffglass.gap.Gap) -> bool {
     for n in s.notes { for r in n.rows { if r >= g.row && r < g.row + g.n { return true } } }
     false
@@ -1457,20 +1490,23 @@ pub fn State.take_contents(mut s: State, f: u64, old: bool, move text: Option<st
     let ask = s.asks[i]
     let at = pin(s)
     drop_note_rows(mut s)
+    let rich = diffglass.rich.is_on(s.doc, f)
+    diffglass.rich.undress(mut s.doc, f)
     let good = if move text is .Some(t) { diffglass.gap.fill(mut s.doc, f, move t, old) } else { false }
+    if rich { diffglass.rich.toggle(mut s.doc, f) }
     if good {
         for r in s.doc.rows[s.body..s.doc.rows.len()] {
             s.max_line = std.num.max(s.max_line, r.len.to_u64())
             fit_number(mut s, std.num.max(r.old_no, r.new_no))
         }
-        s.body = s.doc.rows.len()
-        s.body_texts = s.doc.texts.len()
         s.asks[i].load = .Ready
     } else if old { s.asks[i].load = .Failed } else {
         // The unmodified lines are the same in the old version.
         s.asks[i].old = true
         s.asks[i].load = .Wanted
     }
+    s.body = s.doc.rows.len()
+    s.body_texts = s.doc.texts.len()
     add_note_rows(mut s, at)
     if good { widen(mut s, f, ask.row, ask.all) }
     s.refresh()
@@ -1548,7 +1584,8 @@ priv fn press_header(mut s: State, side: Side, y: f32, end: f32) -> bool {
     let r = s.doc.rows[s.line_row(line)]
     if r.kind != .FileHeader { return false }
     let f = r.file_idx.to_u64()
-    if side != .Old && end < VIEWED_W { set_viewed(mut s, f, !s.viewed[f]) } else { set_closed(mut s, f, !s.closed[f]) }
+    if side != .Old && end < VIEWED_W { set_viewed(mut s, f, !s.viewed[f]) }
+    else if side != .Old && end < VIEWED_W + RICH_W && !(diffglass.rich.kind_of(s.doc.files[f].path) is .None) { toggle_rich(mut s, f) } else { set_closed(mut s, f, !s.closed[f]) }
     true
 }
 

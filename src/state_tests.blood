@@ -884,3 +884,55 @@ test "the whole file opens and closes, but not over a note" {
     s.reload("$GAPPY-")
     assert s.doc.gaps.len() == 0 && s.notes.len() == 1
 }
+
+test "a preview keeps notes, search and the place, and comes back after a reload" {
+    let text = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-1\n+2\n--- a/b.md\n+++ b/b.md\n@@ -2 +2 @@\n-*old*\n+**new** `x`\n"
+    let s = State.new(.Web)
+    s.split = false
+    s.openable = true
+    s.load(text.clone())
+    // The first file has none.
+    send(mut s, .ToggleRich)
+    assert s.doc.dressed.len() == 0
+    // The bottom is where the page ends, so the second file is chosen by name.
+    s.active = 1
+    send(mut s, .ToggleRich)
+    assert s.side_text(.Both, 7) == "new x"
+    send(mut s, .SelectDown { side: .Both, col: -1.0, y: 145.0, end: 300.0, clicks: 1, extend: false })
+    assert s.selected_text() == "new x\n"
+    send(mut s, .NoteOpen)
+    send(mut s, .NoteText { text: "why" })
+    send(mut s, .NoteSave)
+    send(mut s, .NotesCopy)
+    // The prompt quotes the file, not the preview.
+    assert s.clip.contains("+**new** `x`") && s.side_text(.Both, 8) == "why"
+    send(mut s, .FindOpen)
+    send(mut s, .FindQuery { text: "new x" })
+    assert s.find_at is .Some(_)
+    // The line above the change joins the preview.
+    s.finding = false
+    send(mut s, .ToggleWhole)
+    let _ = s.take_ask()
+    s.take_contents(1, false, .Some("# Top\n**new** `x`\n"))
+    assert s.side_text(.Both, 5) == "Top" && s.side_text(.Both, 7) == "new x" && s.side_text(.Both, 8) == "why"
+    s.reload("$text-")
+    assert s.side_text(.Both, 7) == "new x" && s.side_text(.Both, 8) == "why" && s.notes[0].rows.len() == 1
+    // A press left of "Viewed" shows the source.
+    send(mut s, .SelectDown { side: .Both, col: 3.0, y: 85.0, end: VIEWED_W + 10.0, clicks: 1, extend: false })
+    assert s.side_text(.Both, 7) == "**new** `x`" && !s.closed[1]
+}
+
+test "a wide table scrolls sideways while other lines wrap" {
+    let cell = std.text.repeat("wide ", 12)
+    let s = State.new(.Web)
+    s.load("--- /dev/null\n+++ b/a.csv\n@@ -0,0 +1 @@\n+$cell,$cell,$cell,$cell\n")
+    assert s.line_count() > 3 && s.scroll_x == 0.0
+    send(mut s, .Wheel { dx: 50.0, dy: 0.0 })
+    assert s.scroll_x == 0.0
+    send(mut s, .ToggleRich)
+    assert s.line_count() == 3
+    send(mut s, .Wheel { dx: 50.0, dy: 0.0 })
+    assert s.scroll_x == 50.0
+    send(mut s, .ToggleRich)
+    assert s.scroll_x == 0.0
+}

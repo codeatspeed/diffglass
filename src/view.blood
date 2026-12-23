@@ -142,6 +142,7 @@ priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.key(.Char { ch: 'v' }, none, .ToggleViewed)
     v.key(.Char { ch: 'c' }, none, .ToggleFile)
     v.key(.Char { ch: 'e' }, none, .ToggleWhole)
+    v.key(.Char { ch: 'd' }, none, .ToggleRich)
     v.key(.Char { ch: 'C' }, ui.Mods { shift: true }, .ToggleFiles)
     v.key(.Char { ch: 'c' }, ui.Mods { shift: true }, .ToggleFiles)
     v.key(.Down, none, .Lines { n: 3 })
@@ -708,8 +709,9 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
             let f = s.doc.files[at]
             let closed = s.closed[at]
             let viewed = s.viewed[at]
+            let rich_w = if diffglass.rich.kind_of(f.path) is .None { 0.0 } else { diffglass.state.RICH_W }
             if side != .New {
-                let room = w - diffglass.state.NAME_X - (if side == .Both { diffglass.state.VIEWED_W + 230.0 } else { 6.0 })
+                let room = w - diffglass.state.NAME_X - (if side == .Both { diffglass.state.VIEWED_W + rich_w + 230.0 } else { 6.0 })
                 text(mut v, if closed { "▸" } else { "▾" }, 4.0, y, 18.0, ROW, k.muted, ui.Font.aligned(15.0, ui.FACE_REGULAR, .Center))
                 text(mut v, fitted(f.path, room, 7.2), diffglass.state.NAME_X, y, room, ROW, if viewed { k.muted } else { k.text }, sans(12.5, ui.FACE_SEMIBOLD))
             }
@@ -717,7 +719,8 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
                 let end = w - diffglass.state.VIEWED_W
                 let note = header_note(f, i + 1 < s.doc.rows.len() && s.doc.rows[i + 1].kind == .Preview)
                 let hidden = if closed && f.row_count > 1 { "${count((f.row_count - 1).to_u64())} lines hidden" } else { "" }
-                text(mut v, if note != "" && hidden != "" { "$note, $hidden" } else { "$note$hidden" }, end - 236.0, y, 224.0, ROW, k.muted, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right))
+                text(mut v, if note != "" && hidden != "" { "$note, $hidden" } else { "$note$hidden" }, end - rich_w - 236.0, y, 224.0, ROW, k.muted, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right))
+                if rich_w > 0.0 { text(mut v, if diffglass.rich.is_on(s.doc, at) { "Source" } else { "Preview" }, end - rich_w, y, rich_w - 12.0, ROW, k.blue, ui.Font.aligned(11.5, ui.FACE_REGULAR, .Right)) }
                 rect(mut v, end + 8.0, y + 4.0, 12.0, 12.0, if viewed { ink(k.green) } else { ink(k.thumb) }, 3.0)
                 if viewed { text(mut v, "✓", end + 6.0, y, 16.0, ROW, k.bg, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center)) } else { rect(mut v, end + 9.0, y + 5.0, 10.0, 10.0, ink(k.raised), 2.0) }
                 text(mut v, "Viewed", end + 26.0, y, 56.0, ROW, if viewed { k.text } else { k.muted }, sans(11.5, ui.FACE_REGULAR))
@@ -726,7 +729,7 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
         .Preview => ()
         .Note => {
             let (begin, _) = s.part(side, at_line)
-            code_line(k, mut v, s.side_text(side, at_line), begin, [], y, 6.0 - s.scroll_x, g.cell, w, g.font)
+            code_line(k, mut v, s.side_text(side, at_line), begin, [], false, y, 6.0 - s.scroll_x, g.cell, w, g.font)
         }
         .HunkHeader => { if side != .New { text(mut v, fitted(hunk_label(s, i), w - 12.0, g.cell), 6.0, y, w, ROW, k.hunk, mono(12.0)) } }
         _ => {
@@ -734,10 +737,15 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
             let (begin, _) = s.part(side, at_line)
             let x0 = 6.0 - s.scroll_x
             let marks = s.cache.marks(i)
+            let rich = diffglass.rich.is_on(s.doc, r.file_idx.to_u64())
             if marks.len() > 0 && s.marked(i) {
                 let tint = if r.kind == .Added { ui.Color.from_rgb(k.plus, 0.42) } else { ui.Color.from_rgb(k.minus, 0.42) }
                 let run = diffglass.cells.Cells {}
-                for m in marks { band(mut run, mut v, line, begin, m.start.to_u64(), m.end.to_u64(), x0, y, g.cell, w, tint) }
+                let whole: view str = s.doc.row_text(i)
+                for m in marks {
+                    let (from, to) = if rich { inked(whole, m.start.to_u64(), m.end.to_u64()) } else { (m.start.to_u64(), m.end.to_u64()) }
+                    band(mut run, mut v, line, begin, from, to, x0, y, g.cell, w, tint)
+                }
             }
             let (from, to) = s.find.of_row(i)
             let hit = diffglass.cells.Cells {}
@@ -746,7 +754,7 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
                 let now = s.find_at == .Some(m)
                 band(mut hit, mut v, line, begin, at, at + s.find.query.len(), x0, y, g.cell, w, ui.Color.from_rgb(k.hit, if now { 0.75 } else { 0.32 }))
             }
-            code_line(k, mut v, line, begin, s.cache.spans(i), y, x0, g.cell, w, g.font)
+            code_line(k, mut v, line, begin, s.cache.spans(i), rich, y, x0, g.cell, w, g.font)
         }
     }
 }
@@ -816,6 +824,14 @@ priv fn blank(b: [u8], from: u64, to: u64) -> bool {
     true
 }
 
+/// `start..end` without the blanks at its ends: in a preview they only line things up.
+pub fn inked(b: [u8], start: u64, end: u64) -> (u64, u64) {
+    let (from, to) = (start, end)
+    while from < to && b[from] == ' ' { from += 1 }
+    while to > from && b[to - 1] == ' ' { to -= 1 }
+    (from, to)
+}
+
 /// Tints bytes `start..end` of a row on the line that shows it from byte `begin`.
 priv fn band(
     mut c: diffglass.cells.Cells, mut v: ui.View<diffglass.state.Msg>, line: str, begin: u64, start: u64, end: u64,
@@ -830,7 +846,7 @@ priv fn band(
 /// Draws one line of code as colored runs on a cell grid, skipping what is scrolled or clipped
 /// away. `spans` count from `begin` bytes before the line. Positions come from cell counts, so tabs align and only visible text reaches the GPU.
 fn code_line(
-    k: Skin, mut v: ui.View<diffglass.state.Msg>, line: str, begin: u64, spans: [syntax.Span],
+    k: Skin, mut v: ui.View<diffglass.state.Msg>, line: str, begin: u64, spans: [syntax.Span], rich: bool,
     y: f32, x0: f32, cell: f32, width: f32, font: ui.Font,
 ) {
     if cell <= 0.0 { return }
@@ -846,8 +862,10 @@ fn code_line(
         while at_span < spans.len() && spans[at_span].end <= begin + at { at_span += 1 }
         let color = if at_span < spans.len() { k.tone(spans[at_span].tone) } else { k.text }
         let stop = if at_span < spans.len() { std.num.min(spans[at_span].end - begin, n) } else { n }
+        // There is no bold face of this width; a second print a hair to the right makes one.
+        let bold = rich && at_span < spans.len() && (spans[at_span].tone == diffglass.rich.HEADING || spans[at_span].tone == diffglass.rich.STRONG)
         // Neighbours of one color share a run, and blanks take any color: every run is a draw call.
-        while at_span + 1 < spans.len() && stop < n && (k.tone(spans[at_span + 1].tone) == color || blank(b, stop, spans[at_span + 1].end - begin)) {
+        while at_span + 1 < spans.len() && stop < n && ((k.tone(spans[at_span + 1].tone) == color && (!rich || spans[at_span + 1].tone == spans[at_span].tone)) || blank(b, stop, spans[at_span + 1].end - begin)) {
             at_span += 1
             stop = std.num.min(spans[at_span].end - begin, n)
         }
@@ -876,6 +894,7 @@ fn code_line(
             }
             if col <= from_cell || col == begin_col || blank(b, first, at) { continue }
             text(mut v, line[first..at], x0 + begin_col.to_f32() * cell, y, (col - begin_col).to_f32() * cell + 2.0, ROW, color, font)
+            if bold { text(mut v, line[first..at], x0 + begin_col.to_f32() * cell + 0.5, y, (col - begin_col).to_f32() * cell + 2.0, ROW, color, font) }
         }
     }
 }
@@ -1064,7 +1083,7 @@ priv fn welcome(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
                 .Web => {
                     v.text_box("title", "Drop a .patch file here", .Fill, .Fixed { pt: 30.0 }, title)
                     v.text_box("body", "It stays in this tab. Nothing is uploaded.", .Fill, .Fixed { pt: 20.0 }, body)
-                    v.text_box("link", "Or paste a link to a public GitHub pull request, commit or comparison.", .Fill, .Fixed { pt: 20.0 }, body)
+                    v.text_box("link", "Or paste a link to a GitHub pull request, commit or comparison.", .Fill, .Fixed { pt: 20.0 }, body)
                     let btn = v.style(ui.Style {
                         bg: .Some(ink(k.blue)), hover_bg: .Some(ink(k.blue_up)), color: .Some(ink(k.on_blue)), radius: 8.0
                         font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.zero(), text_trim: .Cap

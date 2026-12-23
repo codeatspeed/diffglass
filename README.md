@@ -32,6 +32,7 @@ Links open whatever your [`gh`](https://cli.github.com) can read, or anything pu
 | `V` | mark the file as viewed, close it and go on to the next |
 | `C` `Shift+C` | close or open the file, or all files |
 | `E` | show the whole file, or only its changes again |
+| `D` | show a Markdown, CSV or TSV file as it reads, or its source again |
 | `Cmd+F` or `/` | search the diff; `Enter` and `Shift+Enter` step through it |
 | `Cmd+K` | jump to a file by name |
 | `F` | filter the file tree by words of the path, or by added, modified and deleted |
@@ -57,6 +58,9 @@ minified code and other generated files start closed; a search opens them when i
 
 Click "84 unmodified lines" between two changes to open some of them, or `Shift`-click to open them all. They come from
 the same places as images do (below), and only when they fit the diff. Search looks through the diff itself, not through opened lines.
+
+Markdown, CSV and TSV files have a "Preview" in their heading: the same changed lines with their headings, lists, emphasis,
+links and lined-up tables instead of the marks. Notes and search work there too, and notes quote the source.
 
 Click a note to change or delete it. The prompt names the file and lines of every note and quotes the code.
 

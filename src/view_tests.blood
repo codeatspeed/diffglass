@@ -42,3 +42,7 @@ test "a heading that is too wide ends in an ellipsis" {
     assert fitted("a中中中", 32.0, 8.0) == "a…"
     assert fitted("abc", 0.0, 8.0) == "abc" && fitted("abc", 80.0, 0.0) == "abc"
 }
+
+test "blanks at the ends of a changed word are not tinted in a preview" {
+    assert inked("ab  cd  ", 2, 8) == (4, 6) && inked("ab  ", 2, 4) == (4, 4) && inked("abc", 0, 3) == (0, 3)
+}

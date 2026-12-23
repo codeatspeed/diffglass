@@ -18,7 +18,7 @@ const CODES = {
 const HAS_DOC_KEYS = new Set(['f', 'a'])
 const PALETTE_KEYS = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown'])
 const FIND_KEYS = new Set([...PALETTE_KEYS, 'PageUp', 'PageDown'])
-const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 'e', 't', 'f', 'm', 'y', 'r', 'n', 'p', '/', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 'd', 'e', 't', 'f', 'm', 'y', 'r', 'n', 'p', '/', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')

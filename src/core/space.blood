@@ -30,8 +30,8 @@ pub fn mates(doc: diffglass.parser.DiffDoc) -> Vec<u32> {
 priv fn run(doc: diffglass.parser.DiffDoc, left: u64, mid: u64, end: u64, mut out: Vec<u32>) {
     let a: Vec<u64> = []
     let b: Vec<u64> = []
-    for i in left..mid { a.push(sum(doc.row_text(i))) }
-    for i in mid..end { b.push(sum(doc.row_text(i))) }
+    for i in left..mid { a.push(sum(doc.source_text(i))) }
+    for i in mid..end { b.push(sum(doc.source_text(i))) }
     let any = false
     let (from, a_end, b_end): (u64, u64, u64) = (0, a.len(), b.len())
     while from < a_end && from < b_end && a[from] == b[from] { join(mut out, left + from, mid + from); from += 1; any = true }

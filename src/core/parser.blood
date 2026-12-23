@@ -18,6 +18,8 @@ pub struct DiffRow {
     pub new_no: u32 = 0
     /// 0 when the text is in `DiffDoc.text`, or the number of one of `DiffDoc.texts`, from 1.
     pub src: u16 = 0
+    /// A row of a table, which never wraps.
+    pub flat: bool = false
 }
 
 /// Rows that were not in the diff: `row..row + n` stand under row `after`.
@@ -65,11 +67,21 @@ pub struct DiffDoc {
     pub inserts: Vec<Insert> = []
     /// The unmodified lines of files whose contents are known, ordered by `at`.
     pub gaps: Vec<diffglass.gap.Gap> = []
+    /// Files that show, or have shown, as a preview.
+    pub dressed: Vec<diffglass.rich.Dress> = []
 }
 
 /// The text of row `i`, borrowed from the document.
 pub fn DiffDoc.row_text(d: DiffDoc, i: u64) -> view str {
-    let r = d.rows[i]
+    d.text_of(d.rows[i])
+}
+
+/// The text of row `i` in the file itself, when `row_text` may give a preview of it.
+pub fn DiffDoc.source_text(d: DiffDoc, i: u64) -> view str {
+    if d.dressed.len() == 0 { d.row_text(i) } else { d.text_of(diffglass.rich.source_row(d, i)) }
+}
+
+priv fn DiffDoc.text_of(d: DiffDoc, r: DiffRow) -> view str {
     let text: view str = if r.src == 0 { d.text } else { d.texts[r.src.to_u64() - 1] }
     text[r.start.to_u64()..r.start.to_u64() + r.len.to_u64()]
 }

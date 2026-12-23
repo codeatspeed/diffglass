@@ -111,7 +111,7 @@ priv fn paired(mates: [u32], row: u64) -> bool { row < mates.len() && mates[row]
 priv fn fits(doc: diffglass.parser.DiffDoc, row: u32, cols: u64) -> bool {
     if row == NONE || cols == 0 { return true }
     let r = doc.rows[row.to_u64()]
-    if r.kind == .FileHeader || r.kind == .HunkHeader || r.kind == .Preview { return true }
+    if r.kind == .FileHeader || r.kind == .HunkHeader || r.kind == .Preview || r.flat { return true }
     let len = r.len.to_u64()
     if len * diffglass.cells.TAB <= cols { return true }
     if len > cols { return false }
