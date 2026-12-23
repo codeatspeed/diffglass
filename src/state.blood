@@ -108,6 +108,8 @@ pub enum Msg {
     ToggleFile
     /// Closes every file, or opens them all when none is open.
     ToggleFiles
+    /// Shows the whole active file, or only its changes again.
+    ToggleWhole
     /// Marks the active file as viewed, which closes it, and goes to the next one that is not.
     ToggleViewed
     FindOpen
@@ -163,6 +165,18 @@ pub struct Palette {
 
 /// A note that is being written; `at` is its place in `notes` when it is there already.
 pub struct Draft { pub at: Option<u64> = .None, pub note: diffglass.notes.Note }
+
+/// The contents of a file, asked for to show the lines around its changes.
+@derive(Copy, Eq, Show)
+priv struct Ask {
+    file: u64
+    /// The old version is as good, and is asked for when the new one is not to be had.
+    old: bool = false
+    load: diffglass.pictures.Load = .Wanted
+    /// The hunk header that was pressed; 0 opens every gap.
+    row: u64 = 0
+    all: bool = false
+}
 
 pub struct Filter {
     pub open: bool = false
@@ -258,6 +272,9 @@ pub struct State {
     pub notes_copied: bool = false
     /// Text the host should put on the clipboard.
     pub clip: str = ""
+    /// The host can read files the diff is about, so unmodified lines can be opened.
+    pub openable: bool = false
+    priv asks: Vec<Ask> = []
     /// The host can read the diff again, and should.
     pub reloadable: bool = false
     pub reload_wanted: bool = false
@@ -384,6 +401,7 @@ pub fn State.load(mut s: State, move text: str) {
     s.body = s.doc.rows.len()
     s.body_texts = s.doc.texts.len()
     s.notes = []
+    s.asks = []
     s.draft = .None
     s.notes_copied = false
     s.closed = []
@@ -396,15 +414,14 @@ pub fn State.load(mut s: State, move text: str) {
         s.file_icons.push(diffglass.icons.of(s.doc.files[f].path))
     }
     let max_no: u32 = 0
+    s.no_digits = 4
     let max_line: u32 = 0
     for r in s.doc.rows {
         max_no = std.num.max(max_no, std.num.max(r.old_no, r.new_no))
         max_line = std.num.max(max_line, r.len)
     }
     s.max_line = max_line.to_u64()
-    s.no_digits = 4
-    let rest = max_no / 10_000
-    while rest > 0 { s.no_digits += 1; rest = rest / 10 }
+    fit_number(mut s, max_no)
     s.mates = if s.no_space { diffglass.space.mates(s.doc) } else { [] }
     s.lines = diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.mates)
     s.cols = s.layout().cols
@@ -679,6 +696,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             for i in 0..s.closed.len() { s.closed[i] = close }
             lay_out(mut s)
         }
+        .ToggleWhole => { if s.has_doc() { toggle_whole(mut s, s.active) } }
         .ToggleViewed => {
             if s.has_doc() {
                 let f = s.active
@@ -739,7 +757,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FindPrev => find_step(mut s, false)
         .NextChange => step_change(mut s, true)
         .PrevChange => step_change(mut s, false)
-        .SelectDown { side, col, y, end, clicks, extend } => { if note_at(s, side, y) is .Some(at) { open_note(mut s, at, mut cmds) } else if extend || !press_header(mut s, side, y, end) { select_down(mut s, side, col, y, clicks, extend) } }
+        .SelectDown { side, col, y, end, clicks, extend } => { if note_at(s, side, y) is .Some(at) { open_note(mut s, at, mut cmds) } else if press_gap(mut s, side, y, extend) { () } else if extend || !press_header(mut s, side, y, end) { select_down(mut s, side, col, y, clicks, extend) } }
         .SelectMove { col, y } => { if s.selecting { select_to(mut s, col, y) } }
         .SelectUp => { s.selecting = false; s.pull = 0.0 }
         .SelectNone => s.clear_selection()
@@ -839,6 +857,7 @@ priv fn base_row(s: State, row: u64) -> u64 {
     let at = row
     while at >= s.doc.base {
         let up: u64 = 0
+        for g in s.doc.gaps { if at >= g.row.to_u64() - 1 && at < (g.row + g.n).to_u64() { up = g.at.to_u64() - (if g.tail() { 1u64 } else { 0u64 }) } }
         for x in s.doc.inserts { if at >= x.row.to_u64() && at < (x.row + x.n).to_u64() { up = x.after.to_u64() } }
         at = up
     }
@@ -859,6 +878,8 @@ priv fn top_row(s: State) -> u64 {
 priv fn row_line(s: State, wanted: u64) -> u64 {
     let row = wanted
     let f = s.doc.rows[row].file_idx.to_u64()
+    // A header with nothing left to open is gone; the hunk's first line stands for it.
+    if s.doc.rows[row].kind == .HunkHeader && diffglass.gap.at_head(s.doc, row) is .Some(at) && s.doc.gaps[at].left() == 0 && !s.doc.gaps[at].tail() { row += 1 }
     let line = file_line(s, f)
     if s.closed[f] { return line }
     // In one column, a row that only lost its blanks shows as its mate.
@@ -1171,7 +1192,7 @@ pub fn State.selected_text(s: State) -> str {
     let (a, b) = x.span()
     for line in a.line..std.num.min(b.line + 1, s.line_count()) {
         let row = s.pane_row(x.side, line)
-        if row == diffglass.split.NONE || s.doc.rows[row.to_u64()].kind == .Preview || s.doc.rows[row.to_u64()].kind == .Note { continue }
+        if row == diffglass.split.NONE || s.doc.rows[row.to_u64()].kind == .Preview || s.doc.rows[row.to_u64()].kind == .Note || s.doc.rows[row.to_u64()].kind == .HunkHeader { continue }
         if s.selected(x.side, line) is .Some(part) {
             let (from, to, more) = part
             out.push_str(s.side_text(x.side, line)[from..to])
@@ -1294,9 +1315,17 @@ priv fn keep_note(mut s: State, at: Option<u64>, move note: Option<diffglass.not
 /// Gives every note its row in the document and lays the lines out again.
 priv fn stand_notes(mut s: State) {
     let at = pin(s)
+    drop_note_rows(mut s)
+    add_note_rows(mut s, at)
+}
+
+priv fn drop_note_rows(mut s: State) {
     s.doc.rows.truncate(s.body)
     s.doc.texts.truncate(s.body_texts)
     s.doc.inserts.clear()
+}
+
+priv fn add_note_rows(mut s: State, at: (u64, f64)) {
     for n in s.notes {
         s.doc.texts.push(n.text.clone())
         let row = s.doc.rows.len().to_u32()
@@ -1319,6 +1348,140 @@ pub fn State.draft_y(s: State) -> f32 {
     let .Some(d) = s.draft else { return 0.0 }
     let line = row_line(s, d.note.anchor(s.doc).to_u64())
     std.num.clamp(((line + 1).to_f64() * ROW_H - s.scroll_y()).to_f32(), 0.0, std.num.max(s.view_h() - 110.0, 0.0))
+}
+
+// ── Unmodified lines ──────────────────────────────────────────────────────────────────────────
+
+/// How many lines the header at `row` stands for, and whether they are on their way (`Loading`) or
+/// not to be had (`Failed`).
+pub fn State.hidden_at(s: State, row: u64) -> (u32, diffglass.pictures.Load) {
+    if diffglass.gap.at_head(s.doc, row) is .Some(at) { return (s.doc.gaps[at].left(), .Ready) }
+    let load: diffglass.pictures.Load = .Unasked
+    for a in s.asks { if a.file == s.doc.rows[row].file_idx.to_u64() { load = a.load } }
+    (diffglass.gap.before(s.doc, row).n, load)
+}
+
+priv fn has_gaps(s: State, f: u64) -> bool {
+    for g in s.doc.gaps { if g.file.to_u64() == f { return true } }
+    false
+}
+
+/// A press on the header of a gap opens some of it, or all of it with `all`.
+priv fn press_gap(mut s: State, side: Side, y: f32, all: bool) -> bool {
+    let line = (std.num.max(y.to_f64() + s.scroll_y(), 0.0) / ROW_H).to_u64()
+    if !s.openable || line >= s.line_count() { return false }
+    let row = s.line_row(line)
+    if s.doc.rows[row].kind != .HunkHeader { return false }
+    let (n, _) = s.hidden_at(row)
+    if n == 0 { return false }
+    show_more(mut s, s.doc.rows[row].file_idx.to_u64(), row, all)
+    true
+}
+
+/// Opens the gap at header `row` of file `f`, or with 0 all of them, once the contents are here.
+priv fn show_more(mut s: State, f: u64, row: u64, all: bool) {
+    if has_gaps(s, f) { widen(mut s, f, row, all); return }
+    let rest: Vec<Ask> = []
+    for a in s.asks {
+        if a.file != f { rest.push(a); continue }
+        if a.load == .Loading || a.load == .Wanted { return }
+    }
+    s.asks = move rest
+    s.asks.push(Ask { file: f, row, all })
+}
+
+priv fn widen(mut s: State, f: u64, row: u64, all: bool) {
+    let at = pin(s)
+    for i in 0..s.doc.gaps.len() {
+        let g = s.doc.gaps[i]
+        if g.file.to_u64() != f || (row != 0 && g.head.to_u64() != row) { continue }
+        let above = if g.at > 0 { s.doc.rows[g.at.to_u64() - 1].kind } else { diffglass.parser.RowKind.FileHeader }
+        g.open(above == .FileHeader || above == .Preview, all)
+        s.doc.gaps[i] = g
+    }
+    lay_out_at(mut s, at)
+}
+
+priv fn toggle_whole(mut s: State, f: u64) {
+    if !s.openable { return }
+    if s.closed[f] { set_closed(mut s, f, false) }
+    let whole = has_gaps(s, f)
+    for g in s.doc.gaps { if g.file.to_u64() == f && g.left() > 0 { whole = false } }
+    if !whole { show_more(mut s, f, 0, true); return }
+    let (row, into) = pin(s)
+    for i in 0..s.doc.gaps.len() {
+        let g = s.doc.gaps[i]
+        // Lines with a note on them stay.
+        if g.file.to_u64() != f || noted(s, g) { continue }
+        g.top = 0
+        g.bottom = 0
+        s.doc.gaps[i] = g
+        if row >= g.row.to_u64() && row < (g.row + g.n).to_u64() { row = base_row(s, row) }
+    }
+    lay_out_at(mut s, (row, into))
+}
+
+priv fn noted(s: State, g: diffglass.gap.Gap) -> bool {
+    for n in s.notes { for r in n.rows { if r >= g.row && r < g.row + g.n { return true } } }
+    false
+}
+
+/// The next file whose contents a host should read: its number, and whether the old version is
+/// wanted. `take_contents` gets the answer.
+pub fn State.take_ask(mut s: State) -> Option<(u64, bool)> {
+    for i in 0..s.asks.len() {
+        if s.asks[i].load != .Wanted { continue }
+        s.asks[i].load = .Loading
+        return .Some((s.asks[i].file, s.asks[i].old))
+    }
+    .None
+}
+
+pub fn State.asks_waiting(s: State) -> bool {
+    for a in s.asks { if a.load == .Wanted { return true } }
+    false
+}
+
+/// Whether contents are on their way.
+pub fn State.asks_pending(s: State) -> bool {
+    for a in s.asks { if a.load == .Wanted || a.load == .Loading { return true } }
+    false
+}
+
+/// The contents of file `f`, or `.None` when they could not be read. An answer nobody waits for, from
+/// before a reload, is dropped.
+pub fn State.take_contents(mut s: State, f: u64, old: bool, move text: Option<str>) {
+    let found: Option<u64> = .None
+    for i in 0..s.asks.len() { if s.asks[i].file == f && s.asks[i].old == old && s.asks[i].load == .Loading { found = .Some(i) } }
+    let .Some(i) = found else { return }
+    let ask = s.asks[i]
+    let at = pin(s)
+    drop_note_rows(mut s)
+    let good = if move text is .Some(t) { diffglass.gap.fill(mut s.doc, f, move t, old) } else { false }
+    if good {
+        for r in s.doc.rows[s.body..s.doc.rows.len()] {
+            s.max_line = std.num.max(s.max_line, r.len.to_u64())
+            fit_number(mut s, std.num.max(r.old_no, r.new_no))
+        }
+        s.body = s.doc.rows.len()
+        s.body_texts = s.doc.texts.len()
+        s.asks[i].load = .Ready
+    } else if old { s.asks[i].load = .Failed } else {
+        // The unmodified lines are the same in the old version.
+        s.asks[i].old = true
+        s.asks[i].load = .Wanted
+    }
+    add_note_rows(mut s, at)
+    if good { widen(mut s, f, ask.row, ask.all) }
+    s.refresh()
+}
+
+/// Makes room for a line number.
+priv fn fit_number(mut s: State, no: u32) {
+    let digits: u64 = 1
+    let rest = no / 10
+    while rest > 0 { digits += 1; rest = rest / 10 }
+    s.no_digits = std.num.max(s.no_digits, digits)
 }
 
 // ── What is kept between runs ─────────────────────────────────────────────────────────────────

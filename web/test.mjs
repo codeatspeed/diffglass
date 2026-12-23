@@ -412,3 +412,38 @@ test('files of a commit come from it and from its parent', async () => {
   await files('p.png', true)
   assert.deepEqual(asked.filter(u => u.includes('raw')), ['https://raw.githubusercontent.com/a/b/0123abcd/p.png', 'https://raw.githubusercontent.com/a/b/feed/p.png'])
 })
+
+test('a press on the hunk header asks for the file and opens its lines', () => {
+  const p = open()
+  const send = (call, text, ...args) => {
+    const bytes = Buffer.from(text), at = w.blood_alloc(Math.max(bytes.length, 1), 16)
+    new Uint8Array(w.memory.buffer, at, bytes.length).set(bytes)
+    w[call](p.h, ...args, at, bytes.length)
+    w.blood_free(at, Math.max(bytes.length, 1))
+  }
+  w.diffglass_fetchable(p.h, 1)
+  p.load('diff --git a/was.txt b/now.txt\nrename from was.txt\nrename to now.txt\n--- a/was.txt\n+++ b/now.txt\n@@ -4 +4 @@ in here\n-d\n+D\n')
+  assert.match(p.step().text, /3 unmodified lines {3}in here/)
+  assert.equal(w.diffglass_ask(p.h), 0)
+  // The second row of the diff, below the bar.
+  p.step(EV.down, 500 * 16, 74 * 16)
+  p.step(EV.up, 500 * 16, 74 * 16)
+  assert.ok(w.diffglass_status(p.h) & 1024)
+  const path = () => {
+    const n = w.diffglass_blob_len(p.h), at = w.blood_alloc(n, 16)
+    w.diffglass_blob(p.h, at, n)
+    const text = Buffer.from(w.memory.buffer, at, n).toString()
+    w.blood_free(at, n)
+    return text
+  }
+  assert.equal(w.diffglass_ask(p.h), 1)
+  assert.equal(path(), 'now.txt')
+  assert.match(p.step().text, /loading/)
+  send('diffglass_answer', '', 1, 0)
+  assert.equal(w.diffglass_ask(p.h), 2)
+  assert.equal(path(), 'was.txt')
+  send('diffglass_answer', 'alpha\nbravo\ncharlie\nd\nlast\n', 2, 1)
+  const { text } = p.step()
+  for (const s of ['alpha', 'bravo', 'charlie', '1 unmodified line']) assert.ok(text.includes(s), s)
+  assert.ok(!text.includes('3 unmodified'))
+})

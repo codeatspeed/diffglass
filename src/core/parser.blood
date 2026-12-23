@@ -63,6 +63,8 @@ pub struct DiffDoc {
     pub texts: Vec<str> = []
     /// Ordered by `after`.
     pub inserts: Vec<Insert> = []
+    /// The unmodified lines of files whose contents are known, ordered by `at`.
+    pub gaps: Vec<diffglass.gap.Gap> = []
 }
 
 /// The text of row `i`, borrowed from the document.
@@ -75,8 +77,15 @@ pub fn DiffDoc.row_text(d: DiffDoc, i: u64) -> view str {
 /// Offsets are `u32`, so a larger input is refused by the hosts before it gets here.
 pub const MAX_INPUT: u64 = 4294967295u64
 
+/// Where a hunk starts in both files, and its lines left to read.
 @derive(Copy)
-priv struct Hunk { old_no: u32, new_no: u32, old_left: u32, new_left: u32 }
+pub struct Hunk { pub old_no: u32, pub new_no: u32, pub old_left: u32, pub new_left: u32 }
+
+/// The numbers in the hunk header at `row`.
+pub fn hunk_at(doc: DiffDoc, row: u64) -> Option<Hunk> {
+    let text: view str = doc.row_text(row)
+    if text.len() < 4 { .None } else { parse_hunk(text, 4, text.len()) }
+}
 
 /// Parses `input`, which the document then owns. Never fails: text that is not part of a diff
 /// (commit messages, `index` lines, mail headers) is skipped, and a truncated hunk keeps the
@@ -326,7 +335,7 @@ priv fn git_line_path(b: [u8], from: u64, end: u64) -> str {
 }
 
 /// Unquotes a path, drops a GNU timestamp (after a tab) and strips `prefix`.
-priv fn clean_path(b: [u8], from: u64, end: u64, prefix: str) -> str {
+pub fn clean_path(b: [u8], from: u64, end: u64, prefix: str) -> str {
     let out = std.bytes.Bytes.new()
     if from < end && b[from] == '"' {
         unquote(b, from + 1, end, mut out)

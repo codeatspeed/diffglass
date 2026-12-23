@@ -44,7 +44,17 @@ pub fn lay_out(doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates
     let n = doc.base
     out.lines.reserve(n)
     let i: u64 = 0
+    let gap: u64 = 0
     while i < n {
+        while gap < doc.gaps.len() && doc.gaps[gap].at.to_u64() <= i {
+            let g = doc.gaps[gap]
+            gap += 1
+            // The gaps of a closed file were passed over.
+            if is_closed(closed, g.file) { continue }
+            open(mut out, doc, g, how)
+            if !g.tail() { i += 1 }
+        }
+        if i >= n { break }
         let r = doc.rows[i]
         if (how.split || mates.len() > 0) && (r.kind == .Removed || r.kind == .Added) {
             let left = i
@@ -73,7 +83,7 @@ pub fn lay_out(doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates
             continue
         }
         if r.kind == .FileHeader { out.file_starts.push(out.lines.len().to_u32()) }
-        let shut = r.kind == .FileHeader && r.file_idx.to_u64() < closed.len() && closed[r.file_idx.to_u64()]
+        let shut = r.kind == .FileHeader && is_closed(closed, r.file_idx)
         if shut { out.lines.push(Line { left: i.to_u32(), right: i.to_u32() }) } else { push(mut out, doc, i.to_u32(), i.to_u32(), how) }
         i += 1
         if r.kind == .FileHeader {
@@ -81,7 +91,18 @@ pub fn lay_out(doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates
             if shut { i = (doc.files[f].start_row + doc.files[f].row_count).to_u64() }
         }
     }
+    for g in doc.gaps[gap..doc.gaps.len()] { if g.at.to_u64() == n && !is_closed(closed, g.file) { open(mut out, doc, g, how) } }
     out
+}
+
+priv fn is_closed(closed: [bool], f: u32) -> bool { f.to_u64() < closed.len() && closed[f.to_u64()] }
+
+/// Lays out what shows of a gap: lines from its top, the header while lines are hidden, and lines
+/// from its bottom.
+priv fn open(mut out: Lines, doc: diffglass.parser.DiffDoc, g: diffglass.gap.Gap, how: Layout) {
+    for at in g.row..g.row + g.top { push(mut out, doc, at, at, how) }
+    if g.left() > 0 { out.lines.push(Line { left: g.head, right: g.head }) }
+    for at in g.row + g.n - g.bottom..g.row + g.n { push(mut out, doc, at, at, how) }
 }
 
 priv fn paired(mates: [u32], row: u64) -> bool { row < mates.len() && mates[row] < diffglass.space.NEAR }

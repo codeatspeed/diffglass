@@ -30,6 +30,35 @@ pub struct Done {
     pub pixels: Vec<u8> = []
 }
 
+/// A whole file as text: number `file` of the diff, in its old or new version.
+pub struct Ask { pub file: u64, pub old: bool, pub path: str, pub id: str }
+
+pub fn ask(doc: diffglass.parser.DiffDoc, f: u64, old: bool) -> Ask {
+    let n = diffglass.gap.names(doc, f)
+    Ask { file: f, old, path: if old { move n.old_path } else { doc.files[f].path.clone() }, id: if old { move n.old_id } else { move n.new_id } }
+}
+
+pub struct Answer { pub file: u64, pub old: bool, pub text: Option<str> }
+
+/// The text of a file. Whoever asked compares it with the diff.
+pub fn read(a: Ask, from: Source, base: std.sync.Mutex<str>) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+    let j = Job { at: 0, old: a.old, path: a.path.clone(), id: a.id.clone(), patch: "" }
+    if from is .Nowhere {
+        let here = work_tree()
+        if !(here is .Nowhere) { return read(a, here, base) }
+    }
+    try { return .Some(std.text.from_utf8_lossy(stored(j, from, base)?)) } catch { Unreadable {} => () }
+    // A patch without ids, or files compared outside a repository.
+    let file = match from { .Repo { root } => "$root/${a.path}", _ => a.path.clone() }
+    if from is .PullRequest { .. } || a.old || (a.id != "" && !hashes_to(file, a.id)) { return .None }
+    try { .Some(std.text.from_utf8_lossy(std.sys.Fs.read(file)?)) } catch { _ => .None }
+}
+
+priv fn hashes_to(file: str, id: str) -> bool needs { std.sys.Process } {
+    let hashed = diffglass.pr.run_command(["git", "hash-object", "--", file.clone()])
+    hashed.ok && id.len() >= 4 && std.bytes.starts_with(hashed.out, id)
+}
+
 pub struct Pixels { pub w: u32, pub h: u32, pub rough: bool, pub raster: image.Image }
 
 pub struct Unreadable {}

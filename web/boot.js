@@ -8,7 +8,7 @@ import { openStore } from './store.js'
 import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
-const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128, TO_COPY = 256, RELOAD = 512
+const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128, TO_COPY = 256, RELOAD = 512, ASKING = 1024
 // The key codes AppKit sends, which `pkg/ui` uses on every host.
 const CODES = {
   Enter: 13, Escape: 27, ' ': 32,
@@ -17,7 +17,7 @@ const CODES = {
 const HAS_DOC_KEYS = new Set(['f', 'a'])
 const PALETTE_KEYS = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown'])
 const FIND_KEYS = new Set([...PALETTE_KEYS, 'PageUp', 'PageDown'])
-const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 't', 'f', 'm', 'y', 'r', 'n', 'p', '/', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 'e', 't', 'f', 'm', 'y', 'r', 'n', 'p', '/', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')
@@ -54,6 +54,9 @@ WebAssembly.instantiate = async (bytes, imports) => {
       if (status & RELOAD) {
         wasm.diffglass_reloadable(handle, 1)
         again?.()
+      }
+      if (status & ASKING) {
+        for (let asked; (asked = wasm.diffglass_ask(handle));) answer(asked, take(wasm.diffglass_blob_len(handle)))
       }
       if (status & TO_COPY) {
         navigator.clipboard?.writeText(take(wasm.diffglass_clip(handle))).catch(() => fail(Error('The browser did not allow copying.')))
@@ -107,6 +110,19 @@ function take(n) {
   return text
 }
 
+// Fetches a whole file, for the lines the diff leaves out.
+async function answer(asked, path) {
+  const from = reach
+  const bytes = await Promise.resolve(from?.(path, asked % 2 === 0)).catch(() => null)
+  if (from !== reach) return
+  const n = bytes?.length ?? 0, size = Math.max(n, 1), at = wasm.blood_alloc(size, 16) >>> 0
+  if (!at) return
+  if (n) new Uint8Array(wasm.memory.buffer, at, n).set(bytes)
+  wasm.diffglass_answer(handle, asked, bytes ? 1 : 0, at, n)
+  wasm.blood_free(at, size)
+  repaint()
+}
+
 const clamp = v => Math.max(-0x7fffffff, Math.min(0x7fffffff, Math.round(v)))
 function input(kind, mods = 0, a = 0, b = 0) {
   wasm.diffglass_input(handle, BigInt(Math.round(performance.now() * 1e6)), kind, mods, clamp(a), clamp(b))
@@ -122,6 +138,7 @@ function repaint() {
 // `files` fetches what the diff leaves out, when there is somewhere to fetch it from.
 function parse(files = null) {
   wasm.diffglass_fetchable(handle, files ? 1 : 0)
+  reach = files
   pictures.reset(files)
   send('diffglass_known', store.names())
   const t0 = performance.now()
@@ -134,7 +151,7 @@ function parse(files = null) {
 }
 
 // Whatever was asked for last wins; a slow download must not replace a newer file.
-let request = 0, again = null
+let request = 0, again = null, reach = null
 function loadStress() {
   request++
   errorBox.hidden = true

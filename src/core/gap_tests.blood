@@ -1,0 +1,94 @@
+namespace diffglass.gap
+
+priv const HEAD: str = "diff --git a/old.txt b/x.txt\nsimilarity index 90%\nrename from old.txt\nrename to x.txt\nindex 1234abc..5678def 100644\n--- a/old.txt\n+++ b/x.txt\n"
+// Ten lines; the fifth changed and one was added after the eighth.
+priv const DIFF: str = "@@ -4,3 +4,3 @@ fn a()\n 4\n-five\n+5\n 6\n@@ -8,0 +9 @@ fn b()\n+new\n"
+priv const NEW: str = "1\n2\n3\n4\n5\n6\n7\n8\nnew\n9\n10\n"
+priv const OLD: str = "1\n2\n3\n4\nfive\n6\n7\n8\n9\n10\n"
+
+priv fn doc() -> diffglass.parser.DiffDoc { diffglass.parser.parse_diff("$HEAD$DIFF") }
+
+test "a hunk header knows how many lines it hides" {
+    let d = doc()
+    assert before(d, 1) == Hidden { n: 3, old: 1, new: 1 }
+    // A side without lines names the line before it.
+    assert before(d, 6) == Hidden { n: 2, old: 7, new: 7 }
+    let whole = diffglass.parser.parse_diff("--- /dev/null\n+++ b/x\n@@ -0,0 +1,2 @@\n+a\n+b\n")
+    assert before(whole, 1).n == 0
+    let bad = diffglass.parser.parse_diff("--- a/x\n+++ b/x\n@@ -5 +9 @@\n-a\n+b\n@@ -2 +2 @@\n-a\n+b\n")
+    assert before(bad, 1).n == 0 && before(bad, 4).n == 0
+}
+
+test "git's extended header gives the ids and the old name" {
+    let n = names(doc(), 0)
+    assert n.old_path == "old.txt" && n.old_id == "1234abc" && n.new_id == "5678def"
+    let plain = names(diffglass.parser.parse_diff("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"), 0)
+    assert plain.old_path == "x" && plain.new_id == ""
+}
+
+test "either version fills the gaps, and the one after the last hunk" {
+    for old in [false, true] {
+        let d = doc()
+        let base = d.rows.len()
+        assert fill(mut d, 0, if old { OLD.clone() } else { NEW.clone() }, old)
+        assert d.gaps.len() == 3 && d.base == base
+        let g = d.gaps[1]
+        assert g.at == 6 && g.head == 6 && g.n == 2 && !g.tail()
+        assert d.row_text(g.row.to_u64()) == "7" && d.row_text(g.row.to_u64() + 1) == "8"
+        let t = d.gaps[2]
+        assert t.at.to_u64() == base && t.n == 2 && t.tail()
+        let r = d.rows[t.row.to_u64()]
+        assert d.row_text(t.row.to_u64()) == "9" && r.old_no == 9 && r.new_no == 10
+    }
+}
+
+test "contents the diff was not made from are refused" {
+    let d = doc()
+    let rows = d.rows.len()
+    assert !fill(mut d, 0, OLD.clone(), false)
+    assert !fill(mut d, 0, "1\n2\n", false)
+    assert !fill(mut d, 0, "", false)
+    assert d.rows.len() == rows && d.gaps.len() == 0 && d.texts.len() == 0
+}
+
+test "lines that end in CR LF match" {
+    let d = diffglass.parser.parse_diff("--- a/x\r\n+++ b/x\r\n@@ -2 +2 @@\r\n-b\r\n+B\r\n")
+    assert fill(mut d, 0, "a\r\nB\r\nc", false)
+    assert d.gaps.len() == 2 && d.row_text(d.gaps[0].row.to_u64()) == "a" && d.row_text(d.gaps[1].row.to_u64()) == "c"
+}
+
+test "a gap opens from both ends and then all of it" {
+    let g = Gap { file: 0, at: 5, head: 5, row: 100, n: 100 }
+    g.open(false, false)
+    assert g.top == STEP && g.bottom == STEP && g.left() == 60
+    g.open(false, false)
+    assert g.left() == 20
+    g.open(false, false)
+    assert g.left() == 0
+    let first = Gap { file: 0, at: 5, head: 5, row: 100, n: 100 }
+    first.open(true, false)
+    assert first.top == 0 && first.bottom == 2 * STEP
+    let tail = Gap { file: 0, at: 5, head: 99, row: 100, n: 100 }
+    tail.open(false, false)
+    assert tail.top == 2 * STEP && tail.bottom == 0
+    tail.open(false, true)
+    assert tail.left() == 0
+}
+
+test "open lines stand around their header, in both layouts" {
+    for split in [false, true] {
+        let d = doc()
+        assert fill(mut d, 0, NEW.clone(), false)
+        let how = diffglass.split.Layout { split }
+        let shut = diffglass.split.lay_out(d, how, [], []).lines.len()
+        d.gaps[1].top = 1
+        d.gaps[2].top = 2
+        let l = diffglass.split.lay_out(d, how, [], [])
+        // One line more in the second gap; two in the tail, whose header is gone.
+        assert l.lines.len() == shut + 2
+        let n = l.lines.len()
+        assert d.row_text(l.lines[n - 1].row()) == "10" && d.row_text(l.lines[n - 2].row()) == "9" && d.row_text(l.lines[n - 3].row()) == "new"
+        assert l.lines[n - 4].row() == 6 && d.row_text(l.lines[n - 5].row()) == "7"
+        assert diffglass.split.lay_out(d, how, [true], []).lines.len() == 1
+    }
+}

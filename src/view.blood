@@ -141,6 +141,7 @@ priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.key(.Char { ch: 'f' }, none, .FilterOpen)
     v.key(.Char { ch: 'v' }, none, .ToggleViewed)
     v.key(.Char { ch: 'c' }, none, .ToggleFile)
+    v.key(.Char { ch: 'e' }, none, .ToggleWhole)
     v.key(.Char { ch: 'C' }, ui.Mods { shift: true }, .ToggleFiles)
     v.key(.Char { ch: 'c' }, ui.Mods { shift: true }, .ToggleFiles)
     v.key(.Down, none, .Lines { n: 3 })
@@ -640,7 +641,7 @@ priv fn pane(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, key:
                     continue
                 }
                 code_row(s, mut v, i, at.to_u64(), side, y, code_w, g)
-                if s.selected(side, i) is .Some(part) {
+                if s.doc.rows[at.to_u64()].kind != .HunkHeader && s.selected(side, i) is .Some(part) {
                     let (from, to, more) = part
                     let line = s.side_text(side, i)
                     let run = diffglass.cells.Cells {}
@@ -727,7 +728,7 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
             let (begin, _) = s.part(side, at_line)
             code_line(k, mut v, s.side_text(side, at_line), begin, [], y, 6.0 - s.scroll_x, g.cell, w, g.font)
         }
-        .HunkHeader => { if side != .New { text(mut v, fitted(s.doc.row_text(i), w - 12.0, g.cell), 6.0, y, w, ROW, k.hunk, mono(12.0)) } }
+        .HunkHeader => { if side != .New { text(mut v, fitted(hunk_label(s, i), w - 12.0, g.cell), 6.0, y, w, ROW, k.hunk, mono(12.0)) } }
         _ => {
             let line = s.side_text(side, at_line)
             let (begin, _) = s.part(side, at_line)
@@ -748,6 +749,19 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
             code_line(k, mut v, line, begin, s.cache.spans(i), y, x0, g.cell, w, g.font)
         }
     }
+}
+
+/// `84 unmodified lines  fn name`, or the header as git wrote it when it hides nothing.
+pub fn hunk_label(s: diffglass.state.State, row: u64) -> str {
+    let raw: view str = s.doc.row_text(row)
+    let (n, load) = s.hidden_at(row)
+    if n == 0 { return raw.to_owned() }
+    // What git says the hunk is in.
+    let at: u64 = 2
+    while at + 1 < raw.len() && !std.bytes.starts_with(raw[at..raw.len()], "@@") { at += 1 }
+    let inside = if at + 2 < raw.len() { "  ${raw[at + 2..raw.len()]}" } else { "" }
+    let state = match load { .Wanted | .Loading => ", loading…", .Failed => ", not available", _ => "" }
+    "${if s.openable && load != .Failed { "▸ " } else { "" }}${count(n.to_u64())} unmodified line${if n == 1 { "" } else { "s" }}$state$inside"
 }
 
 priv fn scrollbar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {

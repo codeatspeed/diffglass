@@ -803,3 +803,84 @@ test "a reload keeps the place, the closed files and the notes" {
     s.reload("")
     assert !s.has_doc() && s.note != ""
 }
+
+priv const GAPPY: str = "--- a/a.txt\n+++ b/a.txt\n@@ -3 +3 @@\n-c\n+C\n@@ -60 +60 @@\n-x\n+X\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-1\n+2\n"
+/// 62 lines; `c` is the third and `X` the sixtieth.
+priv fn gappy_file(c: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 1..63u64 { out.push_str(if i == 3 { "$c\n" } else if i == 60 { "X\n" } else { "line $i\n" }) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+test "a press on the header opens the unmodified lines" {
+    let s = State.new(.Web)
+    s.split = false
+    s.load(GAPPY.clone())
+    let shut = s.line_count()
+    assert s.hidden_at(1).0 == 2 && s.hidden_at(4).0 == 56
+    let press: Msg = .SelectDown { side: .Both, col: 3.0, y: 85.0, end: 300.0, clicks: 1, extend: false }
+    // Without a way to read files the header is only a line.
+    send(mut s, press.clone())
+    assert s.take_ask() is .None
+    s.openable = true
+    send(mut s, press.clone())
+    assert s.take_ask() == .Some((0, false)) && s.take_ask() is .None
+    // No new version: the old one does as well, but this is not it.
+    s.take_contents(0, false, .None)
+    assert s.take_ask() == .Some((0, true))
+    s.take_contents(0, true, .Some(gappy_file("?")))
+    assert s.hidden_at(4).1 == .Failed && s.line_count() == shut
+    send(mut s, press.clone())
+    assert s.take_ask() == .Some((0, false))
+    s.take_contents(0, false, .Some(gappy_file("C")))
+    // Twenty lines at each end, and the header of the two lines after the last hunk.
+    assert s.line_count() == shut + 41 && s.hidden_at(4).0 == 16
+    assert s.side_text(.Both, 4) == "line 4" && s.side_text(.Both, 44) == "line 59"
+    // The rest at once, and its header goes.
+    send(mut s, .SelectDown { side: .Both, col: 3.0, y: 24.0 * 20.0 + 5.0, end: 300.0, clicks: 1, extend: false })
+    assert s.hidden_at(4).0 == 0 && s.line_count() == shut + 41 + 15
+    // Moving on still finds the change after it.
+    send(mut s, .NextChange)
+    send(mut s, .NextChange)
+    assert s.change == Rows { from: 5, to: 7 }
+    // A late answer changes nothing.
+    s.take_contents(0, false, .Some(gappy_file("C")))
+    assert s.doc.gaps.len() == 3
+}
+
+test "the whole file opens and closes, but not over a note" {
+    let s = State.new(.Web)
+    s.split = false
+    s.openable = true
+    s.load(GAPPY.clone())
+    let shut = s.line_count()
+    send(mut s, .ToggleWhole)
+    let _ = s.take_ask()
+    s.take_contents(0, false, .Some(gappy_file("C")))
+    // Every line of the file, its two old ones, both files' headers, and the other file's hunk.
+    let whole: u64 = 62 + 2 + 2 + 3
+    assert s.line_count() == whole
+    send(mut s, .ToggleWhole)
+    assert s.line_count() == shut + 1
+    send(mut s, .ToggleWhole)
+    assert s.line_count() == whole && s.take_ask() is .None
+    // A note can stand on an open line, which stays open for it.
+    send(mut s, .SelectDown { side: .Both, col: -1.0, y: 25.0, end: 300.0, clicks: 1, extend: false })
+    send(mut s, .NoteOpen)
+    send(mut s, .NoteText { text: "why" })
+    send(mut s, .NoteSave)
+    assert s.notes[0].from == 1 && s.line_count() == whole + 1 && s.side_text(.Both, 2) == "why"
+    assert s.outbox[0].text == "note new 1 1 - why\n"
+    send(mut s, .ToggleWhole)
+    // The note and the gap of two lines above the first hunk, less that gap's header.
+    assert s.line_count() == shut + 1 + 1 + 2 - 1
+    // Scrolled into lines that close, the page stays near them.
+    send(mut s, .ToggleWhole)
+    send(mut s, .Resize { w: 1200.0, h: 200.0 })
+    send(mut s, .Wheel { dx: 0.0, dy: 600.0 })
+    send(mut s, .ToggleWhole)
+    // The header that stands for those lines again.
+    assert s.line_row(s.window().0) == 4
+    s.reload("$GAPPY-")
+    assert s.doc.gaps.len() == 0 && s.notes.len() == 1
+}

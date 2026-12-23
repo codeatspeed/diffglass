@@ -1,0 +1,171 @@
+/// The unmodified lines a diff leaves out: how many there are before a hunk, and their rows once the
+/// file's contents are known. A gap opens from both of its ends, so what is next to a change shows first.
+namespace diffglass.gap
+
+@derive(Copy, Eq, Show)
+pub struct Gap {
+    pub file: u32
+    /// The gap stands before this row of the diff: a hunk's header, or where the next file starts.
+    pub at: u32
+    /// The row that stands for the lines still hidden.
+    pub head: u32
+    /// Its lines are rows `row..row + n`.
+    pub row: u32
+    pub n: u32
+    /// Lines shown above the header and below it.
+    pub top: u32 = 0
+    pub bottom: u32 = 0
+}
+
+/// Lines one click opens at each end.
+pub const STEP: u32 = 20
+/// Fewer than this are not worth another click.
+priv const REST: u32 = 5
+
+pub fn Gap.left(g: Gap) -> u32 { g.n - g.top - g.bottom }
+/// The gap after a file's last hunk.
+pub fn Gap.tail(g: Gap) -> bool { g.head != g.at }
+
+/// Opens more of the gap, or all of it. `first` is a gap above the file's first hunk.
+pub fn Gap.open(mut g: Gap, first: bool, all: bool) {
+    let left = g.left()
+    if all || left <= 2 * STEP + REST { if g.tail() { g.top += left } else { g.bottom += left }; return }
+    if g.tail() { g.top += 2 * STEP } else if first { g.bottom += 2 * STEP } else {
+        g.top += STEP
+        g.bottom += STEP
+    }
+}
+
+/// Unmodified lines: their number, and the first one's in both files.
+@derive(Copy, Eq, Show)
+pub struct Hidden { pub n: u32 = 0, pub old: u32 = 0, pub new: u32 = 0 }
+
+/// What the diff leaves out right before the hunk header at `row`.
+pub fn before(doc: diffglass.parser.DiffDoc, row: u64) -> Hidden {
+    let .Some(h) = diffglass.parser.hunk_at(doc, row) else { return Hidden {} }
+    let (old, new) = starts(h)
+    // A missing-newline marker has no numbers.
+    let up = row - 1
+    while up > 0 && doc.rows[up].kind == .Context && doc.rows[up].new_no == 0 { up -= 1 }
+    let r = doc.rows[up]
+    let n = if r.old_no > 0 { old.saturating_sub(r.old_no + 1) }
+        else if r.new_no > 0 { new.saturating_sub(r.new_no + 1) }
+        // The first hunk. Both files start alike, or the numbers make no sense.
+        else if old == new { old.saturating_sub(1) } else { 0u32 }
+    if n == 0 || n >= old || n >= new { Hidden {} } else { Hidden { n, old: old - n, new: new - n } }
+}
+
+/// The first line of a hunk in both files. A side without lines names the one before it.
+priv fn starts(h: diffglass.parser.Hunk) -> (u32, u32) {
+    (h.old_no + (if h.old_left == 0 { 1u32 } else { 0u32 }), h.new_no + (if h.new_left == 0 { 1u32 } else { 0u32 }))
+}
+
+/// What `git diff` says about a file apart from its changes. Empty when the patch does not say.
+pub struct Names { pub old_path: str, pub old_id: str = "", pub new_id: str = "" }
+
+pub fn names(doc: diffglass.parser.DiffDoc, f: u64) -> Names {
+    let out = Names { old_path: doc.files[f].path.clone() }
+    let b: [u8] = doc.text
+    let at = doc.rows[doc.files[f].start_row.to_u64()].start.to_u64()
+    if !std.bytes.starts_with(b[at..b.len()], "diff ") { return move out }
+    while at < b.len() {
+        let end = std.bytes.find_byte(b, at, b.len(), '\n')
+        let line = b[at..end]
+        if std.bytes.starts_with(line, "@@") || std.bytes.starts_with(line, "--- ") { break }
+        if std.bytes.starts_with(line, "index ") {
+            let dots: u64 = 6
+            while dots + 1 < line.len() && !(line[dots] == '.' && line[dots + 1] == '.') { dots += 1 }
+            if dots + 1 < line.len() {
+                let stop = dots + 2
+                while stop < line.len() && line[stop] != ' ' && line[stop] != '\r' { stop += 1 }
+                out.old_id = std.text.from_utf8_lossy(line[6..dots])
+                out.new_id = std.text.from_utf8_lossy(line[dots + 2..stop])
+            }
+        }
+        if std.bytes.starts_with(line, "rename from ") { out.old_path = diffglass.parser.clean_path(line, 12, line.len(), "") }
+        at = end + 1
+    }
+    out
+}
+
+/// Where every line of `text` starts, and the end as if one more line did.
+priv fn line_starts(text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at: u64 = 0
+    while at < text.len() {
+        out.push(at)
+        at = std.bytes.find_byte(text, at, text.len(), '\n') + 1
+    }
+    out.push(at)
+    out
+}
+
+/// Line `i` (from 0) as a range of `text`, without its line end.
+priv fn line_of(text: str, lines: [u64], i: u64) -> (u64, u64) {
+    let from = lines[i]
+    let to = lines[i + 1] - 1
+    let b: [u8] = text
+    (from, if to > from && b[to - 1] == '\r' { to - 1 } else { to })
+}
+
+/// Adds the hidden lines of file `f` to the document as rows, from the contents of its old or new
+/// version. Refuses contents that are not what the diff was made from. The caller has checked that
+/// the file has no gaps yet.
+pub fn fill(mut doc: diffglass.parser.DiffDoc, f: u64, move text: str, old: bool) -> bool {
+    let file_start = doc.files[f].start_row
+    let end = file_start + doc.files[f].row_count
+    if text.len() >= diffglass.parser.MAX_INPUT || doc.texts.len() >= 65000 { return false }
+    let lines = line_starts(text)
+    let total = lines.len() - 1
+    let (next_old, next_new): (u32, u32) = (1, 1)
+    let found: Vec<(u32, Hidden)> = []
+    for i in file_start.to_u64() + 1..end.to_u64() {
+        let r = doc.rows[i]
+        if r.kind == .HunkHeader {
+            let gap = before(doc, i)
+            if gap.n > 0 {
+                if (if old { gap.old } else { gap.new }).to_u64() + gap.n.to_u64() - 1 > total { return false }
+                found.push((i.to_u32(), gap))
+            }
+            if diffglass.parser.hunk_at(doc, i) is .Some(h) {
+                let (a, b) = starts(h)
+                next_old = a + h.old_left
+                next_new = b + h.new_left
+            }
+            continue
+        }
+        let no = (if old { r.old_no } else { r.new_no }).to_u64()
+        if no == 0 { continue }
+        if no > total { return false }
+        let (from, to) = line_of(text, lines, no - 1)
+        let shown: view str = doc.row_text(i)
+        if text[from..to] != shown { return false }
+    }
+    let next = (if old { next_old } else { next_new }).to_u64()
+    let rest = (total + 1).saturating_sub(next).to_u32()
+    if rest > 0 { found.push((end, Hidden { n: rest, old: next_old, new: next_new })) }
+
+    let src = doc.texts.len().to_u16() + 1
+    let place: u64 = 0
+    while place < doc.gaps.len() && doc.gaps[place].file.to_u64() < f { place += 1 }
+    for (at, gap) in found {
+        // Also keeps the colors of one gap from running into the next.
+        let mark = doc.rows.len().to_u32()
+        doc.rows.push(diffglass.parser.DiffRow { kind: .HunkHeader, file_idx: f.to_u32(), start: 0, len: 0 })
+        for k in 0..gap.n {
+            let (from, to) = line_of(text, lines, (if old { gap.old } else { gap.new }).to_u64() - 1 + k.to_u64())
+            doc.rows.push(diffglass.parser.DiffRow { kind: .Context, file_idx: f.to_u32(), start: from.to_u32(), len: (to - from).to_u32(), old_no: gap.old + k, new_no: gap.new + k, src })
+        }
+        let g = Gap { file: f.to_u32(), at, head: if at == end { mark } else { at }, row: mark + 1, n: gap.n }
+        try { doc.gaps.insert(place, g)? } catch { _ => () }
+        place += 1
+    }
+    doc.texts.push(move text)
+    true
+}
+
+/// The gap whose header is `row`, as an index into `doc.gaps`.
+pub fn at_head(doc: diffglass.parser.DiffDoc, row: u64) -> Option<u64> {
+    for i in 0..doc.gaps.len() { if doc.gaps[i].head.to_u64() == row { return .Some(i) } }
+    .None
+}
