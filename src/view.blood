@@ -1034,7 +1034,7 @@ priv fn wheel(e: ui.InputEvent) -> ui.Reply<diffglass.state.Msg> {
     }
 }
 
-/// The tints of code that was only laid out anew.
+/// The tints of changed lines on which no code is new or gone.
 priv fn faded(k: Skin) -> Skin {
     let pale = k
     pale.wash = k.wash * 0.38

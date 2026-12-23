@@ -455,7 +455,7 @@ pub fn State.part(s: State, side: Side, line: u64) -> (u64, u64) {
 pub fn State.calm(s: State, row: u64) -> bool { row < s.mates.len() && s.mates[row] < diffglass.space.NEAR }
 /// Whether the changed words of `row` were found against the row it stands next to.
 pub fn State.marked(s: State, row: u64) -> bool { if s.syntax { !s.calm(row) } else { row >= s.mates.len() || s.mates[row] == diffglass.space.NONE } }
-/// Whether `row` was only laid out anew: the code on it is the same.
+/// Whether nothing on `row` is new or gone: the other side has all of its code.
 pub fn State.pale(s: State, row: u64) -> bool { s.syntax && !s.calm(row) && s.cache.pale(row) }
 /// The number `row` had in the old file; an unchanged row is known by its new one.
 pub fn State.old_no(s: State, row: u64) -> u32 {

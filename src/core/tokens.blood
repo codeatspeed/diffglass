@@ -1,7 +1,7 @@
 /// Changes as code sees them. The removed and the added lines of one edit are two rows of tokens, and
 /// where a line breaks does not matter: a call spread over five lines differs from the same call on one
-/// by nothing. Marks what one side has and the other has not, and tells lines that were only laid out
-/// anew. Like highlighting, this is done for the rows about to be drawn.
+/// by nothing. A line is pale when the other side has all of it, has marks where it has something of its
+/// own, and has neither when it is another line altogether. Like highlighting, this is done for the rows about to be drawn.
 ///
 /// It works on tokens and not on a syntax tree, because a diff shows fragments that need not parse.
 namespace diffglass.tokens
@@ -29,7 +29,6 @@ pub struct Scratch {
     priv last: u64 = 0
     priv marks: Vec<diffglass.words.Mark> = []
     priv from: Vec<u32> = []
-    priv full: Vec<bool> = []
     priv pale: Vec<bool> = []
 }
 
@@ -157,9 +156,7 @@ priv fn Scratch.worth(s: Scratch, pairs: [u32], i: u64, j: u64) -> u32 {
 priv fn Scratch.answer(mut s: Scratch, doc: diffglass.parser.DiffDoc, pairs: [u32], l: u64, l_end: u64, r: u64, r_end: u64) {
     s.marks.clear()
     s.from.clear()
-    s.full.clear()
     s.pale.clear()
-    let n = l_end - l
     let strict = indents(doc.files[doc.rows[l].file_idx.to_u64()].path)
     for side in 0..2u64 {
         let at: u64 = 0
@@ -168,6 +165,7 @@ priv fn Scratch.answer(mut s: Scratch, doc: diffglass.parser.DiffDoc, pairs: [u3
             let from = s.marks.len()
             s.from.push(from.to_u32())
             let (ink, shared): (u64, u64) = (0, 0)
+            let (letters, known): (u64, u64) = (0, 0)
             let text: [u8] = doc.row_text(row)
             // Where indentation means something, a change of it is one.
             let other = if pairs[row] < diffglass.pair.ALONE { pairs[row].to_u64() } else { row }
@@ -179,25 +177,21 @@ priv fn Scratch.answer(mut s: Scratch, doc: diffglass.parser.DiffDoc, pairs: [u3
                 if t.row.to_u64() != row { break }
                 let size = (t.end - t.start).to_u64()
                 ink += size
-                if (if side == 0 { s.a_to[at] } else { s.b_to[at] }) != NONE { shared += size } else { mark(mut s.marks, from, text, t.start, t.end) }
+                if t.word { letters += size }
+                if (if side == 0 { s.a_to[at] } else { s.b_to[at] }) != NONE {
+                    shared += size
+                    if t.word { known += size }
+                } else { mark(mut s.marks, from, text, t.start, t.end) }
                 at += 1
             }
-            s.full.push(ink == shared)
-            // Lines that share under a third of their ink are different lines, not an edit.
-            if shared * 3 < ink { s.marks.truncate(from) }
-            if moved { s.full[s.full.len() - 1] = false }
+            // What changed beside this line does not matter: bright without marks means all of it.
+            s.pale.push(ink == shared && !moved)
+            // Lines that share under a third of their words are different lines, not an edit. Dots and
+            // brackets are in every line, and count only where there are no words.
+            if (if letters > 0 { known * 3 < letters } else { shared * 3 < ink }) { s.marks.truncate(from) }
         }
     }
     s.from.push(s.marks.len().to_u32())
-    // Next to a line that did change, one without marks still shows where the change is.
-    for side in 0..2u64 {
-        let (first, last) = if side == 0 { (l, l_end) } else { (r, r_end) }
-        for row in first..last {
-            let other = pairs[row].to_u64()
-            let next = if side == 0 && other >= r && other < r_end { other - r + n } else if side == 1 && other >= l && other < l_end { other - l } else { s.pale.len() }
-            s.pale.push(s.full[s.pale.len()] && s.full[next])
-        }
-    }
 }
 
 /// Adds a mark, joined to the one before it when there are only blanks between them.

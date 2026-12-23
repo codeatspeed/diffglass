@@ -37,7 +37,7 @@ test "what is new in a call that was spread over lines is all that is marked" {
 }
 
 test "one changed word is marked where it went" {
-    assert seen("a.rs", "-let width = left + right;\n+// Both sides.\n+let width = left + gap + right;\n") == "let width = left + right;\n// Both sides.\nlet width = left [+ gap] + right;\n"
+    assert seen("a.rs", "-let width = left + right;\n+// Both sides.\n+let width = left + gap + right;\n") == "~let width = left + right;\n// Both sides.\nlet width = left [+ gap] + right;\n"
 }
 
 test "indentation is a change only where it means something" {
@@ -57,6 +57,18 @@ test "an operator changes as a whole" {
 
 test "different lines are not marked" {
     assert seen("a.rs", "-return cache.get(key)\n+for x in 0..10 {\n") == "return cache.get(key)\nfor x in 0..10 {\n"
+}
+
+test "a bright line without marks is new or gone as a whole" {
+    let old = "-  // collect flags\n-  let mut all: Vec<&str> =\n-    crate::FLAGS\n-      .iter()\n-      .collect();\n-\n-  let mut more = Vec::from([\n-    \"byonm\",\n-  ]);\n-  all.append(&mut more);\n"
+    let new = "+  let all: Vec<&str> = crate::FLAGS\n+    .iter()\n+    .chain([\n+      \"byonm\",\n+      \"detect-cjs\",\n+    ])\n+    .collect();\n"
+    let t = seen("a.rs", "$old$new")
+    assert t.contains("  let [mut] all: Vec<&str> =\n")
+    // Nothing in it is new, though its other half lost a word.
+    assert t.contains("~  let all: Vec<&str> = crate::FLAGS\n")
+    // One call in place of another: neither has marks, and dots and brackets do not make them alike.
+    assert t.contains("\n      .collect();\n") && t.contains("\n    .chain([\n")
+    assert t.contains("\n      \"detect-cjs\",\n") && t.contains("~      \"byonm\",\n")
 }
 
 test "a long edit is compared pair by pair" {

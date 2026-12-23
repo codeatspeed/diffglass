@@ -21,7 +21,7 @@ priv struct Block {
     /// Changed words, laid out like `spans`.
     marks: Vec<diffglass.words.Mark> = []
     marks_from: [u32; 33] = [0u32; 33]
-    /// Bit `i` is set when row `i` was only laid out anew.
+    /// Bit `i` is set when the other side has all the code of row `i`.
     pale: u32 = 0
 }
 
@@ -99,7 +99,7 @@ pub fn Cache.marks(c: Cache, row: u64) -> [diffglass.words.Mark] {
     }
 }
 
-/// Whether nothing but the layout of `row` changed: its line breaks and its blanks.
+/// Whether the other side has all the code of `row`, whatever its line breaks and blanks.
 pub fn Cache.pale(c: Cache, row: u64) -> bool {
     match find(c, row / BLOCK) { .Some(slot) => (c.slots[slot].pale >> (row % BLOCK).to_u32()) & 1 == 1, .None => false }
 }

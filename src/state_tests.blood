@@ -689,7 +689,8 @@ test "a changed line stands next to the one it was, until lines are compared by 
     s.load("--- a/x.rs\n+++ b/x.rs\n@@ -1,2 +1,5 @@\n-let width = left + right;\n-draw(width, height);\n+let gap = 4;\n+let width = left + gap + right;\n+draw(\n+    width,\n+    height);\n")
     // Rows 2 and 3 were removed, 4 to 8 added; the first line on screen is the file's heading.
     assert s.syntax && beside(s, 4) == diffglass.split.NONE && beside(s, 5) == 2
-    assert s.pale(3) && s.pale(7) && s.pale(8) && !s.pale(2) && !s.pale(4)
+    // All of row 2 is still there, so only its new half is bright.
+    assert s.pale(2) && s.pale(3) && s.pale(7) && s.pale(8) && !s.pale(4) && !s.pale(5)
     send(mut s, .ToggleSyntax)
     assert !s.pale(3) && beside(s, 4) == 2 && beside(s, 5) == 3
     assert s.outbox[s.outbox.len() - 1].text.contains("syntax=false")

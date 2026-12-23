@@ -40,7 +40,12 @@ On Windows and Linux, use `Ctrl` instead of `Cmd`.
 ## Comparing code
 
 Diffglass looks for changes in the code, not in its line breaks. If a call is split over five lines, it is still the same call.
-Only the new part is marked. Lines that were only reformatted are paler. In Python and YAML, indentation counts as a change.
+
+- A pale line has nothing new in it. The other side has the same code, maybe on another line.
+- A bright line with marks changed only where the marks are.
+- A bright line without marks is new or gone as a whole.
+
+In Python and YAML, indentation counts as a change.
 
 It compares words and symbols, not full syntax trees. Edits of more than 256 lines are compared line by line. Press `X` to compare
 line by line everywhere.
