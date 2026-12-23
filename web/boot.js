@@ -469,14 +469,25 @@ if (local) {
   }, 'the terminal says why')
 }
 
-// The website's playground keeps a few diffs next to the page: `?sample=moved` is `samples/moved.diff`.
+// The website keeps a few diffs next to the page: `?sample=moved` is `samples/moved.diff`. The large one is packed.
 const sample = params.get('sample')
 if (sample && /^[a-z-]+$/.test(sample)) {
+  const packed = sample === 'linux'
   load(`${sample}.diff`, async () => {
-    const r = await fetch(`samples/${sample}.diff`).catch(() => null)
-    if (!r?.ok) throw Error(`There is no sample called ${sample}.`)
-    return r.body
+    const r = await fetch(`samples/${sample}.${packed ? 'gzip' : 'diff'}`).catch(() => null)
+    if (!r?.ok) throw Error(`Cannot load the sample ${sample}.`)
+    return packed ? r.body.pipeThrough(new DecompressionStream('gzip')) : r.body
   }, 'the sample stopped half way')
+}
+if (params.has('stress')) running.then(loadStress)
+
+// For the website's demo: the file and the line at the top, how many there are, and 1 at the start or 2 at the end.
+globalThis.diffglassPlace = () => {
+  const at = wasm?.blood_alloc(20, 16) >>> 0
+  if (!at) return null
+  const found = wasm.diffglass_place(handle, at, 5) && [...new Uint32Array(wasm.memory.buffer, at, 5)]
+  wasm.blood_free(at, 20)
+  return found || null
 }
 
 const asked = params.get('pr')

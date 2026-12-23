@@ -617,3 +617,20 @@ test('comments of a pull request show, and a reply comes out as a parcel', () =>
   assert.match(p.step().text, /no luck/)
   send('diffglass_posted', '')
 })
+
+test('the page can tell where the diff is scrolled to', () => {
+  const p = open(), at = w.blood_alloc(20, 16)
+  const place = () => w.diffglass_place(p.h, at, 5) && [...new Uint32Array(w.memory.buffer, at, 5)]
+  assert.equal(place(), 0)
+  w.diffglass_stage_stress(p.h)
+  w.diffglass_parse(p.h)
+  p.step()
+  const [file, files, line, lines, edge] = place()
+  assert.deepEqual([file, files, line, edge], [1, 200, 1, 1])
+  w.diffglass_wheel(p.h, 700, 400, 0, 1e9, 1)
+  p.step()
+  const end = place()
+  assert.deepEqual([end[0], end[3], end[4]], [200, lines, 2])
+  assert.ok(end[2] > lines - 100)
+  w.blood_free(at, 20)
+})

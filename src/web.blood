@@ -590,6 +590,23 @@ pub fn icons(h: u64, mut out: [f32]) -> u32 {
     } ?? 0
 }
 
+/// Where the diff is scrolled to, for the website's demo: the file and the line at the top, how many
+/// there are, and 1 at the start or 2 at the end.
+@export("diffglass_place")
+pub fn place(h: u64, mut out: [u32]) -> u32 {
+    std.hot.try_with_box<App, u32>(h) { a =>
+        let s = a.s
+        let (first, last) = s.window()
+        if out.len() < 5 || first >= last { return 0u32 }
+        out[0] = s.doc.rows[s.line_row(first)].file_idx + 1
+        out[1] = s.doc.files.len().to_u32()
+        out[2] = first.to_u32() + 1
+        out[3] = s.line_count().to_u32()
+        out[4] = if s.scroll_y() >= s.max_scroll() { 2 } else if s.scroll_y() <= 0.0 { 1 } else { 0 }
+        1
+    } ?? 0
+}
+
 /// Wheel deltas gathered over one display frame, at `x`, `y`. Goes past the layout, which an input
 /// event would run once more; the frame that follows shows the result.
 @export("diffglass_wheel")
