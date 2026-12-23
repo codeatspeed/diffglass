@@ -1,0 +1,40 @@
+diff --git a/src/users.ts b/src/users.ts
+index 883ef72..df5d44d 100644
+--- a/src/users.ts
++++ b/src/users.ts
+@@ -4,16 +4,31 @@ import { log } from './log'
+ type Query = { page: number, team?: string }
+ 
+ export async function loadUsers(query: Query) {
+-  const users = await api.get('/users', { cache: true, retries: 3, query })
++  const users = await api.get(
++    '/users',
++    {
++      cache: true,
++      retries: 5,
++      query,
++    },
++  )
+   log.info('loaded', users.length)
+-  return users.filter(u => u.active).map(u => ({ id: u.id, name: u.name }))
++  return users
++    .filter(u => u.active)
++    .map(u => ({ id: u.id, name: u.name, team: u.team }))
+ }
+ 
+ export async function rename(id: string, name: string) {
+-  if (!name.trim()) throw new Error('A user needs a name')
++  if (!name.trim())
++    throw new Error('A user needs a name')
+   return api.patch(`/users/${id}`, { name: name.trim() })
+ }
+ 
+ export function initials(name: string) {
+-  return name.split(' ').map(part => part[0]).join('').toUpperCase()
++  return name
++    .split(' ')
++    .map(part => part[0])
++    .slice(0, 2)
++    .join('')
++    .toUpperCase()
+ }

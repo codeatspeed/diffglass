@@ -1,0 +1,27 @@
+:root {
+  color-scheme: dark;
+  --bg: #121312; --raised: #1b1d1b; --line: #2d302d;
+  --text: #eeeee8; --soft: #a5a8a0;
+  --add: #6fdc9a; --add-row: #17402a; --add-calm: #15211a;
+  --del: #ff8f88; --del-row: #4e1f20; --del-calm: #241818;
+  --warn: #f0c36a;
+  --display: 'Funnel Display Variable', system-ui, sans-serif;
+  --body: 'Funnel Sans Variable', system-ui, sans-serif;
+  --mono: 'Commit Mono', ui-monospace, Menlo, monospace;
+  --side: clamp(20px, 4.4vw, 72px);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 18px/1.55 var(--body); }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -.025em; line-height: 1; margin: 0; text-wrap: balance; }
+h2 { font-size: clamp(2.2rem, 5vw, 4.4rem); }
+h3 { font-size: clamp(1.5rem, 2.2vw, 2rem); line-height: 1.1; }
+p { margin: 0; max-width: 34em; text-wrap: pretty; }
+a { color: inherit; text-underline-offset: .2em; text-decoration-thickness: 1px; }
+a:hover { color: var(--add); }
+code, kbd, pre { font-family: var(--mono); }
+:focus-visible { outline: 2px solid var(--add); outline-offset: 3px; border-radius: 4px; }
+::selection { background: var(--add-row); }
+.button { display: inline-flex; align-items: center; min-height: 52px; padding: 0 24px; border-radius: 10px; background: var(--text); color: var(--bg); font-weight: 600; text-decoration: none; transition: background .15s; }
+.button:hover { background: var(--add); color: var(--bg); }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

@@ -1,0 +1,20 @@
+---
+const { command = 'npm install -g diffglass' } = Astro.props
+---
+<button class="install" type="button" data-command={command} aria-label={`Copy: ${command}`}>
+  <code>{command}</code><span aria-live="polite">Copy</span>
+</button>
+<style>
+  .install { display: inline-flex; align-items: center; gap: 20px; min-height: 52px; max-width: 100%; padding: 0 18px 0 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: var(--text); cursor: pointer; font: inherit; }
+  .install:hover { border-color: var(--add); }
+  code { font-size: 16px; white-space: nowrap; }
+  span { min-width: 3.4em; color: var(--soft); font-size: 15px; text-align: right; }
+  @media (max-width: 420px) { .install { gap: 10px; padding: 0 14px; } code { font-size: 14px; } }
+</style>
+<script>
+  for (const b of document.querySelectorAll<HTMLButtonElement>('.install')) b.onclick = async () => {
+    const say = b.querySelector('span')!
+    try { await navigator.clipboard.writeText(b.dataset.command!); say.textContent = 'Copied' } catch { say.textContent = 'Failed' }
+    setTimeout(() => { say.textContent = 'Copy' }, 1600)
+  }
+</script>

@@ -1,0 +1,58 @@
+---
+import Layout from '../layout.astro'
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
+const samples = [['reformatted', 'Reformatted'], ['moved', 'Moved code'], ['pictures', 'Image and table'], ['release', '258 files']]
+---
+<Layout title="Diffglass playground" description="Try Diffglass in your browser. Drop a patch on it. Nothing is uploaded, and it works without a connection.">
+  <div class="page">
+    <header>
+      <a class="logo" href={base} aria-label="Diffglass, home"><img src={`${base}icon.svg`} alt="" width="26" height="26"></a>
+      <nav aria-label="Samples">
+        {samples.map(([id, name]) => <button type="button" data-sample={id}>{name}</button>)}
+        <button type="button" data-sample="">Your own diff</button>
+      </nav>
+      <span class="offline" role="status"></span>
+      <a class="get" href="https://github.com/codeatspeed/diffglass#install">Install</a>
+    </header>
+    <p class="narrow">Diffglass needs a wider screen. Open this page on a computer to try it properly.</p>
+    <iframe title="Diffglass" src="about:blank" allow="clipboard-write" data-app={`${base}playground/app/index.html`}></iframe>
+  </div>
+</Layout>
+<style>
+  .page { display: grid; grid-template-rows: auto auto 1fr; height: 100dvh; }
+  header { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--raised); font-size: 15px; }
+  .logo { display: grid; flex: none; }
+  nav { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; margin-right: auto; }
+  button { flex: none; min-height: 36px; padding: 0 13px; border: 0; border-radius: 8px; background: none; color: var(--soft); font: 500 15px var(--body); cursor: pointer; }
+  button:hover { color: var(--text); } button[aria-pressed=true] { background: #30332f; color: var(--text); }
+  .offline { flex: none; color: var(--soft); } .offline[data-ready] { color: var(--add); }
+  .get { flex: none; }
+  .narrow { display: none; max-width: none; padding: 10px 16px; background: #2b2415; color: #e9dcc0; font-size: 15px; }
+  iframe { grid-row: 3; display: block; width: 100%; height: 100%; border: 0; background: #161616; }
+  @media (max-width: 680px) { .offline { display: none; } .narrow { display: block; } button { min-height: 44px; } }
+</style>
+<script>
+  const frame = document.querySelector('iframe')!, says = document.querySelector<HTMLElement>('.offline')!
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('button[data-sample]')]
+  const ask = new URLSearchParams(location.search)
+  // Replaced, so that the browser's back button leaves the playground.
+  const open = (what: string) => frame.contentWindow!.location.replace(frame.dataset.app + what)
+  const show = (sample: string) => {
+    for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.sample === sample))
+    open(sample ? `?sample=${sample}` : '')
+  }
+  // The keys belong to the diff.
+  frame.addEventListener('load', () => frame.contentWindow!.focus())
+  for (const b of buttons) b.onclick = () => show(b.dataset.sample!)
+  const pr = ask.get('pr'), wanted = ask.get('sample')
+  if (pr) open(`?pr=${encodeURIComponent(pr)}`)
+  else show(buttons.some(b => b.dataset.sample === wanted) ? wanted! : 'reformatted')
+
+  if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+    says.textContent = 'Saving for offline use'
+    navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => {
+      says.textContent = 'Works offline'
+      says.dataset.ready = ''
+    }, () => { says.textContent = '' })
+  }
+</script>

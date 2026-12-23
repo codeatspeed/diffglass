@@ -1,0 +1,22 @@
+---
+const { name, label } = Astro.props
+const at = `${import.meta.env.BASE_URL.replace(/\/?$/, '/')}media/${name}`
+---
+<video class="clip" src={at + '.mp4'} poster={at + '.jpg'} width="1600" height="1000" muted loop playsinline preload="none" aria-label={label}></video>
+<style>
+  video { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; background: #161616; }
+</style>
+<script>
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const watch = new IntersectionObserver(all => {
+    for (const { target, isIntersecting } of all) {
+      const v = target as HTMLVideoElement
+      if (isIntersecting) v.play().catch(() => { v.controls = true })
+      else v.pause()
+    }
+  }, { threshold: .35 })
+  for (const v of document.querySelectorAll<HTMLVideoElement>('.clip')) {
+    if (still) v.controls = true
+    else watch.observe(v)
+  }
+</script>

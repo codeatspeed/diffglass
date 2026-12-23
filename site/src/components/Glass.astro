@@ -1,0 +1,110 @@
+---
+// Most of the playground's first sample, side by side. «…» is what Diffglass marks in it.
+const rows = [
+  ['6', 'export async function loadUsers(query: Query) {', '6', 'export async function loadUsers(query: Query) {'],
+  ['-7', "  const users = await api.get('/users', { cache: true, retries: «3», query })", '+7', '  const users = await api.get('],
+  ['', '', '+8', "    '/users',"],
+  ['', '', '+9', '    {'],
+  ['', '', '+10', '      cache: true,'],
+  ['', '', '+11', '      retries: «5»,'],
+  ['', '', '+12', '      query,'],
+  ['', '', '+13', '    },'],
+  ['', '', '+14', '  )'],
+  ['8', "  log.info('loaded', users.length)", '15', "  log.info('loaded', users.length)"],
+  ['-9', '  return users.filter(u => u.active).map(u => ({ id: u.id, name: u.name }))', '+16', '  return users'],
+  ['', '', '+17', '    .filter(u => u.active)'],
+  ['', '', '+18', '    .map(u => ({ id: u.id, name: u.name«, team: u.team» }))'],
+  ['10', '}', '19', '}'],
+  ['11', '', '20', ''],
+  ['12', 'export async function rename(id: string, name: string) {', '21', 'export async function rename(id: string, name: string) {'],
+  ['-13', "  if (!name.trim()) throw new Error('A user needs a name')", '+22', '  if (!name.trim())'],
+  ['', '', '+23', "    throw new Error('A user needs a name')"],
+  ['14', '  return api.patch(`/users/${id}`, { name: name.trim() })', '24', '  return api.patch(`/users/${id}`, { name: name.trim() })'],
+  ['15', '}', '25', '}'],
+  ['16', '', '26', ''],
+  ['17', 'export function initials(name: string) {', '27', 'export function initials(name: string) {'],
+  ['-18', "  return name.split(' ').map(part => part[0]).join('').toUpperCase()", '+28', '  return name'],
+  ['', '', '+29', "    .split(' ')"],
+  ['', '', '+30', '    .map(part => part[0])'],
+  ['', '', '+31', '    «.slice(0, 2)»'],
+  ['', '', '+32', "    .join('')"],
+  ['', '', '+33', '    .toUpperCase()'],
+]
+const cell = (n: string, code: string) => ({
+  kind: n[0] === '-' ? 'del' : n[0] === '+' ? 'add' : n ? '' : 'none',
+  n: n.replace(/^[-+]/, ''),
+  parts: code.split(/[«»]/).map((text, i) => ({ text, mark: i % 2 === 1 })),
+})
+const cells = rows.flatMap(([a, x, b, y]) => [cell(a, x), cell(b, y)])
+---
+<div class="glass" aria-hidden="true">
+  {['lines', 'through'].map(layer => (
+    <div class={`code ${layer}`}>
+      {cells.map(c => <div class={`cell ${c.kind}`}><i>{c.n}</i><pre>{c.parts.map(p => p.mark ? <mark>{p.text}</mark> : p.text)}</pre></div>)}
+    </div>
+  ))}
+  <div class="ring"></div>
+</div>
+<p class="sr">The same change, seen twice. Compared line by line, 23 lines are marked. Diffglass marks three edits: retries went from 3 to 5, team was added, and initials are cut to two letters.</p>
+<style>
+  .glass { --x: 72%; --y: 24%; --r: clamp(78px, 11.5vw, 176px); --zoom: 1.12; position: relative; overflow: hidden; border-block: 1px solid var(--line); font-size: clamp(10px, .96vw, 17px); touch-action: pan-y; cursor: none; user-select: none; -webkit-user-select: none; }
+  .code { display: grid; grid-template-columns: 1fr 1fr; background: var(--bg); }
+  .cell { display: grid; grid-template-columns: 4.4em 1fr; min-width: 0; height: 1.9em; line-height: 1.9em; }
+  i { padding-right: 1.4em; color: #7d8179; font-style: normal; font-family: var(--mono); text-align: right; }
+  pre { margin: 0; font-size: 1em; line-height: inherit; overflow: hidden; }
+  mark { background: none; color: inherit; }
+  .lines pre { color: #d4d6cf; }
+  .lines .add { background: var(--add-row); } .lines .del { background: var(--del-row); }
+  .none { background: repeating-linear-gradient(135deg, transparent 0 5px, #1a1c1a 5px 6px); }
+  .through { position: absolute; inset: 0; clip-path: circle(var(--r) at var(--x) var(--y)); transform: scale(var(--zoom)); transform-origin: var(--x) var(--y); will-change: clip-path, transform; }
+  .through pre { color: #cfd1ca; }
+  .through .add { background: var(--add-calm); } .through .del { background: var(--del-calm); }
+  .through mark { padding: .15em .1em; border-radius: .25em; color: #fff; }
+  .through .add mark { background: #2f8a55; } .through .del mark { background: #b0403f; }
+  .ring { position: absolute; left: var(--x); top: var(--y); width: calc(var(--r) * 2 * var(--zoom)); aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; pointer-events: none;
+    box-shadow: 0 0 0 3px #f4f4ee, 0 0 0 4px #0008, 0 24px 60px 8px #000a, inset 0 0 0 1px #0009, inset 0 12px 28px -16px #fff6, inset 0 -14px 32px -18px #000a; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  @media (max-width: 760px) {
+    .glass { font-size: 13px; }
+    .code { grid-template-columns: 1fr; }
+    .cell { grid-template-columns: 3.4em 1fr; } i { padding-right: 1em; }
+    /* One column: the new side, and of the old one only what was removed. */
+    .cell:nth-child(odd):not(.del), .cell.none { display: none; }
+  }
+</style>
+<script>
+  const glass = document.querySelector<HTMLElement>('.glass')!
+  const marks = [...glass.querySelectorAll<HTMLElement>('.lines .add mark')]
+  const still = matchMedia('(prefers-reduced-motion: reduce)')
+  let at = { x: 0, y: 0 }, to = at, held = false, seen = false, frame = 0, next = 0, stop = 0, last = 0
+  const spot = (m: HTMLElement) => {
+    const g = glass.getBoundingClientRect(), r = m.getBoundingClientRect()
+    return { x: r.left + r.width / 2 - g.left, y: r.top + r.height / 2 - g.top }
+  }
+  const put = () => { glass.style.setProperty('--x', at.x + 'px'); glass.style.setProperty('--y', at.y + 'px') }
+  const step = (now: number) => {
+    frame = 0
+    // Left alone, it goes from one real change to the next.
+    if (!held && !still.matches && now > next) { stop = (stop + 1) % marks.length; to = spot(marks[stop]); next = now + 2600 }
+    const pull = 1 - Math.exp(-Math.min(now - last, 50) / (held ? 45 : 260))
+    last = now
+    at = { x: at.x + (to.x - at.x) * pull, y: at.y + (to.y - at.y) * pull }
+    put()
+    if (seen && (!still.matches || Math.hypot(to.x - at.x, to.y - at.y) > .3)) wake()
+  }
+  const wake = () => { frame ||= requestAnimationFrame(step) }
+  const home = () => { at = to = spot(marks[stop]); put() }
+  home()
+  document.fonts.ready.then(home)
+  addEventListener('resize', () => { if (!held) home() })
+  new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (seen) { last = performance.now(); next = last + 2000; wake() } }).observe(glass)
+  glass.addEventListener('pointermove', e => {
+    const g = glass.getBoundingClientRect()
+    held = true
+    to = { x: e.clientX - g.left, y: e.clientY - g.top }
+    wake()
+  })
+  const release = () => { held = false; next = performance.now() + 900; wake() }
+  glass.addEventListener('pointerleave', release)
+  glass.addEventListener('pointercancel', release)
+</script>

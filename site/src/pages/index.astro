@@ -1,0 +1,91 @@
+---
+import Layout from '../layout.astro'
+import Glass from '../components/Glass.astro'
+import Race from '../components/Race.astro'
+import Clip from '../components/Clip.astro'
+import Install from '../components/Install.astro'
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
+const repo = 'https://github.com/codeatspeed/diffglass'
+const features = [
+  { key: 'O', name: 'moved', title: 'Follow code that moved', text: 'Moved code gets its own color, even when it went to another file. Press O to jump between the two places.', label: 'Jumping between the old and the new place of a function' },
+  { key: 'J', name: 'large', title: 'Read before it has loaded', text: 'This diff is 404 MB: 10 million lines of Linux. The first files show at once. The rest arrives while you read.', label: 'Scrolling through a very large diff while it loads' },
+  { key: 'M', name: 'notes', title: 'Write notes for your agent', text: 'Leave notes on lines, then copy them all as one prompt. Or send them to GitHub as a review.', label: 'Writing a note on a line and copying all notes' },
+  { key: 'D', name: 'preview', title: 'See images and tables', text: 'Compare the old and new image with a swipe. Press D to preview Markdown and CSV files.', label: 'Swiping between two versions of an image' },
+]
+---
+<Layout title="Diffglass: see the edits that matter" description="A fast viewer for code changes. It finds the real edits and opens diffs with millions of lines, in a native Mac window or in your browser.">
+  <header>
+    <a class="logo" href={base}><img src={`${base}icon.svg`} alt="" width="28" height="28">Diffglass</a>
+    <nav><a href="#speed">Speed</a><a href={`${repo}/blob/main/docs/guide.md`}>Guide</a><a href={repo}>GitHub</a></nav>
+  </header>
+  <main>
+    <section class="hero">
+      <h1><span>23 lines changed.</span> <span>3 edits matter.</span></h1>
+      <div>
+        <p>Diffglass is a fast viewer for code changes. It finds the real edits, and it opens diffs with millions of lines.</p>
+        <div class="actions"><a class="button" href={`${base}playground/`}>Open the playground</a><Install /></div>
+      </div>
+    </section>
+    <Glass />
+    <p class="caption"><span>Around the glass: compared line by line.</span> <span>Through it: compared as code.</span></p>
+
+    <section id="speed" class="speed">
+      <h2>1,466,983 lines. Go.</h2>
+      <Race />
+      <p class="more">Small diffs open in about the same time in Diffglass and hunk. The difference shows when they get big. <a href={`${repo}/tree/main/bench`}>Run the benchmarks yourself</a>.</p>
+    </section>
+
+    <section class="features">
+      {features.map(f => (
+        <article>
+          <div><kbd>{f.key}</kbd><h3>{f.title}</h3><p>{f.text}</p></div>
+          <Clip name={f.name} label={f.label} />
+        </article>
+      ))}
+    </section>
+
+    <section class="get">
+      <h2>Look at your own diff</h2>
+      <div class="ways">
+        <div>
+          <h3>In your terminal</h3>
+          <Install />
+          <p>Then run <code>diffglass</code> in a git repository. You need Node.js 20 or newer, and git.</p>
+          <p>On a Mac with Apple silicon and macOS 15, it opens a native window. Other computers use the browser.</p>
+        </div>
+        <div>
+          <h3>In your browser</h3>
+          <a class="button" href={`${base}playground/`}>Open the playground</a>
+          <p>Drop a patch on it. The file is not uploaded. After the first visit, the page works without a connection.</p>
+        </div>
+      </div>
+      <p class="warning"><strong>Do not rely on it for critical work.</strong> Diffglass is written in <a href="https://github.com/anomalyco/blood">Blood</a>, a new language. Its authors call it early pre-alpha and say not to use it in production.</p>
+    </section>
+  </main>
+  <footer><span>Diffglass, MIT license</span><a href={repo}>Source</a><a href={`${repo}/issues`}>Report a bug</a></footer>
+</Layout>
+<style>
+  header { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 20px var(--side); }
+  .logo { display: flex; align-items: center; gap: 10px; font: 600 21px var(--display); text-decoration: none; }
+  nav { display: flex; gap: clamp(16px, 2.4vw, 32px); font-size: 17px; } nav a { text-decoration: none; padding: 8px 0; }
+  .hero { display: grid; grid-template-columns: 1fr minmax(300px, 27em); gap: 32px 5vw; align-items: end; padding: clamp(36px, 5vw, 76px) var(--side) clamp(36px, 4.5vw, 64px); }
+  h1 { font-size: clamp(2.9rem, 6.6vw, 7.4rem); letter-spacing: -.04em; line-height: .94; }
+  h1 span { display: block; white-space: nowrap; } h1 span:first-child { color: var(--soft); }
+  .hero p { font-size: 20px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+  .caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 32px; max-width: none; padding: 16px var(--side); color: var(--soft); font-size: 16px; }
+  section { padding: clamp(72px, 10vw, 150px) var(--side) 0; }
+  .speed h2 { margin-bottom: .6em; }
+  .more { margin-top: 28px; font-size: 20px; }
+  .features { display: grid; gap: clamp(64px, 9vw, 130px); }
+  article { display: grid; grid-template-columns: minmax(230px, 3fr) 8fr; gap: 28px 5vw; align-items: start; }
+  article > div { position: sticky; top: 32px; display: grid; gap: 14px; justify-items: start; }
+  article p { color: var(--soft); }
+  kbd { display: grid; place-items: center; min-width: 46px; height: 46px; padding: 0 10px; border: 1px solid var(--line); border-bottom-width: 4px; border-radius: 9px; background: var(--raised); font-size: 19px; }
+  .ways { display: grid; grid-template-columns: 1fr 1fr; gap: 48px 5vw; margin-top: 48px; padding-top: 32px; border-top: 1px solid var(--line); }
+  .ways > div { display: grid; gap: 18px; justify-items: start; align-content: start; min-width: 0; } .ways p { color: var(--soft); }
+  .warning { max-width: none; margin-top: 64px; padding: 22px var(--side); margin-inline: calc(var(--side) * -1); background: #2b2415; color: #e9dcc0; } .warning strong { color: var(--warn); }
+  footer { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 36px var(--side); color: var(--soft); font-size: 16px; } footer span { margin-right: auto; }
+  @media (max-width: 1100px) { .hero { grid-template-columns: 1fr; } h1 { font-size: clamp(2.6rem, 10.4vw, 7rem); } }
+  @media (max-width: 760px) { article, .ways { grid-template-columns: minmax(0, 1fr); } article > div { position: static; } }
+</style>

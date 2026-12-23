@@ -468,6 +468,16 @@ if (local) {
   }, 'the terminal says why')
 }
 
+// The website's playground keeps a few diffs next to the page: `?sample=moved` is `samples/moved.diff`.
+const sample = params.get('sample')
+if (sample && /^[a-z-]+$/.test(sample)) {
+  load(`${sample}.diff`, async () => {
+    const r = await fetch(`samples/${sample}.diff`).catch(() => null)
+    if (!r?.ok) throw Error(`There is no sample called ${sample}.`)
+    return r.body
+  }, 'the sample stopped half way')
+}
+
 const asked = params.get('pr')
 if (asked) {
   const pr = pullRequest(asked)

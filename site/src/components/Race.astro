@@ -1,0 +1,63 @@
+---
+// The numbers come from the benchmarks in this repository.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+const files = JSON.parse(readFileSync(resolve('../bench/results/files.json'), 'utf8'))
+const all = files['Linux 6.1: a patch of 1,466,983 lines']
+const median = (v: { ms: number }[]) => { const s = v.map(x => x.ms).sort((a, b) => a - b), m = s.length >> 1; return Math.round(s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) }
+const lanes = [
+  { name: 'Diffglass', note: 'first screen', ms: median(all['Diffglass']), kind: 'add' },
+  { name: 'hunk', note: 'first screen', ms: median(all['hunk']), kind: 'del' },
+  { name: 'delta', note: 'prints everything', ms: median(all['delta (prints all)']), kind: 'del' },
+]
+const say = (ms: number) => (ms / 1000).toFixed(2) + ' s'
+---
+<div class="race">
+  {lanes.map(l => (
+    <div class={`lane ${l.kind}`} data-ms={l.ms}>
+      <span class="sign" aria-hidden="true">{l.kind === 'add' ? '+' : '−'}</span>
+      <span class="name">{l.name} <small>{l.note}</small></span>
+      <span class="time">{say(l.ms)}</span>
+      <span class="bar" aria-hidden="true"></span>
+    </div>
+  ))}
+</div>
+<div class="foot">
+  <button type="button">Run it again</button>
+  <p>Shown at real speed. Median times on an Apple M2, opening the patch from Linux 6.0 to 6.1.</p>
+</div>
+<style>
+  .race { margin-inline: calc(var(--side) * -1); }
+  .lane { position: relative; display: grid; grid-template-columns: 1.2em 1fr auto; align-items: baseline; gap: .3em; padding: .32em var(--side); font: 600 clamp(1.7rem, 5.4vw, 5rem)/1.15 var(--display); letter-spacing: -.02em; overflow: hidden; isolation: isolate; }
+  .lane + .lane { border-top: 1px solid var(--bg); }
+  .add { background: var(--add-calm); } .del { background: var(--del-calm); }
+  .add .sign, .add .time { color: var(--add); } .del .sign, .del .time { color: var(--del); }
+  .bar { position: absolute; inset: 0; z-index: -1; transform-origin: left; }
+  .add .bar { background: var(--add-row); } .del .bar { background: var(--del-row); }
+  small { color: var(--soft); font: 400 clamp(.85rem, 1.2vw, 1.05rem)/1 var(--body); letter-spacing: 0; white-space: nowrap; }
+  .time { font-variant-numeric: tabular-nums; }
+  .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; margin-top: 24px; color: var(--soft); }
+  button { min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--text); font: 600 16px var(--body); cursor: pointer; }
+  button:hover { border-color: var(--add); color: var(--add); }
+  @media (max-width: 560px) { .name { display: grid; } }
+</style>
+<script>
+  const race = document.querySelector<HTMLElement>('.race')!, again = document.querySelector<HTMLButtonElement>('.foot button')!
+  const lanes = [...race.querySelectorAll<HTMLElement>('.lane')].map(el => ({ ms: +el.dataset.ms!, bar: el.querySelector<HTMLElement>('.bar')!, time: el.querySelector<HTMLElement>('.time')! }))
+  let from = 0, frame = 0
+  const draw = (now: number) => {
+    const t = Math.max(0, now - from)
+    for (const l of lanes) {
+      l.bar.style.transform = `scaleX(${Math.min(t / l.ms, 1)})`
+      l.time.textContent = (Math.min(t, l.ms) / 1000).toFixed(2) + ' s'
+    }
+    frame = lanes.some(l => t < l.ms) ? requestAnimationFrame(draw) : 0
+  }
+  const go = () => { cancelAnimationFrame(frame); from = performance.now(); frame = requestAnimationFrame(draw) }
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) again.hidden = true
+  else {
+    again.onclick = go
+    const watch = new IntersectionObserver(([e]) => { if (e.isIntersecting) { watch.disconnect(); go() } }, { threshold: .7 })
+    watch.observe(race)
+  }
+</script>
