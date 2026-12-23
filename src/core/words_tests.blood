@@ -1,0 +1,59 @@
+namespace bdiff.words
+
+/// The changed parts of `mine` in brackets.
+priv fn marked(mine: str, other: str) -> str {
+    let s = Scratch {}
+    let marks: Vec<Mark> = []
+    compare(mine, other, mut s, mut marks)
+    let out = ""
+    let at: u64 = 0
+    for m in marks {
+        out.push(mine[at..m.start.to_u64()])
+        out.push("[")
+        out.push(mine[m.start.to_u64()..m.end.to_u64()])
+        out.push("]")
+        at = m.end.to_u64()
+    }
+    out.push(mine[at..mine.len()])
+    out
+}
+
+test "only the words that changed are marked" {
+    assert marked("let alpha = 1;", "let beta = 1;") == "let [alpha] = 1;"
+    assert marked("let beta = 1;", "let alpha = 1;") == "let [beta] = 1;"
+    assert marked("f(a, b)", "f(a, b, c)") == "f(a, b)"
+    assert marked("f(a, b, c)", "f(a, b)") == "f(a, b[, c])"
+    assert marked("one two three four", "one 2 three 4") == "one [two] three [four]"
+    assert marked("same line", "same line") == "same line"
+}
+
+test "neighbouring words read as one change" {
+    assert marked("call the new thing here now", "call the thing here now") == "call the [new ]thing here now"
+    assert marked("keep this, red green, and that", "keep this, up down, and that") == "keep this, [red green], and that"
+}
+
+test "a different line is not marked, and an indented one is" {
+    assert marked("return cache.get(key)", "for x in 0..10 {") == "return cache.get(key)"
+    assert marked("    x = 1", "  x = 1") == "[    ]x = 1"
+    assert marked("", "x") == "" && marked("x", "") == "x"
+}
+
+test "marks stay on character boundaries" {
+    assert marked("name = \"café\" // ok", "name = \"thé\" // ok") == "name = \"[café]\" // ok"
+}
+
+test "rows pair up like the side-by-side view, within one run" {
+    let d = bdiff.parser.parse_diff("--- a/x\n+++ b/x\n@@ -1,5 +1,6 @@\n-a\n-b\n+A\n+B\n+C\n x\n-q\n y\n+z\n")
+    // Rows: header, hunk, -a, -b, +A, +B, +C, x, -q, y, +z.
+    assert partner(d, 2) == .Some(4) && partner(d, 4) == .Some(2)
+    assert partner(d, 3) == .Some(5) && partner(d, 5) == .Some(3)
+    for i in [0u64, 1, 6, 7, 8, 9, 10] { assert partner(d, i) is .None }
+}
+
+test "a long rewrite is left alone" {
+    let text = "--- a/x\n+++ b/x\n@@ -1,300 +1,300 @@\n"
+    for i in 0..300u64 { text.push("-old $i\n") }
+    for i in 0..300u64 { text.push("+new $i\n") }
+    let d = bdiff.parser.parse_diff(move text)
+    assert partner(d, 2) is .None && partner(d, 301) is .None && partner(d, 302) is .None && partner(d, 601) is .None
+}

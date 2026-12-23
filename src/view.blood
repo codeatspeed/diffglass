@@ -348,7 +348,17 @@ priv fn code_row(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, i: u64, 
             if side != .Old { text(mut v, header_note(f), w - 170.0, y, 154.0, ROW, MUTED, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right)) }
         }
         .HunkHeader => { if side != .New { text(mut v, s.doc.row_text(i), 6.0, y, w, ROW, 0x7D93B8, mono(12.0)) } }
-        _ => code_line(mut v, s.doc.row_text(i), s.cache.spans(i), y, 6.0 - s.scroll_x, g.cell, w, g.font)
+        _ => {
+            let line = s.doc.row_text(i)
+            let x0 = 6.0 - s.scroll_x
+            let marks = s.cache.marks(i)
+            if marks.len() > 0 {
+                let tint = if r.kind == .Added { ui.Color.from_rgb(0x2EA065, 0.42) } else { ui.Color.from_rgb(0xE5484D, 0.42) }
+                let run = Cells {}
+                for m in marks { run.band(mut v, line, m.start.to_u64(), m.end.to_u64(), x0, y, g.cell, w, tint) }
+            }
+            code_line(mut v, line, s.cache.spans(i), y, x0, g.cell, w, g.font)
+        }
     }
 }
 
@@ -399,6 +409,41 @@ priv fn header_note(f: bdiff.parser.FileEntry) -> str {
 priv fn blank(b: [u8], from: u64, to: u64) -> bool {
     for i in from..std.num.min(to, b.len()) { if b[i] != ' ' { return false } }
     true
+}
+
+/// Walks a line's cell grid from left to right: tabs align and wide characters take two cells, as
+/// in `code_line`.
+@derive(Copy)
+struct Cells { at: u64 = 0, col: u64 = 0 }
+
+/// The cell where byte `to` starts. Calls must not go backwards.
+fn Cells.seek(mut c: Cells, line: str, to: u64) -> u64 {
+    let b: [u8] = line
+    let end = std.num.min(to, b.len())
+    while c.at < end {
+        if b[c.at] == '\t' {
+            c.col += TAB - c.col % TAB
+            c.at += 1
+        } else if b[c.at] < 128 {
+            c.col += 1
+            c.at += 1
+        } else {
+            let begin = c.at
+            c.at += std.text.decode_char(line, begin).len
+            c.col += std.text.str_width(line[begin..c.at])
+        }
+    }
+    c.col
+}
+
+/// Tints bytes `start..end` of a line.
+priv fn Cells.band(
+    mut c: Cells, mut v: ui.View<bdiff.state.Msg>, line: str, start: u64, end: u64,
+    x0: f32, y: f32, cell: f32, width: f32, tint: ui.Color,
+) {
+    let left = std.num.max(x0 + c.seek(line, start).to_f32() * cell, 0.0)
+    let right = std.num.min(x0 + c.seek(line, end).to_f32() * cell, width)
+    if right > left { rect(mut v, left, y + 1.0, right - left, ROW - 2.0, tint, 3.0) }
 }
 
 /// Draws one line of code as colored runs on a cell grid, skipping what is scrolled or clipped

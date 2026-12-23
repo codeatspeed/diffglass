@@ -1,4 +1,5 @@
-/// Viewport-only syntax highlighting over `pkg/syntax`. Nothing is tokenized on load: `ensure`
+/// Viewport-only syntax highlighting over `pkg/syntax`, and the changed words of the same rows.
+/// Nothing is tokenized on load: `ensure`
 /// lexes the 32-row blocks a viewport touches, and a small cache keeps the most recently used ones,
 /// so scrolling lexes one new block at a time and allocates nothing once warm.
 namespace bdiff.highlight
@@ -17,11 +18,15 @@ priv struct Block {
     spans: Vec<syntax.Span> = []
     /// Row `i` of the block owns `spans[from[i]..from[i + 1]]`.
     from: [u32; 33] = [0u32; 33]
+    /// Changed words, laid out like `spans`.
+    marks: Vec<bdiff.words.Mark> = []
+    marks_from: [u32; 33] = [0u32; 33]
 }
 
 pub struct Cache {
     priv slots: Vec<Block> = []
     priv clock: u64 = 0
+    priv scratch: bdiff.words.Scratch = bdiff.words.Scratch.new()
     /// Rows tokenized since `new`, for tests and the "never the whole diff" promise.
     pub lexed_rows: u64 = 0
 }
@@ -45,7 +50,10 @@ pub fn Cache.ensure(mut c: Cache, doc: bdiff.parser.DiffDoc, first: u64, last: u
     for id in first / BLOCK..=(end - 1) / BLOCK {
         c.clock += 1
         let slot = find(c, id) ?? oldest(c)
-        if c.slots[slot].id != id { c.lexed_rows += fill(mut c.slots[slot], doc, id) }
+        if c.slots[slot].id != id {
+            c.lexed_rows += fill(mut c.slots[slot], doc, id)
+            compare(mut c.slots[slot], mut c.scratch, doc, id)
+        }
         c.slots[slot].used = c.clock
     }
 }
@@ -69,6 +77,28 @@ pub fn Cache.spans(c: Cache, row: u64) -> [syntax.Span] {
         .Some(slot) => c.slots[slot].spans.view_of()[c.slots[slot].from[i].to_u64()..c.slots[slot].from[i + 1].to_u64()]
         .None => c.slots[0].spans.view_of()[0..0]
     }
+}
+
+/// The changed words of `row` (byte ranges of its text), or empty when it was never ensured.
+pub fn Cache.marks(c: Cache, row: u64) -> [bdiff.words.Mark] {
+    let i = row % BLOCK
+    match find(c, row / BLOCK) {
+        .Some(slot) => c.slots[slot].marks.view_of()[c.slots[slot].marks_from[i].to_u64()..c.slots[slot].marks_from[i + 1].to_u64()]
+        .None => c.slots[0].marks.view_of()[0..0]
+    }
+}
+
+priv fn compare(mut b: Block, mut scratch: bdiff.words.Scratch, doc: bdiff.parser.DiffDoc, id: u64) {
+    b.marks.clear()
+    for i in 0..BLOCK {
+        b.marks_from[i] = b.marks.len().to_u32()
+        let row = id * BLOCK + i
+        if row >= doc.rows.len() { continue }
+        if bdiff.words.partner(doc, row) is .Some(at) {
+            bdiff.words.compare(doc.row_text(row), doc.row_text(at), mut scratch, mut b.marks)
+        }
+    }
+    b.marks_from[BLOCK] = b.marks.len().to_u32()
 }
 
 /// Lexes one block and returns how many rows were tokenized. The lexers warm up on the rows above

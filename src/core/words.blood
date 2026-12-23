@@ -1,0 +1,176 @@
+/// Changed words within a line. A removed row is compared with the added row it became, word by
+/// word, and only for rows about to be drawn: `bdiff.highlight` keeps the answer with its tokens.
+namespace bdiff.words
+
+/// Changed bytes of one row's text, `start..end`.
+@derive(Copy, Eq, Show)
+pub struct Mark { pub start: u32, pub end: u32 }
+
+/// Rows looked at on either side to find a row's partner. A longer run is a rewrite, where the
+/// k-th removed line says nothing about the k-th added one.
+pub const REACH: u64 = 128
+/// The differing middle of two lines is compared only up to this many words a side.
+pub const MAX_WORDS: u64 = 96
+/// A longer (minified) line is not compared.
+pub const MAX_BYTES: u64 = 2048
+
+@derive(Copy)
+priv struct Word { start: u32, end: u32, blank: bool }
+
+/// Buffers that keep their memory from row to row.
+pub struct Scratch {
+    priv mine: Vec<Word> = []
+    priv other: Vec<Word> = []
+    priv table: Vec<u8> = []
+}
+
+pub fn Scratch.new() -> Scratch { Scratch {} }
+
+/// The row that row `i` replaced or was replaced by: the k-th removed row of a run goes with the
+/// k-th added row right after it, as in the side-by-side view.
+pub fn partner(doc: bdiff.parser.DiffDoc, i: u64) -> Option<u64> {
+    let kind = doc.rows[i].kind
+    if kind != .Removed && kind != .Added { return .None }
+    let first = i
+    while first > 0 && i - first < REACH && doc.rows[first - 1].kind == kind { first -= 1 }
+    let k = i - first
+    if k >= REACH { return .None }
+    if kind == .Removed {
+        let end = i + 1
+        while end < doc.rows.len() && end - i < REACH && doc.rows[end].kind == .Removed { end += 1 }
+        // Every row from the run's end to the partner has to be an added one.
+        for at in end..=end + k {
+            if at >= doc.rows.len() || doc.rows[at].kind != .Added { return .None }
+        }
+        return .Some(end + k)
+    }
+    let start = first
+    while start > 0 && first - start < REACH && doc.rows[start - 1].kind == .Removed { start -= 1 }
+    if first - start >= REACH || start + k >= first { return .None }
+    .Some(start + k)
+}
+
+@inline
+priv fn is_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128
+}
+
+@inline
+priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+/// Splits into words, runs of blanks, and single punctuation characters.
+priv fn split(b: [u8], mut out: Vec<Word>) {
+    out.clear()
+    let at: u64 = 0
+    while at < b.len() {
+        let start = at
+        let blank = is_blank(b[at])
+        if blank {
+            while at < b.len() && is_blank(b[at]) { at += 1 }
+        } else if is_word(b[at]) {
+            while at < b.len() && is_word(b[at]) { at += 1 }
+        } else {
+            at += 1
+        }
+        out.push(Word { start: start.to_u32(), end: at.to_u32(), blank })
+    }
+}
+
+priv fn same(a: [u8], x: Word, b: [u8], y: Word) -> bool {
+    let n = (x.end - x.start).to_u64()
+    if n != (y.end - y.start).to_u64() { return false }
+    for i in 0..n { if a[x.start.to_u64() + i] != b[y.start.to_u64() + i] { return false } }
+    true
+}
+
+/// Appends the parts of `mine` that `other` does not have. Appends nothing when the lines are
+/// equal, or so different that marking the words would light up the whole line.
+pub fn compare(mine: str, other: str, mut s: Scratch, mut out: Vec<Mark>) {
+    if mine.len() == 0 || other.len() == 0 || mine.len() > MAX_BYTES || other.len() > MAX_BYTES { return }
+    let a: [u8] = mine
+    let b: [u8] = other
+    split(a, mut s.mine)
+    split(b, mut s.other)
+    let n = s.mine.len()
+    let m = s.other.len()
+    let head: u64 = 0
+    while head < n && head < m && same(a, s.mine[head], b, s.other[head]) { head += 1 }
+    let tail: u64 = 0
+    while tail < n - head && tail < m - head && same(a, s.mine[n - 1 - tail], b, s.other[m - 1 - tail]) { tail += 1 }
+    let w = n - head - tail
+    let h = m - head - tail
+    if w == 0 { return }
+    // Bytes of ink the lines share, for the "is it still the same line" test below.
+    let shared: u64 = 0
+    let ink: u64 = 0
+    for i in 0..n {
+        if s.mine[i].blank { continue }
+        let size = (s.mine[i].end - s.mine[i].start).to_u64()
+        ink += size
+        if i < head || i >= n - tail { shared += size }
+    }
+    let from = out.len()
+    if w > MAX_WORDS || h > MAX_WORDS {
+        push(mut out, from, s.mine[head].start, s.mine[head + w - 1].end)
+    } else {
+        // Longest common subsequence of the middle, filled from the end so it reads forward.
+        // Its lengths fit a byte because a side has at most `MAX_WORDS` words.
+        let row = h + 1
+        s.table.clear()
+        for _i in 0..(w + 1) * row { s.table.push(0u8) }
+        for ri in 0..w {
+            let i = w - 1 - ri
+            for rj in 0..h {
+                let j = h - 1 - rj
+                s.table[i * row + j] = if same(a, s.mine[head + i], b, s.other[head + j]) {
+                    s.table[(i + 1) * row + j + 1] + 1
+                } else {
+                    std.num.max(s.table[(i + 1) * row + j], s.table[i * row + j + 1])
+                }
+            }
+        }
+        let i: u64 = 0
+        let j: u64 = 0
+        while i < w {
+            let word = s.mine[head + i]
+            if j < h && same(a, word, b, s.other[head + j]) {
+                if !word.blank { shared += (word.end - word.start).to_u64() }
+                i += 1
+                j += 1
+            } else if j < h && s.table[i * row + j + 1] >= s.table[(i + 1) * row + j] {
+                j += 1
+            } else {
+                push(mut out, from, word.start, word.end)
+                i += 1
+            }
+        }
+    }
+    // Lines that share under a third of their ink are different lines, not an edit.
+    if shared * 3 < ink { cut(mut out, from) } else { join(a, mut out, from) }
+}
+
+priv fn push(mut out: Vec<Mark>, from: u64, start: u32, end: u32) {
+    let n = out.len()
+    if n > from && out[n - 1].end == start { out[n - 1].end = end } else { out.push(Mark { start, end }) }
+}
+
+priv fn cut(mut out: Vec<Mark>, to: u64) {
+    while out.len() > to { let _ = out.pop() catch { std.NotFound { .. } => Mark { start: 0, end: 0 } } }
+}
+
+/// Joins marks with only blanks between them, so two new words in a row read as one change.
+priv fn join(a: [u8], mut out: Vec<Mark>, from: u64) {
+    if out.len() <= from { return }
+    let keep = from
+    for i in from + 1..out.len() {
+        let gap = true
+        for k in out[keep].end.to_u64()..out[i].start.to_u64() { if !is_blank(a[k]) { gap = false } }
+        if gap {
+            out[keep].end = out[i].end
+        } else {
+            keep += 1
+            out[keep] = out[i]
+        }
+    }
+    cut(mut out, keep + 1)
+}

@@ -1,5 +1,15 @@
 namespace bdiff.highlight
 
+test "changed words come with the visible rows" {
+    let doc = bdiff.parser.parse_diff("--- a/x.rs\n+++ b/x.rs\n@@ -1,2 +1,2 @@\n-let alpha = 1;\n+let beta = 1;\n same\n")
+    let c = Cache.new()
+    assert c.marks(2).len() == 0
+    c.ensure(doc, 0, 5)
+    assert c.marks(2).len() == 1 && c.marks(2)[0].start == 4 && c.marks(2)[0].end == 9
+    assert c.marks(3).len() == 1 && c.marks(3)[0].end == 8
+    assert c.marks(4).len() == 0
+}
+
 priv fn tone_at(c: Cache, row: u64, at: u64) -> syntax.Tone {
     for s in c.spans(row) { if s.start <= at && at < s.end { return s.tone } }
     .Plain

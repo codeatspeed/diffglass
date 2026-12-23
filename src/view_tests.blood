@@ -18,6 +18,15 @@ test "names come from the end of a path" {
     assert base_name("c.rs") == "c.rs"
 }
 
+test "bytes map to cells across tabs and wide characters" {
+    let c = Cells {}
+    assert c.seek("\ta中é", 0) == 0
+    assert c.seek("\ta中é", 1) == TAB
+    assert c.seek("\ta中é", 2) == TAB + 1
+    assert c.seek("\ta中é", 5) == TAB + 3
+    assert c.seek("\ta中é", 99) == TAB + 4
+}
+
 test "text is centered in boxes of any height" {
     assert one_line(0.0, 0.0, 80.0, bdiff.state.TOP_H, 0xFFFFFF, ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).trim_cap
 }
