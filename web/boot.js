@@ -456,9 +456,6 @@ addEventListener('drop', e => {
   if (file && wasm) loadFile(file)
 })
 
-await import('./js/host.js')
-surface.focus({ preventScroll: true })
-
 // The `diffglass` command serves the page with a diff next to it, and says in `?diff=` what to call it.
 const params = new URLSearchParams(location.search), local = params.get('diff')
 if (local) {
@@ -496,3 +493,7 @@ if (asked) {
   if (pr) loadPullRequest(pr)
   else fail(Error('That is not a link to a pull request, a commit or a comparison on GitHub.'))
 }
+
+// Last, so that a diff is on its way while the app starts.
+await import('./js/host.js')
+surface.focus({ preventScroll: true })

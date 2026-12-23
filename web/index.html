@@ -6,6 +6,23 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; form-action 'none'; base-uri 'none'">
 <title>Diffglass</title>
 <link rel="icon" href="data:,">
+<!-- All of it at once. A script that asks for the next one costs the network's delay each time. -->
+<link rel="modulepreload" href="boot.js">
+<link rel="modulepreload" href="icons.js">
+<link rel="modulepreload" href="pictures.js">
+<link rel="modulepreload" href="store.js">
+<link rel="modulepreload" href="token.js">
+<link rel="modulepreload" href="lines.js">
+<link rel="modulepreload" href="pr.js">
+<link rel="modulepreload" href="js/abi.js">
+<link rel="modulepreload" href="js/host.js">
+<link rel="modulepreload" href="js/editor.js">
+<link rel="modulepreload" href="js/window.js">
+<link rel="modulepreload" href="js/render.js">
+<link rel="modulepreload" href="js/trap.js">
+<link rel="preload" as="fetch" href="surface.wasm" crossorigin>
+<link rel="preload" as="fetch" href="js/ui.wgsl" crossorigin>
+<link rel="preconnect" href="https://api.github.com" crossorigin>
 <style>
   :root { color-scheme: dark; --bg: #161616; --panel: #111; --note: #242424; --text: #e6e6e6; --bad: #3a1d20; --bad-text: #ffb4b0; }
   :root.light { color-scheme: light; --bg: #fff; --panel: #f8f8f8; --note: #f1f1f1; --text: #1b1b1b; --bad: #fde7e7; --bad-text: #a3232b; }

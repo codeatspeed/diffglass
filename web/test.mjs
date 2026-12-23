@@ -634,3 +634,17 @@ test('the page can tell where the diff is scrolled to', () => {
   assert.ok(end[2] > lines - 100)
   w.blood_free(at, 20)
 })
+
+test('the page asks for every module at once', () => {
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8')
+  const early = new Set([...html.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map(m => m[1])), needed = new Set(['boot.js'])
+  for (const file of needed) {
+    const code = readFileSync(new URL(`../dist/${file}`, import.meta.url), 'utf8')
+    for (const m of code.matchAll(/(?:\bfrom\s+|\bimport\(|^import\s+)'(\.[^']+)'/gm)) needed.add(new URL(m[1], `http://x/${file}`).pathname.slice(1))
+  }
+  assert.ok(needed.size > 10)
+  assert.deepEqual([...early].sort(), [...needed].sort())
+  // The diff is asked for before the app is awaited.
+  const boot = readFileSync(new URL('../dist/boot.js', import.meta.url), 'utf8')
+  assert.ok(boot.indexOf('loadPullRequest(pr)\n  else') < boot.indexOf("await import('./js/host.js')"))
+})
