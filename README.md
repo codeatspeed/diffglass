@@ -10,8 +10,12 @@ blood build bdiff.main --release -o bdiff
 git diff | ./bdiff
 ```
 
-`./bdiff change.patch` opens a file instead. Press `S` for side by side, `J`/`K` for the next and
-previous file, and `Cmd+K` to jump to one. Building needs a `clang` based on LLVM 19 or newer.
+`./bdiff change.patch` opens a file instead, and `./bdiff https://github.com/OWNER/REPO/pull/N` a pull
+request: any that your [`gh`](https://cli.github.com) can read, or any public one without it.
+
+Press `S` for side by side, `J`/`K` for the next and previous file, and `Cmd+K` to jump to one.
+
+Building needs a `clang` based on LLVM 19 or newer.
 File, pipe and empty input, the keyboard, the palette, scrolling, the scrollbar, the sidebar and
 resizing all work in the native window.
 
@@ -22,8 +26,10 @@ web/build.sh
 python3 -m http.server 8000 --bind 127.0.0.1 -d dist
 ```
 
-Open `http://localhost:8000` and drop a `.patch` file on the page. Building needs `clang` and
-`wasm-ld` 19 or newer, and compiler-rt's wasm32 builtins (see [REPRO.md](REPRO.md), 2). If your `clang`
+Open `http://localhost:8000` and drop a `.patch` file on the page, or paste a link to a public pull
+request (`?pr=<link>` works too).
+
+Building needs `clang` and `wasm-ld` 19 or newer, and compiler-rt's wasm32 builtins (see [REPRO.md](REPRO.md), 2). If your `clang`
 ships without the builtins, take `libclang_rt.builtins.a` for `wasm32-unknown-wasi` from the
 `libclang_rt` archive of a [wasi-sdk release](https://github.com/WebAssembly/wasi-sdk/releases) and set
 `BDIFF_WASM_RT` to its path.

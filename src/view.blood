@@ -537,6 +537,7 @@ priv fn welcome(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
                 .Web => {
                     v.text_box("title", "Drop a .patch file here", .Fill, .Fixed { pt: 30.0 }, title)
                     v.text_box("body", "It stays in this tab. Nothing is uploaded.", .Fill, .Fixed { pt: 20.0 }, body)
+                    v.text_box("link", "Or paste a link to a public GitHub pull request.", .Fill, .Fixed { pt: 20.0 }, body)
                     let btn = v.style(ui.Style {
                         bg: .Some(ink(BLUE)), hover_bg: .Some(ink(0x8ABAFF)), color: .Some(ink(0x0B1220)), radius: 8.0
                         font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.zero(), text_trim: .Cap
@@ -545,9 +546,10 @@ priv fn welcome(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
                 }
                 .Mac => {
                     v.text_box("title", "Nothing to review", .Fill, .Fixed { pt: 30.0 }, title)
-                    v.text_box("body", "Pipe a diff in, or pass a patch file:", .Fill, .Fixed { pt: 20.0 }, body)
+                    v.text_box("body", "Pipe a diff in, or pass a patch file or a pull request:", .Fill, .Fixed { pt: 20.0 }, body)
                     v.text_box("pipe", "git diff | bdiff", .Fill, .Fixed { pt: 20.0 }, code)
                     v.text_box("file", "bdiff change.patch", .Fill, .Fixed { pt: 20.0 }, code)
+                    v.text_box("link", "bdiff https://github.com/OWNER/REPO/pull/N", .Fill, .Fixed { pt: 20.0 }, code)
                 }
             }
             if s.note != "" { v.text_box("note", s.note, .Fill, .Fixed { pt: 20.0 }, warn) }

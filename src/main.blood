@@ -1,8 +1,8 @@
-/// The native entrypoint: a patch path or stdin in, one macOS window out. The browser build roots
+/// The native entrypoint: a patch path, a pull request link or stdin in, one macOS window out. The browser build roots
 /// at `bdiff.web` instead, so none of this reaches the `.wasm`.
 namespace bdiff
 
-priv const USAGE: str = "usage: git diff | bdiff\n       bdiff <file.patch>\n"
+priv const USAGE: str = "usage: git diff | bdiff\n       bdiff <file.patch>\n       bdiff https://github.com/OWNER/REPO/pull/N\n"
 
 /// Returns the exit status: 1 when macOS would not open a window.
 priv fn mac_window(mut s: bdiff.state.State) -> u8 needs { ui.WindowHost } {
@@ -28,7 +28,7 @@ priv fn mac_window(mut s: bdiff.state.State) -> u8 needs { ui.WindowHost } {
     if r.open_error_count() > 0 { 1 } else { 0 }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
     let args = std.os.args()
     if args.len() > 0 && (args[0] == "-h" || args[0] == "--help") {
         let _ = try { std.sys.Stdio.write_out(USAGE)?; true } catch { std.sys.IoError { .. } => false }
@@ -40,8 +40,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         return 1
     }
     let s = bdiff.state.State.new(.Mac)
+    let link = if args.len() > 0 { bdiff.pr.parse_url(args[0]) } else { Option<bdiff.pr.Pr>.None }
+    if link is .None && args.len() > 0 && bdiff.pr.is_web_address(args[0]) {
+        std.sys.Stdio.eprintln("bdiff: not a link to a GitHub pull request: ${args[0]}")
+        return 1
+    }
     try {
-        if bdiff.input.read(args)? is .Some(text) {
+        let input = match link {
+            .Some(pr) => {
+                std.sys.Stdio.eprintln("bdiff: fetching ${pr.name()}")
+                Option<str>.Some(bdiff.pr.fetch(pr)?)
+            }
+            .None => bdiff.input.read(args)?
+        }
+        if move input is .Some(text) {
             let t0 = std.sys.Clock.now()
             s.load(move text)
             s.parse_us = (std.sys.Clock.now() - t0) / 1000
@@ -49,6 +61,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     } catch {
         std.sys.IoError { kind, path } => {
             std.sys.Stdio.eprintln("bdiff: cannot read ${if path == "" { "stdin" } else { path }}: $kind")
+            return 1
+        }
+        bdiff.pr.Unavailable { why } => {
+            std.sys.Stdio.eprintln("bdiff: cannot open the pull request: $why")
             return 1
         }
         bdiff.input.TooLarge {} => {

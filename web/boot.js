@@ -1,7 +1,8 @@
-// Boots `pkg/ui`'s browser host and adds what it leaves to the app: files dropped on the page, the
-// shortcuts it does not forward (Cmd+K, arrows), and the clock around a parse.
+// Boots `pkg/ui`'s browser host and adds what it leaves to the app: files dropped on the page, pull
+// request links pasted into it or given as `?pr=`, the shortcuts it does not forward (Cmd+K, arrows), and the clock around a parse.
 
 import { EV } from './js/abi.js'
+import { fetchPullRequest, pullRequest } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
 const WANTS_STRESS = 1, PALETTE_OPEN = 2
@@ -74,7 +75,11 @@ function parse() {
   repaint()
 }
 
+// Whatever was asked for last wins; a slow download must not replace a newer file.
+let request = 0
 function loadStress() {
+  request++
+  errorBox.hidden = true
   try {
     wasm.bdiff_stage_stress(handle)
     parse()
@@ -85,24 +90,42 @@ function loadStress() {
   }
 }
 
-async function loadFile(file) {
+async function load(name, read) {
+  const mine = ++request
   errorBox.hidden = true
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer())
+    const bytes = await read()
+    if (mine !== request) return
     const size = Math.max(bytes.length, 1)
     const at = wasm.blood_alloc(size, 16) >>> 0
-    if (!at) throw Error(`${file.name} does not fit in this tab's memory`)
+    if (!at) throw Error(`${name} does not fit in this tab's memory`)
     new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes)
     wasm.bdiff_stage(handle, at, bytes.length)
     wasm.blood_free(at, size)
+    errorBox.hidden = true
     parse()
   } catch (err) {
-    fail(err)
+    if (mine === request) fail(err)
   }
+}
+
+const loadFile = file => load(file.name, async () => new Uint8Array(await file.arrayBuffer()))
+function loadPullRequest(pr) {
+  load(pr.name, () => {
+    say(`Loading ${pr.name}…`)
+    return fetchPullRequest(pr)
+  })
+}
+
+function say(text) {
+  errorBox.hidden = false
+  errorBox.dataset.kind = 'note'
+  errorBox.textContent = text
 }
 
 function fail(err) {
   errorBox.hidden = false
+  delete errorBox.dataset.kind
   errorBox.textContent = err?.message ?? String(err)
 }
 
@@ -154,6 +177,16 @@ addEventListener('keydown', e => {
   repaint()
 }, true)
 
+addEventListener('paste', e => {
+  if (!wasm || document.activeElement?.tagName === 'INPUT') return
+  const text = e.clipboardData.getData('text')
+  const pr = pullRequest(text)
+  if (!pr) return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  loadPullRequest(pr)
+}, true)
+
 // `dragenter` fires for a child before `dragleave` fires for its parent, hence the count.
 let depth = 0
 const drag = on => { if (wasm) { wasm.bdiff_drag(handle, on ? 1 : 0); repaint() } }
@@ -170,3 +203,10 @@ addEventListener('drop', e => {
 
 await import('./js/host.js')
 surface.focus({ preventScroll: true })
+
+const asked = new URLSearchParams(location.search).get('pr')
+if (asked) {
+  const pr = pullRequest(asked)
+  if (pr) loadPullRequest(pr)
+  else fail(Error('That is not a link to a GitHub pull request.'))
+}

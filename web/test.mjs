@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { EV, HEADER, HEADER_BYTES, HEADER_WORDS, RUN, decodeWakeup } from '../dist/js/abi.js'
 
+import { fetchPullRequest, pullRequest } from './pr.js'
+
 const { module, instance: { exports: w } } =
   await WebAssembly.instantiate(readFileSync(new URL('../dist/surface.wasm', import.meta.url)))
 const FRAME_NS = 8_333_333n
@@ -174,6 +176,30 @@ test('the wheel scrolls down and stops at the end', () => {
   const end = p.step().text
   p.input(EV.scroll, 0, 0, -4000 * 16)
   assert.equal(p.step().text, end)
+})
+
+test('pull request links become API addresses, and nothing else does', () => {
+  const want = { name: 'some-org/a.repo_1#42', api: 'https://api.github.com/repos/some-org/a.repo_1/pulls/42' }
+  for (const t of ['https://github.com/some-org/a.repo_1/pull/42', ' github.com/some-org/a.repo_1/pull/42/files\n', 'https://www.github.com/some-org/a.repo_1/pull/42?w=1#x'])
+    assert.deepEqual(pullRequest(t), want)
+  for (const t of ['', 'x', 'https://github.com/a/b/issues/1', 'https://github.com/a/b/pull/0', 'https://github.com/a/b/pull/1x',
+    'https://github.com.evil.test/a/b/pull/1', 'https://evil.test/github.com/a/b/pull/1', 'https://github.com/a/../pull/1', 'https://github.com/a/b/pull/1 extra'])
+    assert.equal(pullRequest(t), null, t)
+})
+
+test('a pull request that cannot be read says why', async () => {
+  const pr = pullRequest('github.com/a/b/pull/1')
+  const answer = status => async (url, init) => {
+    assert.equal(url, pr.api)
+    assert.equal(init.credentials, 'omit')
+    return new Response('diff --git', { status })
+  }
+  assert.equal(Buffer.from(await fetchPullRequest(pr, answer(200))).toString(), 'diff --git')
+  await assert.rejects(fetchPullRequest(pr, answer(404)), /private/)
+  await assert.rejects(fetchPullRequest(pr, answer(403)), /limit/)
+  await assert.rejects(fetchPullRequest(pr, answer(406)), /large/)
+  await assert.rejects(fetchPullRequest(pr, answer(500)), /500/)
+  await assert.rejects(fetchPullRequest(pr, async () => { throw TypeError('offline') }), /could not be reached/)
 })
 
 test('a closed or unknown surface is refused', () => {

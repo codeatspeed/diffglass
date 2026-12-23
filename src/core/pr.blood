@@ -1,0 +1,104 @@
+/// GitHub pull requests as input. `gh` goes first, because it can read whatever its user can; the
+/// public `.diff` page through `curl` is the fallback for machines without a signed-in `gh`.
+namespace bdiff.pr
+
+/// Every field is checked by `parse_url`, so none can be read as an option or another path.
+@derive(Eq, Show)
+pub struct Pr { pub owner: str, pub repo: str, pub number: u64 }
+
+/// What a command left behind. `ok` means it exited with 0 inside its limits.
+pub struct Ran { pub ok: bool = false, pub out: Vec<u8> = [], pub err: str = "" }
+
+/// Why no diff came back, as one sentence for the terminal.
+@derive(Eq, Show)
+pub struct Unavailable { pub why: str }
+
+priv const TIMEOUT_NS: u64 = 60_000_000_000
+
+/// Reads `https://github.com/OWNER/REPO/pull/N`, with or without a scheme, `www.`, or anything
+/// after the number (`/files`, `?w=1`, `#discussion`). `.None` for every other text.
+pub fn parse_url(text: str) -> Option<Pr> {
+    let t: view str = text
+    let b: [u8] = t
+    let at: u64 = 0
+    for skip in ["https://", "http://", "www."] {
+        if std.bytes.starts_with(b[at..b.len()], skip) { at += skip.len() }
+    }
+    if !std.bytes.starts_with(b[at..b.len()], "github.com/") { return .None }
+    at += "github.com/".len()
+    let owner_end = std.bytes.find_byte(b, at, b.len(), '/')
+    if !is_name(b[at..owner_end]) || owner_end == b.len() { return .None }
+    let repo_at = owner_end + 1
+    let repo_end = std.bytes.find_byte(b, repo_at, b.len(), '/')
+    if !is_name(b[repo_at..repo_end]) { return .None }
+    if !std.bytes.starts_with(b[repo_end..b.len()], "/pull/") { return .None }
+    let i = repo_end + "/pull/".len()
+    let first = i
+    let number: u64 = 0
+    while i < b.len() && b[i] >= '0' && b[i] <= '9' && i - first < 12 {
+        number = number * 10 + (b[i] - '0').to_u64()
+        i += 1
+    }
+    let ends = i == b.len() || b[i] == '/' || b[i] == '?' || b[i] == '#'
+    if number == 0 || !ends { return .None }
+    .Some(Pr { owner: t[at..owner_end].clone(), repo: t[repo_at..repo_end].clone(), number })
+}
+
+/// Whether `text` is some web address, which is never meant as a file name.
+pub fn is_web_address(text: str) -> bool { text.starts_with("https://") || text.starts_with("http://") }
+
+/// Letters, digits, `-`, `_` and `.`, not starting with `-` or `.`.
+priv fn is_name(b: [u8]) -> bool {
+    if b.len() == 0 || b.len() > 100 || b[0] == '-' || b[0] == '.' { return false }
+    for c in b {
+        let word = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !word && c != '-' && c != '_' && c != '.' { return false }
+    }
+    true
+}
+
+pub fn Pr.url(p: Pr) -> str { "https://github.com/${p.owner}/${p.repo}/pull/${p.number}" }
+pub fn Pr.name(p: Pr) -> str { "${p.owner}/${p.repo}#${p.number}" }
+
+/// GitHub answers a number that is an issue with a web page and status 200, so look at the bytes.
+priv fn is_diff(b: [u8]) -> bool { b.len() == 0 || std.bytes.starts_with(b, "diff --") }
+
+priv fn first_line(t: str) -> str {
+    let s = t.trim()
+    let end = std.bytes.find_byte(s, 0, s.len(), '\n')
+    s[0..end].clone()
+}
+
+/// Tries each source in turn; `run` gets a program and its arguments and never a shell line.
+pub fn fetch_with(p: Pr, run: |[str]| -> Ran) -> str fails { Unavailable } {
+    let gh = run(["gh", "pr", "diff", p.url(), "--color", "never"])
+    if gh.ok && is_diff(gh.out) { return std.text.from_utf8_lossy(gh.out) }
+    let web = run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "60", "${p.url()}.diff"])
+    if web.ok && is_diff(web.out) { return std.text.from_utf8_lossy(web.out) }
+    let said = first_line(gh.err)
+    // `gh` words its own failures, a missing sign-in included, better than a guess would.
+    let why = if said != "" { "gh: $said" }
+        else if web.ok { "it is not a pull request" }
+        else { "it is private or does not exist, or the network is down. Private ones need the GitHub CLI: gh auth login" }
+    fail Unavailable { why: move why }
+}
+
+/// The unified diff of `p`. Bytes that are not UTF-8 become replacement characters.
+pub fn fetch(p: Pr) -> str needs { std.sys.Process } fails { Unavailable } {
+    fetch_with(p, { argv => run_command(argv) })?
+}
+
+priv fn run_command(argv: [str]) -> Ran needs { std.sys.Process } {
+    let cmd = std.sys.command(argv[0].clone())
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i].clone()) }
+    cmd.timeout_ns = TIMEOUT_NS
+    try {
+        let r = std.sys.run_bytes(cmd, std.sys.MAX_CAPTURE_BYTES)?
+        let ok = r.status == std.sys.Exit.Code { code: 0 } && !r.truncated && !r.timed_out
+        let err = if r.truncated { "the diff is over 128 MiB" } else if r.timed_out { "timed out" } else { std.text.from_utf8_lossy(r.stderr) }
+        Ran { ok, out: move r.stdout, err: move err }
+    } catch {
+        // Not installed, most often; the next source gets its turn.
+        std.sys.IoError { .. } => Ran {}
+    }
+}

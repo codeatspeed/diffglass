@@ -1,0 +1,63 @@
+namespace bdiff.pr
+
+priv const DIFF: str = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
+
+priv fn pr() -> Pr { Pr { owner: "some-org", repo: "a.repo_1", number: 42 } }
+
+test "links are read in every form people copy" {
+    for t in [
+        "https://github.com/some-org/a.repo_1/pull/42",
+        "http://www.github.com/some-org/a.repo_1/pull/42/",
+        "github.com/some-org/a.repo_1/pull/42/files",
+        "https://github.com/some-org/a.repo_1/pull/42?w=1",
+        "https://github.com/some-org/a.repo_1/pull/42#discussion_r1",
+    ] { assert parse_url(t) == Option<Pr>.Some(pr()) }
+    assert pr().url() == "https://github.com/some-org/a.repo_1/pull/42"
+    assert pr().name() == "some-org/a.repo_1#42"
+}
+
+test "anything else is not a link" {
+    for t in [
+        "", "change.patch", "github.com", "github.com/", "github.com/a", "github.com/a/b", "github.com/a/b/pull/",
+        "https://github.com/a/b/issues/1", "https://github.com/a/b/pull/0", "https://github.com/a/b/pull/1x",
+        "https://github.com/a/b/pull/99999999999999", "https://github.com.evil.test/a/b/pull/1",
+        "https://evil.test/github.com/a/b/pull/1", "https://github.com/-a/b/pull/1", "https://github.com/a/../pull/1",
+        "https://github.com/a b/c/pull/1", "https://github.com/a/b;c/pull/1", "https://github.com//b/pull/1",
+    ] { assert parse_url(t) is .None }
+}
+
+test "gh answers first, and curl is not asked" {
+    let got = fetch_with(pr(), { argv =>
+        if argv[0] == "gh" && argv[3] == "https://github.com/some-org/a.repo_1/pull/42" { Ran { ok: true, out: std.bytes.of_str(DIFF) } }
+        else { Ran { ok: true, out: std.bytes.of_str("diff --wrong") } }
+    })?
+    assert got == DIFF
+}
+
+test "the public page stands in for a missing or signed-out gh" {
+    let got = fetch_with(pr(), { argv =>
+        if argv[0] == "curl" && argv[argv.len() - 1] == "https://github.com/some-org/a.repo_1/pull/42.diff" { Ran { ok: true, out: std.bytes.of_str(DIFF) } }
+        else { Ran { err: "not signed in\n" } }
+    })?
+    assert got == DIFF
+}
+
+priv fn why(gh_err: str, page: str, page_ok: bool) -> str {
+    try {
+        fetch_with(pr(), { argv =>
+            if argv[0] == "gh" { Ran { err: gh_err.clone() } } else { Ran { ok: page_ok, out: std.bytes.of_str(page) } }
+        })?
+    } catch { Unavailable { why } => why }
+}
+
+test "a web page is not a diff, and failures say what to do" {
+    assert why("", "<!DOCTYPE html>", true).starts_with("it is not a pull request")
+    assert why("", "", false).starts_with("it is private or does not exist")
+    let said = why("no such number\nmore", "", false)
+    assert said == "gh: no such number"
+    assert !why("", "<html>", true).contains("gh auth login") && why("", "", false).contains("gh auth login")
+}
+
+test "web addresses are told from file names" {
+    assert is_web_address("https://github.com/a/b/issues/1") && !is_web_address("https.patch")
+}
