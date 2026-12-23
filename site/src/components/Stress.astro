@@ -27,7 +27,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
     </dl>
     <div class="load">
       <button class="linux key main" type="button"><strong>Now try it with Linux</strong><span>1.47 million lines, 10 MB</span></button>
-      <button class="pause key" type="button">Pause</button>
+      <button class="pause key" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="bars" d="M5.5 3.5v9M10.5 3.5v9"/><path class="go" d="M5 3.2v9.6L12.5 8z"/></svg><span>Pause</span></button>
     </div>
   </div>
 </section>
@@ -42,18 +42,22 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
   .using { border-color: var(--add); }
   .desk { display: grid; grid-template-columns: minmax(200px, 1fr) auto auto; align-items: center; gap: 24px 4vw; padding: 26px var(--side); background: var(--raised); border-bottom: 1px solid var(--line); }
   .drive { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; align-items: baseline; }
-  label { font: 600 20px var(--display); } output { color: var(--soft); font-variant-numeric: tabular-nums; }
-  input { grid-column: 1 / -1; width: 100%; height: 44px; margin: 0; appearance: none; background: none; cursor: grab; }
-  input:active { cursor: grabbing; }
-  input::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--add) var(--at, 0%), #383c38 0); }
-  input::-moz-range-track { height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--add) var(--at, 0%), #383c38 0); }
-  input::-webkit-slider-thumb { appearance: none; width: 34px; height: 34px; margin-top: -11px; border: 0; border-radius: 9px; background: var(--text); box-shadow: 0 3px 12px #000a; }
-  input::-moz-range-thumb { width: 34px; height: 34px; border: 0; border-radius: 9px; background: var(--text); box-shadow: 0 3px 12px #000a; }
+  label { font: 600 20px var(--display); } output { grid-area: 1 / 2; color: var(--soft); font-variant-numeric: tabular-nums; }
+  /* The fill ends under the middle of the knob, which stays inside the track at both ends. */
+  input { --halo: 0px; --fill: calc(12px + (100% - 24px) * var(--at, 0)); grid-column: 1 / -1; width: 100%; height: 44px; margin: 0; appearance: none; cursor: grab;
+    background: repeating-linear-gradient(90deg, #4a4f4a 0 1px, #0000 1px calc((100% - 1px) / 10)) center bottom 2px / calc(100% - 24px) 5px no-repeat; }
+  input:hover { --halo: 7px; } input:active { --halo: 11px; cursor: grabbing; }
+  input:focus-visible { --halo: 7px; outline-offset: 0; border-radius: 8px; }
+  input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #3f9a65, var(--add)) 0 / var(--fill) no-repeat #0a0b0a; box-shadow: 0 0 0 1px #ffffff17; }
+  input::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #3f9a65, var(--add)) 0 / var(--fill) no-repeat #0a0b0a; box-shadow: 0 0 0 1px #ffffff17; }
+  input::-webkit-slider-thumb { appearance: none; margin-top: -9px; width: 24px; height: 24px; border: 0; border-radius: 50%; background: radial-gradient(circle, #121312 0 3px, #0000 3.6px) #f4f4ee; box-shadow: 0 0 0 1px #0006, 0 2px 6px #000b, 0 0 0 var(--halo) #6fdc9a2e; transition: box-shadow .15s; }
+  input::-moz-range-thumb { width: 24px; height: 24px; border: 0; border-radius: 50%; background: radial-gradient(circle, #121312 0 3px, #0000 3.6px) #f4f4ee; box-shadow: 0 0 0 1px #0006, 0 2px 6px #000b, 0 0 0 var(--halo) #6fdc9a2e; transition: box-shadow .15s; }
   dl { display: flex; gap: clamp(18px, 2.2vw, 36px); margin: 0; } dt { color: var(--soft); font-size: 15px; white-space: nowrap; }
   dd { margin: 0; min-width: 3.4em; font: 600 clamp(1.5rem, 2.1vw, 2.1rem)/1.2 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .file dd { min-width: 6.4em; } .late dd { color: var(--add); } .late.some dd { color: var(--del); }
   .load { display: flex; gap: 10px; }
-  .linux { display: grid; white-space: nowrap; gap: 0; min-height: 60px; } .linux span { font-weight: 400; font-size: 14.5px; } .linux:disabled { --face: var(--add-row); --lit: var(--add-row); --edge: #07130c; color: var(--text); } .pause { min-height: 60px; min-width: 96px; }
+  .linux { display: grid; align-content: center; gap: 1px; min-height: 58px; } .linux strong { font-weight: 600; } .linux span { font-weight: 400; font-size: 14.5px; } .linux:disabled { --face: var(--add-row); --lit: var(--add-row); --rim: #6fdc9a40; color: var(--text); box-shadow: inset 0 0 0 1px var(--rim); }
+  .pause { min-height: 58px; min-width: 108px; } .go, .paused .bars { display: none; } .paused .go { display: block; fill: currentColor; }
   @media (max-width: 1240px) { .desk { grid-template-columns: 1fr auto; } .drive { grid-column: 1 / -1; } }
   @media (max-width: 760px) {
     .screen { height: 62svh; } .desk { grid-template-columns: minmax(0, 1fr); padding-block: 18px 26px; }
@@ -78,11 +82,11 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
   const set = (at: number) => {
     speed = SLOWEST * (fastest / SLOWEST) ** (at / 1000)
     dial.value = String(at)
-    dial.style.setProperty('--at', `${at / 10}%`)
+    dial.style.setProperty('--at', String(at / 1000))
     const round = 10 ** Math.max(0, Math.floor(Math.log10(speed)) - 1)
     says.textContent = `${number(Math.round(speed / round) * round)} lines a second`
   }
-  const run = (on: boolean) => { running = on; pause.textContent = on ? 'Pause' : 'Play'; last = 0 }
+  const run = (on: boolean) => { running = on; pause.querySelector('span')!.textContent = on ? 'Pause' : 'Play'; pause.classList.toggle('paused', !on); last = 0 }
   dial.oninput = () => { touched = true; set(+dial.value); if (!running) run(true); box.classList.remove('using') }
   pause.onclick = () => { run(!running); box.classList.remove('using') }
 

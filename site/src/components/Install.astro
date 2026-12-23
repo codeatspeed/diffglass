@@ -2,20 +2,21 @@
 const { command = 'npm install -g diffglass' } = Astro.props
 ---
 <button class="install" type="button" data-command={command} aria-label={`Copy: ${command}`}>
-  <code>{command}</code><span class="key" aria-live="polite">Copy</span>
+  <code>{command}</code><span class="key"><svg viewBox="0 0 16 16" aria-hidden="true"><g class="sheets"><rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/></g><path class="tick" d="m3 8.5 3.2 3.2L13 5"/></svg><span aria-live="polite">Copy</span></span>
 </button>
 <style>
-  .install { display: inline-flex; align-items: center; gap: 18px; max-width: 100%; padding: 6px 7px 11px 20px; border: 0; border-radius: 14px; background: #060706; box-shadow: inset 0 2px 6px #000, 0 1px 0 #ffffff1c; color: var(--text); cursor: pointer; font: inherit; }
+  .install { display: inline-flex; align-items: center; gap: 18px; max-width: 100%; min-height: 48px; padding: 5px 5px 5px 18px; border: 0; border-radius: 12px; background: #0a0b0a; box-shadow: inset 0 0 0 1px #ffffff1a, inset 0 1px 3px #000a; transition: box-shadow .15s; color: var(--text); cursor: pointer; font: inherit; }
   code { font-size: 16px; white-space: nowrap; } code::before { content: '$ '; color: var(--add); }
-  .key { min-height: 42px; min-width: 88px; padding: 0 16px; font-size: 16px; }
-  .install:hover .key { --face: var(--lit); } .install:active .key { translate: 0 5px; --deep: 0px; }
-  .install .done { --face: var(--add); --edge: var(--add-edge); color: var(--bg); }
-  @media (max-width: 420px) { .install { gap: 10px; padding-left: 13px; } code { font-size: 13.5px; } .key { min-width: 72px; padding: 0 10px; } }
+  .key { gap: 8px; min-height: 38px; min-width: 98px; padding: 0 13px; border-radius: 8px; font-size: 15.5px; }
+  .tick, .done .sheets { display: none; } .done .tick { display: block; }
+  .install:hover { box-shadow: inset 0 0 0 1px #ffffff2e, inset 0 1px 3px #000a; } .install:hover .key { --face: var(--lit); } .install:active .key { scale: .97; }
+  .install .done, .install:hover .done { --face: var(--add-row); --rim: #6fdc9a66; color: var(--add); }
+  @media (max-width: 420px) { .install { gap: 10px; padding-left: 13px; } code { font-size: 13.5px; } .key { min-width: 86px; padding: 0 10px; } }
 </style>
 <script>
   for (const b of document.querySelectorAll<HTMLButtonElement>('.install')) b.onclick = async () => {
-    const say = b.querySelector('span')!
-    try { await navigator.clipboard.writeText(b.dataset.command!); say.textContent = 'Copied'; say.classList.add('done') } catch { say.textContent = 'Failed' }
-    setTimeout(() => { say.textContent = 'Copy'; say.classList.remove('done') }, 1600)
+    const key = b.querySelector('.key')!, say = key.querySelector('span')!
+    try { await navigator.clipboard.writeText(b.dataset.command!); say.textContent = 'Copied'; key.classList.add('done') } catch { say.textContent = 'Failed' }
+    setTimeout(() => { say.textContent = 'Copy'; key.classList.remove('done') }, 1600)
   }
 </script>

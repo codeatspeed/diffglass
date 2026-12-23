@@ -20,7 +20,7 @@ const steps = [
         <li data-sample={s.sample} data-keys={s.keys}>
           <h3>{s.title}</h3>
           <p>{s.text}</p>
-          {s.key && <button type="button"><kbd>{s.key}</kbd>{s.does}</button>}
+          {s.key && <button type="button"><kbd class="cap">{s.key}</kbd>{s.does}</button>}
           <div class="clip-box"><Live kind="Recording">The Mac app. Larger screens get the live app here.</Live><Clip name={s.clip} label={s.label} /></div>
         </li>
       ))}
@@ -43,9 +43,7 @@ const steps = [
   h3 { font-size: clamp(1.7rem, 2.6vw, 2.6rem); line-height: 1.04; }
   li p { color: var(--soft); }
   li button { display: flex; align-items: center; gap: 14px; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--text); font: 500 17px var(--body); text-align: left; cursor: pointer; }
-  kbd { display: grid; place-items: center; min-width: 54px; height: 54px; border: 1px solid #434743; border-bottom-width: 5px; border-radius: 11px; background: var(--raised); font-size: 22px; transition: translate .08s, border-width .08s, background .15s; }
-  li button:hover kbd { background: var(--add-row); border-color: var(--add); }
-  li button:active kbd, .down kbd { translate: 0 3px; border-bottom-width: 2px; background: var(--add); color: var(--bg); }
+  kbd { min-width: 50px; height: 50px; font-size: 20px; }
   .stage { position: relative; }
   .frame { position: sticky; top: 9vh; height: 82vh; border: 1px solid #383c38; border-right: 0; border-radius: 16px 0 0 16px; overflow: hidden; background: #161616; box-shadow: 0 40px 120px #000c; }
   iframe { display: block; width: 100%; height: calc(100% - 40px); border: 0; }

@@ -8,9 +8,9 @@ const samples = [['reformatted', 'Reformatted'], ['moved', 'Moved code'], ['pict
   <div class="page">
     <header>
       <a class="logo" href={base} aria-label="Diffglass, home"><img src={`${base}icon.svg`} alt="" width="26" height="26"></a>
-      <nav aria-label="Samples">
-        {samples.map(([id, name]) => <button class="key" type="button" data-sample={id}>{name}</button>)}
-        <button class="key" type="button" data-sample="">Your own diff</button>
+      <nav class="pick-one" aria-label="Samples">
+        {samples.map(([id, name]) => <button type="button" data-sample={id}>{name}</button>)}
+        <button type="button" data-sample="">Your own diff</button>
       </nav>
       <span class="offline" role="status"></span>
       <a class="get key main" href={`${base}#install`}>Install</a>
@@ -24,13 +24,13 @@ const samples = [['reformatted', 'Reformatted'], ['moved', 'Moved code'], ['pict
   .page { display: grid; grid-template-rows: auto auto auto 1fr; height: 100dvh; }
   header { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--raised); font-size: 15px; }
   .logo { display: grid; flex: none; }
-  nav { display: flex; gap: 7px; padding: 2px 1px 0; min-width: 0; overflow-x: auto; scrollbar-width: none; margin-right: auto; }
-  .key { flex: none; min-height: 34px; margin-bottom: 4px; padding: 0 13px; border-radius: 8px; font-size: 15px; --deep: 4px; }
-  .key:active { translate: 0 4px; } .key[aria-pressed=true] { translate: 0 2px; --deep: 2px; }
+  nav { min-width: 0; padding: 3px; border-radius: 10px; overflow-x: auto; scrollbar-width: none; margin-right: auto; }
+  nav button { min-height: 32px; padding: 0 12px; border-radius: 7px; font-size: 15px; }
+  .key { flex: none; min-height: 38px; padding: 0 15px; border-radius: 9px; font-size: 15px; }
   .offline { flex: none; color: var(--soft); } .offline[data-ready] { color: var(--add); }
   .narrow { display: none; max-width: none; padding: 10px 16px; background: #2b2415; color: #e9dcc0; font-size: 15px; }
   iframe { grid-row: 4; display: block; width: 100%; height: 100%; border: 0; background: #161616; }
-  @media (max-width: 680px) { .offline { display: none; } .narrow { display: block; } .key { min-height: 42px; } }
+  @media (max-width: 680px) { .offline { display: none; } .narrow { display: block; } nav button { min-height: 40px; } .key { min-height: 46px; } }
 </style>
 <script>
   const frame = document.querySelector('iframe')!, says = document.querySelector<HTMLElement>('.offline')!

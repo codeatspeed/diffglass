@@ -22,18 +22,29 @@ a:hover { color: var(--add); }
 code, kbd, pre { font-family: var(--mono); }
 :focus-visible { outline: 2px solid var(--add); outline-offset: 3px; border-radius: 4px; }
 ::selection { background: var(--add-row); }
-/* Buttons are keys: they stand on an edge, and go down. */
-.key { --face: #2d312d; --lit: #3a3f3a; --edge: #0a0b0a; --deep: 5px; display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 50px; padding: 0 22px; border: 0; border-radius: 11px; margin-bottom: 5px;
-  background: linear-gradient(#ffffff12, #ffffff00 60%) var(--face); color: var(--text); font: 600 17px/1.2 var(--body); text-align: left; text-decoration: none; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation;
-  box-shadow: inset 0 1px #ffffff2e, inset 0 0 0 1px #ffffff12, 0 var(--deep) 0 var(--edge), 0 calc(var(--deep) + 1px) 0 #ffffff14; transition: translate .09s, box-shadow .09s, background-color .15s; }
-.key:hover { --face: var(--lit); color: var(--text); }
-.key:active, .key.down { translate: 0 5px; --deep: 0px; }
-.key.main { --face: var(--add); --lit: #8af0b4; --edge: var(--add-edge); color: var(--bg); }
-.key.down { --face: var(--add); color: var(--bg); }
-.key[aria-pressed=true] { translate: 0 3px; --deep: 2px; --face: var(--add-row); --lit: #1d5235; --edge: #07130c; box-shadow: inset 0 0 0 1.5px var(--add), 0 var(--deep) 0 var(--edge); }
-.key:disabled { cursor: default; }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+/* A button: a quiet plate with a lit upper edge. */
+.key { --face: #282b28; --lit: #323632; --rim: #ffffff17; display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 0 20px; border: 0; border-radius: 10px;
+  background: linear-gradient(#ffffff0d, #ffffff00) var(--face); color: var(--text); font: 550 16.5px/1.2 var(--body); text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation;
+  box-shadow: inset 0 0 0 1px var(--rim), inset 0 1px #ffffff14, 0 1px 2px #0007, 0 4px 12px -4px #0008; transition: scale .12s, background-color .15s, box-shadow .15s, color .15s; }
+.key:hover { --face: var(--lit); --rim: #ffffff2b; color: var(--text); }
+.key:active { scale: .975; }
+.key.main { --face: var(--add); --lit: #86e9ae; --rim: #ffffff38; color: #0b2015; box-shadow: inset 0 0 0 1px var(--rim), inset 0 1px #ffffff52, 0 1px 2px #0007, 0 6px 20px -6px #6fdc9a59; }
+.key.main:hover { color: #0b2015; }
+.key:disabled { cursor: default; scale: none; }
+.key svg, .pick-one svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+/* A choice of one: a sunk rail, with the chosen part raised on it. */
+.pick-one { display: inline-flex; gap: 2px; max-width: 100%; padding: 4px; border-radius: 12px; background: #0a0b0a; box-shadow: inset 0 0 0 1px #ffffff12, inset 0 1px 3px #000a; }
+.pick-one button { flex: none; min-height: 40px; padding: 0 16px; border: 0; border-radius: 8px; background: none; color: var(--soft); font: 500 16px/1.2 var(--body); text-align: left; white-space: nowrap; cursor: pointer; touch-action: manipulation; transition: background-color .15s, color .15s, box-shadow .15s; }
+.pick-one button:hover { background: #ffffff0d; color: var(--text); }
+.pick-one button[aria-pressed=true] { background: linear-gradient(#ffffff0f, #ffffff00) #303430; color: var(--text); box-shadow: inset 0 0 0 1px #ffffff1a, inset 0 1px #ffffff17, 0 1px 3px #000b; }
+.pick-one :focus-visible { outline-offset: -2px; border-radius: 8px; }
+/* Only a key of the keyboard looks like one, and goes down. */
+.cap { display: inline-grid; place-items: center; padding: 0 0 3px; border: 0; border-radius: 9px; background: linear-gradient(#383c38, #2a2d2a); color: var(--text); font: 550 18px/1 var(--body); cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation;
+  box-shadow: inset 0 0 0 1px #ffffff14, inset 0 1px #ffffff24, inset 0 -3px #00000052, 0 2px 4px #0008; transition: translate .08s, background .12s, color .12s, box-shadow .08s; }
+.cap:hover, button:hover > .cap { background: linear-gradient(#444944, #343834); }
+.cap:active, .cap.down, .down .cap, button:active > .cap { translate: 0 2px; background: var(--add); color: #0b2015; box-shadow: inset 0 0 0 1px #ffffff38, inset 0 -1px #0000003d, 0 0 #0000; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, ::before, ::after { transition-duration: 0s !important; } }
 /* Over a live window, until it is clicked. */
 .cover { position: absolute; inset: 0; display: grid; place-items: end center; padding: 22px; border: 0; background: none; cursor: pointer; }
-.cover .key { opacity: 0; transition: opacity .15s, translate .09s, box-shadow .09s; } .cover:hover .key, .cover:focus-visible .key { opacity: 1; }
-.cover:active .key { translate: 0 5px; --deep: 0px; } .using .cover { display: none; }
+.cover .key { --face: #282b28e6; opacity: 0; transition: opacity .15s, scale .12s; } .cover:hover .key, .cover:focus-visible .key { opacity: 1; }
+.cover:active .key { scale: .975; } .using .cover { display: none; }
