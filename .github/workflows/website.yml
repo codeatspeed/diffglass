@@ -1,0 +1,69 @@
+# Builds the website and puts it on GitHub Pages. While the repository is private there is nowhere to put it: then this
+# only runs when it is started by hand, and only builds.
+name: Website
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      WASI_RT: libclang_rt-35.0+m
+      WASI_RT_SHA: 3c0d73943ef0404621f9ed15fde5d954f3b984c594bf8e8ba30c15633501fd85
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install LLVM, Blood and the WebAssembly runtime
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy clang-19 lld-19 llvm-19
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh --version 0.0.19
+          rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          mkdir "$RUNNER_TEMP/rt"
+          curl -fsSL -o "$RUNNER_TEMP/rt.tar.gz" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/$WASI_RT.tar.gz"
+          echo "$WASI_RT_SHA  $RUNNER_TEMP/rt.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/rt.tar.gz" -C "$RUNNER_TEMP/rt"
+          echo "DIFFGLASS_WASM_RT=$(find "$RUNNER_TEMP/rt" -path '*wasm32-unknown-wasi/libclang_rt.builtins.a' | head -1)" >> "$GITHUB_ENV"
+      - name: Build and test the page
+        run: |
+          web/build.sh
+          node --test web/test.mjs
+      - name: Build the website
+        working-directory: site
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist
+
+  deploy:
+    if: ${{ !github.event.repository.private }}
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.put.outputs.page_url }}
+    steps:
+      - id: put
+        uses: actions/deploy-pages@v5
