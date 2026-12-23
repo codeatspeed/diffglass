@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { EV, HEADER, HEADER_BYTES, HEADER_WORDS, decodeWakeup } from '../dist/js/abi.js'
+import { EV, HEADER, HEADER_BYTES, HEADER_WORDS, RUN, decodeWakeup } from '../dist/js/abi.js'
 
 const { module, instance: { exports: w } } =
   await WebAssembly.instantiate(readFileSync(new URL('../dist/surface.wasm', import.meta.url)))
 const FRAME_NS = 8_333_333n
 const PALETTE_OPEN = 2
+const RUN_BYTES = 64, TRIM_CAP = 4
 const KEY = { esc: 27, enter: 13, down: 63233 }
 
 const TWO = `--- a/src/one.rs
@@ -40,6 +41,19 @@ function open(width = 1200, height = 800) {
       w.blood_free(at, Math.max(n, 1))
       const wakeup = decodeWakeup(v.getUint32(HEADER.flags, true), v.getBigUint64(HEADER.deadlineNs, true))
       return { text, runs: v.getUint32(HEADER.runs, true), focus: v.getBigUint64(HEADER.focus, true), moving: wakeup.kind === 'now' }
+    },
+    /// The text runs of the last frame, as `{ height, size, align }`.
+    runs(n) {
+      const at = w.blood_alloc(n * RUN_BYTES, 16)
+      assert.equal(w.read_surface_runs(h, at, n), n)
+      const v = new DataView(w.memory.buffer, at, n * RUN_BYTES)
+      const out = Array.from({ length: n }, (_, i) => ({
+        height: v.getFloat32(i * RUN_BYTES + RUN.rect + 12, true),
+        size: v.getUint16(i * RUN_BYTES + RUN.sizeMilli, true) / 16,
+        align: v.getUint8(i * RUN_BYTES + RUN.align),
+      }))
+      w.blood_free(at, n * RUN_BYTES)
+      return out
     },
     input(kind, mods, a, b = 0) { w.bdiff_input(h, now, kind, mods, a, b) },
     key(code, mods = 0) { this.input(EV.key, mods, typeof code === 'string' ? code.charCodeAt(0) : code) },
@@ -76,6 +90,19 @@ test('a dropped file renders its files and rows', () => {
   assert.equal(p.load(TWO), 8)
   const { text } = p.step()
   for (const s of ['src/one.rs', 'two.py', 'beta']) assert.ok(text.includes(s), s)
+})
+
+// macOS starts an untrimmed line at the top of a box this tall; the browser hides that mistake.
+test('every line in a tall box asks to be centered', () => {
+  const p = open()
+  const check = () => {
+    const tall = p.runs(p.step().runs).filter(r => r.height > r.size * 2.2)
+    assert.ok(tall.length > 0)
+    assert.deepEqual(tall.filter(r => !(r.align & TRIM_CAP)), [])
+  }
+  check()
+  p.load(TWO)
+  check()
 })
 
 test('input that is not a diff, not UTF-8, or empty is reported', () => {
