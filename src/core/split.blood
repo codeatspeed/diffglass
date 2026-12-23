@@ -21,6 +21,10 @@ pub struct Lines {
     pub lines: Vec<Line> = []
     /// The line of each file's header.
     pub file_starts: Vec<u32> = []
+    /// What may come out differently when more rows follow: the last run of changes, or the last line.
+    /// The row it starts with, and its line.
+    priv open_row: u32 = 0
+    priv open_line: u32 = 0
 }
 
 @derive(Copy, Eq, Show)
@@ -43,11 +47,38 @@ priv fn is_marker(r: diffglass.parser.DiffRow) -> bool {
 /// `mates` comes from `space.mates`, or is empty: rows that are mates stand on one line.
 pub fn lay_out(doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates: [u32]) -> Lines {
     let out = Lines {}
-    let n = doc.base
-    out.lines.reserve(n)
-    let i: u64 = 0
+    out.lines.reserve(doc.base)
+    extend(mut out, doc, how, closed, mates, true)
+    out
+}
+
+pub fn Lines.new() -> Lines { Lines {} }
+
+/// Goes back to the heading of file `f`, whose lines are to be laid out again.
+pub fn Lines.back_to(mut l: Lines, doc: diffglass.parser.DiffDoc, f: u64) {
+    if f >= l.file_starts.len() { return }
+    l.open_row = doc.files[f].start_row
+    l.open_line = l.file_starts[f]
+}
+
+/// The first row that `extend` looks at again.
+pub fn Lines.next_row(l: Lines) -> u64 { l.open_row.to_u64() }
+
+/// Lays out the rows that were added since the last time. `more` says that added rows may still follow
+/// in the last hunk.
+pub fn extend(mut out: Lines, doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates: [u32], more: bool) {
+    let i = out.open_row.to_u64()
     let gap: u64 = 0
+    out.lines.truncate(out.open_line.to_u64())
+    let files = out.file_starts.len()
+    while files > 0 && out.file_starts[files - 1] >= out.open_line { files -= 1 }
+    out.file_starts.truncate(files)
+    // The gap at the end of a file stands above the next one's heading, and was laid out with that file.
+    if i > 0 { while gap < doc.gaps.len() && (doc.gaps[gap].at.to_u64() < i || (doc.gaps[gap].at.to_u64() == i && doc.gaps[gap].tail())) { gap += 1 } }
+    let n = doc.base
     while i < n {
+        out.open_row = i.to_u32()
+        out.open_line = out.lines.len().to_u32()
         while gap < doc.gaps.len() && doc.gaps[gap].at.to_u64() <= i {
             let g = doc.gaps[gap]
             gap += 1
@@ -82,6 +113,7 @@ pub fn lay_out(doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates
                 l = l_end + 1
                 r = r_end + 1
             }
+            if i >= n { out.settle(doc, left, right, i, mates.len() > 0, more) }
             continue
         }
         if how.airy && r.kind == .HunkHeader {
@@ -103,8 +135,32 @@ pub fn lay_out(doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates
         }
     }
     for g in doc.gaps[gap..doc.gaps.len()] { if g.at.to_u64() == n && !is_closed(closed, g.file) { open(mut out, doc, g, how) } }
-    out
 }
+
+/// Rows from `from` on now have numbers `by` higher.
+pub fn Lines.renumber(mut l: Lines, from: u32, by: u32) {
+    for i in 0..l.lines.len() {
+        if l.lines[i].left >= from && l.lines[i].left != NONE { l.lines[i].left += by }
+        if l.lines[i].right >= from && l.lines[i].right != NONE { l.lines[i].right += by }
+    }
+}
+
+/// The diff ends, so far, in a run of changes: removed rows from `left`, added ones from `right`. What
+/// has no other side to wait for stays as it is, so a new file of any length costs no more than its rows.
+priv fn Lines.settle(mut l: Lines, doc: diffglass.parser.DiffDoc, left: u64, right: u64, end: u64, mates: bool, more: bool) {
+    let last = end - 1
+    while last > left && is_marker(doc.rows[last]) { last -= 1 }
+    let alone = if last >= right { last - right >= right - left && (!mates || left == right) } else { !more }
+    if !alone { return }
+    let first = l.open_line.to_u64()
+    let at = l.lines.len() - 1
+    while at > first && !l.lines[at].shows(last) { at -= 1 }
+    while at > first && l.lines[at - 1].shows(last) { at -= 1 }
+    l.open_row = last.to_u32()
+    l.open_line = at.to_u32()
+}
+
+priv fn Line.shows(l: Line, row: u64) -> bool { l.left.to_u64() == row || l.right.to_u64() == row }
 
 priv fn is_closed(closed: [bool], f: u32) -> bool { f.to_u64() < closed.len() && closed[f.to_u64()] }
 

@@ -111,25 +111,71 @@ pub fn parse_diff(move input: str) -> DiffDoc requires input.len() <= MAX_INPUT 
 pub fn parse_pictures(move input: str) -> DiffDoc requires input.len() <= MAX_INPUT { parse(move input, true) }
 
 priv fn parse(move input: str, fetchable: bool) -> DiffDoc {
-    let rows: Vec<DiffRow> = []
-    let files: Vec<FileEntry> = []
-    let b: [u8] = input
+    let doc = DiffDoc { text: move input }
+    let r = Reader.new(fetchable)
+    r.read(mut doc, true)
+    doc
+}
+
+/// Reads a diff that is still arriving: where it stopped, and what it knew there. Text is added to
+/// `DiffDoc.text`, and `read` turns what is new into rows. The last file may get more of them.
+@derive(Copy)
+pub struct Reader {
+    priv at: u64 = 0
+    priv hunk: Hunk = Hunk { old_no: 0, new_no: 0, old_left: 0, new_left: 0 }
+    /// The open file still takes its path from the next `---`/`+++` pair.
+    priv want_paths: bool = false
+    priv added: u32 = 0
+    priv removed: u32 = 0
+    priv file: u32 = 0
+    /// The open file's `index` and `rename from` lines, as ranges of the text.
+    priv ids_from: u64 = 0
+    priv ids_to: u64 = 0
+    priv renamed_from: u64 = 0
+    priv renamed_to: u64 = 0
+    /// Every changed image gets preview rows.
+    priv fetchable: bool = false
+    /// Lines changed in the files before the open one.
+    priv total_added: u64 = 0
+    priv total_removed: u64 = 0
+}
+
+pub fn Reader.new(fetchable: bool) -> Reader { Reader { fetchable } }
+
+/// Whether the hunk being read has added lines to come.
+pub fn Reader.adds(r: Reader) -> bool { r.hunk.new_left > 0 }
+
+/// Adds the rows of the lines that are complete; with `last`, of all that is left. Rows that were not
+/// in the diff keep standing behind it, so their numbers grow by as many.
+pub fn Reader.read(mut state: Reader, mut doc: DiffDoc, last: bool) requires doc.text.len() <= MAX_INPUT {
+    let text = std.mem.take(mut doc.text)
+    let rows = std.mem.take(mut doc.rows)
+    let files = std.mem.take(mut doc.files)
+    let pictures = std.mem.take(mut doc.pictures)
+    let old_base = doc.base
+    let behind: Vec<DiffRow> = []
+    if rows.len() > old_base {
+        for r in rows[old_base..rows.len()] { behind.push(r) }
+        rows.truncate(old_base)
+    }
+    let b: [u8] = text
     let n = b.len()
     // An average diff line is ~40 bytes; one reservation saves the regrowth copies.
-    rows.reserve(n / 40 + 16)
-    let hunk = Hunk { old_no: 0, new_no: 0, old_left: 0, new_left: 0 }
-    // The open file still takes its path from the next `---`/`+++` pair.
-    let want_paths = false
-    let added: u32 = 0
-    let removed: u32 = 0
-    let file: u32 = 0
-    let pictures: Vec<diffglass.pictures.Picture> = []
-    // The open file's `index` and `rename from` lines, as ranges of `b`.
-    let ids = (0u64, 0u64)
-    let renamed = (0u64, 0u64)
-    let at: u64 = 0
+    if state.at == 0 && last { rows.reserve(n / 40 + 16) }
+    // Locals, because this is the hot loop.
+    let r = state
+    let hunk = r.hunk
+    let want_paths = r.want_paths
+    let fetchable = r.fetchable
+    let (added, removed) = (r.added, r.removed)
+    let file = r.file
+    let ids = (r.ids_from, r.ids_to)
+    let renamed = (r.renamed_from, r.renamed_to)
+    let (total_added, total_removed) = (r.total_added, r.total_removed)
+    let at = r.at
     while at < n {
         let nl = std.bytes.find_byte(b, at, n, '\n')
+        if nl >= n && !last { break }
         let end = if nl > at && b[nl - 1] == '\r' { nl - 1 } else { nl }
         let c: u8 = if at < end { b[at] } else { ' ' }
         if hunk.old_left > 0 || hunk.new_left > 0 {
@@ -176,6 +222,8 @@ priv fn parse(move input: str, fetchable: bool) -> DiffDoc {
             let combined = has(b, at, end, "diff --cc ") || has(b, at, end, "diff --combined ")
             if combined || has(b, at, end, "diff --git ") {
                 close_file(mut files, rows.len(), added, removed)
+                total_added += added.to_u64()
+                total_removed += removed.to_u64()
                 added = 0
                 removed = 0
                 let path = if combined {
@@ -199,6 +247,9 @@ priv fn parse(move input: str, fetchable: bool) -> DiffDoc {
                 }
                 rows.push(DiffRow { kind: .HunkHeader, file_idx: file, start: at.to_u32(), len: (end - at).to_u32() })
             }
+        } else if c == '-' && !last && has(b, at, end, "--- ") && std.bytes.find_byte(b, nl + 1, n, '\n') >= n {
+            // Only the next line tells whether this is a file's header.
+            break
         } else if c == '-' && has(b, at, end, "--- ") && nl + 1 < n && has(b, nl + 1, n, "+++ ") {
             let nl2 = std.bytes.find_byte(b, nl + 1, n, '\n')
             let end2 = if b[nl2 - 1] == '\r' { nl2 - 1 } else { nl2 }
@@ -212,6 +263,8 @@ priv fn parse(move input: str, fetchable: bool) -> DiffDoc {
                 want_paths = false
             } else {
                 close_file(mut files, rows.len(), added, removed)
+                total_added += added.to_u64()
+                total_removed += removed.to_u64()
                 added = 0
                 removed = 0
                 file = open_file(mut files, mut rows, at, end, move path)
@@ -249,13 +302,32 @@ priv fn parse(move input: str, fetchable: bool) -> DiffDoc {
         at = nl + 1
     }
     close_file(mut files, rows.len(), added, removed)
-    let total_added: u64 = 0
-    let total_removed: u64 = 0
-    for f in files {
-        total_added += f.added_count.to_u64()
-        total_removed += f.removed_count.to_u64()
+    doc.added = total_added + added.to_u64()
+    doc.removed = total_removed + removed.to_u64()
+    doc.base = rows.len()
+    let (ids_from, ids_to) = ids
+    let (renamed_from, renamed_to) = renamed
+    state = Reader { at: std.num.min(at, n), hunk, want_paths, added, removed, file, ids_from, ids_to, renamed_from, renamed_to, fetchable, total_added, total_removed }
+    for x in behind { rows.push(x) }
+    doc.text = move text
+    doc.rows = move rows
+    doc.files = move files
+    doc.pictures = move pictures
+    if behind.len() > 0 { doc.shift(old_base.to_u32(), (doc.base - old_base).to_u32()) }
+}
+
+/// Rows from `from` on now have numbers `by` higher.
+priv fn DiffDoc.shift(mut doc: DiffDoc, from: u32, by: u32) {
+    if by == 0 { return }
+    for i in 0..doc.inserts.len() {
+        doc.inserts[i].row += by
+        if doc.inserts[i].after >= from { doc.inserts[i].after += by }
     }
-    DiffDoc { base: rows.len(), text: move input, rows: move rows, files: move files, pictures: move pictures, added: total_added, removed: total_removed }
+    for i in 0..doc.gaps.len() {
+        doc.gaps[i].row += by
+        if doc.gaps[i].head >= from { doc.gaps[i].head += by }
+    }
+    diffglass.rich.shift(mut doc, by)
 }
 
 /// Opens the preview of `f`; its status still says whether a side is missing.

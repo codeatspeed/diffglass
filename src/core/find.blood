@@ -34,6 +34,9 @@ pub fn Find.start(mut f: Find, move query: str, rows: u64) {
     f.query = move query
 }
 
+/// The document has `rows` rows now.
+pub fn Find.more(mut f: Find, rows: u64) { if f.query.len() > 0 && !f.full() { f.rows = rows } }
+
 pub fn Find.running(f: Find) -> bool { f.next < f.rows }
 /// Whether there may be more matches than `matches` holds.
 pub fn Find.full(f: Find) -> bool { f.matches.len() >= LIMIT }

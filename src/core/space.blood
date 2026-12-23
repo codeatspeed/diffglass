@@ -12,10 +12,17 @@ priv const MOST: u64 = 250_000
 
 /// For every row, the row it is a mate of, `NEAR` or `NONE`.
 pub fn mates(doc: diffglass.parser.DiffDoc) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity<u32>(doc.rows.len())
+    extend(mut out, doc, 0)
+    out
+}
+
+/// Works out the mates from row `from` on again, which no run of changes goes across.
+pub fn extend(mut out: Vec<u32>, doc: diffglass.parser.DiffDoc, from: u64) {
     let n = doc.rows.len()
-    let out: Vec<u32> = Vec.with_capacity<u32>(n)
-    for _i in 0..n { out.push(NONE) }
-    let i: u64 = 0
+    out.truncate(from)
+    for _i in out.len()..n { out.push(NONE) }
+    let i = from
     while i < n {
         if doc.rows[i].kind != .Removed { i += 1; continue }
         let left = i
@@ -24,7 +31,6 @@ pub fn mates(doc: diffglass.parser.DiffDoc) -> Vec<u32> {
         while i < n && doc.rows[i].kind == .Added { i += 1 }
         if i > mid { run(doc, left, mid, i, mut out) }
     }
-    out
 }
 
 priv fn run(doc: diffglass.parser.DiffDoc, left: u64, mid: u64, end: u64, mut out: Vec<u32>) {

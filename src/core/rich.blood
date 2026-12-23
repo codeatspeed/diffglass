@@ -113,6 +113,12 @@ pub fn toggle(mut doc: diffglass.parser.DiffDoc, f: u64) {
 
 // ── A line being written ──────────────────────────────────────────────────────────────────────
 
+/// The rows that were not in the diff got numbers `by` higher.
+pub fn shift(mut doc: diffglass.parser.DiffDoc, by: u32) {
+    for i in 0..doc.dressed.len() { doc.dressed[i].more += by }
+    doc.prose.first += by.to_u64()
+}
+
 pub struct Page { pub text: std.bytes.Bytes, spans: Vec<syntax.Span> = [], from: Vec<u32> = [], start: u64 = 0 }
 
 pub fn Page.new() -> Page { Page { text: std.bytes.Bytes.new() } }

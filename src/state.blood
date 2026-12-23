@@ -290,7 +290,7 @@ pub struct State {
     /// What `lines` was wrapped at.
     priv cols: u64 = 0
     /// The lines that scroll, for this layout and the open files.
-    pub lines: diffglass.split.Lines = diffglass.split.Lines {}
+    pub lines: diffglass.split.Lines = diffglass.split.Lines.new()
     /// The keys of files with something saved (see `saved`); the host fills it in before `load`.
     pub known: Vec<u64> = []
     /// Every file's key, once one is needed.
@@ -357,6 +357,15 @@ pub struct State {
     /// The host can read files the diff is about, so unmodified lines can be opened.
     pub openable: bool = false
     priv asks: Vec<Ask> = []
+    /// More of the diff is on its way. The host says in `progress` how far it is.
+    pub loading: bool = false
+    pub progress: str = ""
+    priv reader: diffglass.parser.Reader = diffglass.parser.Reader.new(false)
+    /// Files that were marked before all of them was here, so what they are saved under is not known yet.
+    priv late: Vec<u64> = []
+    /// Files `asked` has seen, and files the tree was built with.
+    priv recalled: u64 = 0
+    priv treed: u64 = 0
     /// The host can read the diff again, and should.
     pub reloadable: bool = false
     pub reload_wanted: bool = false
@@ -477,13 +486,27 @@ priv fn side_max(s: State) -> f32 {
 
 /// Replaces the document. `text` moves in and is never copied.
 pub fn State.load(mut s: State, move text: str) {
+    s.begin()
+    grow(mut s, move text, true)
+    complete(mut s, "")
+}
+
+/// Replaces the document with one that is still arriving: `more` adds to it and `finish` ends it.
+/// What is there can be read, searched and marked like any diff.
+pub fn State.begin(mut s: State) {
     for p in s.doc.pictures {
         for side in [p.old, p.new] { if side.image != 0 { s.released.push(side.image) } }
     }
     s.picture_held = .None
-    s.doc = if s.fetchable { diffglass.parser.parse_pictures(move text) } else { diffglass.parser.parse_diff(move text) }
-    s.body = s.doc.rows.len()
-    s.body_texts = s.doc.texts.len()
+    s.doc = diffglass.parser.DiffDoc {}
+    s.reader = diffglass.parser.Reader.new(s.fetchable)
+    s.loading = true
+    s.progress = ""
+    s.late = []
+    s.recalled = 0
+    s.treed = 0
+    s.body = 0
+    s.body_texts = 0
     s.notes = []
     s.raws = []
     s.threads = []
@@ -491,7 +514,7 @@ pub fn State.load(mut s: State, move text: str) {
     s.thread_at = .None
     s.outdated = 0
     s.head = ""
-    s.remarks_wanted = s.on_github
+    s.remarks_wanted = false
     s.remarks_load = if s.on_github { .Loading } else { .Unasked }
     s.review = Review {}
     s.parcel = .None
@@ -504,25 +527,12 @@ pub fn State.load(mut s: State, move text: str) {
     s.viewed = []
     s.keys = []
     s.file_icons = []
-    for f in 0..s.doc.files.len() {
-        s.closed.push(diffglass.generated.is_generated(s.doc, f))
-        s.viewed.push(false)
-        s.file_icons.push(diffglass.icons.of(s.doc.files[f].path))
-    }
-    let max_no: u32 = 0
+    s.paths = []
     s.no_digits = 4
-    let max_line: u32 = 0
-    for r in s.doc.rows {
-        max_no = std.num.max(max_no, std.num.max(r.old_no, r.new_no))
-        max_line = std.num.max(max_line, r.len)
-    }
-    s.max_line = max_line.to_u64()
-    fit_number(mut s, max_no)
-    s.moves.start(s.doc, s.closed)
-    // One of ordinary size takes no time worth a second frame.
-    if s.doc.base <= diffglass.moved.STEP { while s.moves.running() { s.moves.step(s.doc) } }
-    s.mates = if s.no_space { diffglass.space.mates(s.doc) } else { [] }
-    s.lines = diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.mates)
+    s.max_line = 0
+    s.moves = diffglass.moved.Moves.new()
+    s.mates = []
+    s.lines = diffglass.split.Lines.new()
     s.cols = s.layout().cols
     s.cache.reset()
     s.scroll = 0.0
@@ -531,8 +541,8 @@ pub fn State.load(mut s: State, move text: str) {
     s.glide = motion.rest(0.0)
     s.active = 0
     s.filter = Filter {}
-    s.tree = diffglass.tree.build(s.doc.files, picked(s))
-    s.marker = motion.rest(marker_y(s))
+    s.tree = diffglass.tree.Tree {}
+    s.marker = motion.rest(0.0)
     s.last_ns = 0
     s.dragging = false
     s.drag_over = false
@@ -546,10 +556,122 @@ pub fn State.load(mut s: State, move text: str) {
     s.clear_selection()
     s.copy_wanted = false
     s.parse_us = 0
-    s.note = if s.has_doc() { "" } else { s.empty.clone() }
-    s.paths = []
-    for f in s.doc.files { s.paths.push(f.path.clone()) }
+    s.note = ""
+}
+
+/// The next part of the diff that is arriving, up to the end of a line. Returns whether it still fits.
+pub fn State.more(mut s: State, move text: str) -> bool {
+    if !s.loading { return true }
+    if s.doc.text.len() + text.len() > diffglass.parser.MAX_INPUT { return false }
+    grow(mut s, move text, false)
     s.refresh()
+    true
+}
+
+/// The diff is all here, or `why` says what stopped it.
+pub fn State.finish(mut s: State, why: str) {
+    if !s.loading { return }
+    grow(mut s, "", true)
+    complete(mut s, why)
+}
+
+priv fn complete(mut s: State, why: str) {
+    s.loading = false
+    s.progress = ""
+    s.note = if why != "" { why.clone() } else if s.has_doc() { "" } else { s.empty.clone() }
+    s.remarks_wanted = s.on_github && s.has_doc()
+    if !s.remarks_wanted { s.remarks_load = .Unasked }
+    // Code can come back at the very end, so moves are looked for once.
+    s.moves.start(s.doc, s.closed)
+    // One of ordinary size takes no time worth a second frame.
+    if s.doc.base <= diffglass.moved.STEP { while s.moves.running() { s.moves.step(s.doc) } }
+    s.refresh()
+}
+
+/// Whether file `f` may still get more lines.
+pub fn State.partial(s: State, f: u64) -> bool { s.loading && f + 1 >= s.doc.files.len() }
+
+/// Reads `text` as the next part of the document. Only what the last file so far may have changed is
+/// worked out again, so the time it takes goes by what is new.
+priv fn grow(mut s: State, move text: str, last: bool) {
+    let old = s.doc.files.len()
+    let from = old.saturating_sub(1)
+    let base = s.doc.base
+    let behind = s.doc.rows.len() > base
+    let young = old > 0 && s.doc.files[from].row_count < 40
+    let folded = s.tree.closed(s.doc.files)
+    if s.doc.text.len() == 0 { s.doc.text = move text }
+    else if text.len() > 0 { try { std.text.push_utf8(mut s.doc.text, text)? } catch { _ => () } }
+    s.reader.read(mut s.doc, last)
+    let by = (s.doc.base - base).to_u32()
+    s.body += by.to_u64()
+    if behind { renumber(mut s, base.to_u32(), by) }
+    // Whether the last file so far turned out to be one that starts closed.
+    let judged = false
+    s.keys.truncate(from)
+    s.paths.truncate(from)
+    s.file_icons.truncate(from)
+    for f in from..s.doc.files.len() {
+        s.paths.push(s.doc.files[f].path.clone())
+        s.file_icons.push(diffglass.icons.of(s.doc.files[f].path))
+        if f >= old {
+            s.closed.push(diffglass.generated.is_generated(s.doc, f))
+            s.viewed.push(false)
+        } else if young && !s.closed[f] && diffglass.generated.is_generated(s.doc, f) {
+            s.closed[f] = true
+            judged = true
+        }
+    }
+    let max_no: u32 = 0
+    let max_line: u32 = 0
+    for r in s.doc.rows[base..s.doc.base] {
+        max_no = std.num.max(max_no, std.num.max(r.old_no, r.new_no))
+        max_line = std.num.max(max_line, r.len)
+    }
+    s.max_line = std.num.max(s.max_line, max_line.to_u64())
+    // Making room later means wrapping every line again, so a large diff has it from early on.
+    fit_number(mut s, if s.doc.base > 100_000 { std.num.max(max_no, 100_000u32) } else { max_no })
+    if s.doc.files.len() > 0 {
+        if judged { s.lines.back_to(s.doc, from) }
+        let row = s.lines.next_row()
+        // New rows may be what the ones right before them changed into.
+        s.cache.forget(std.num.min(row, base.saturating_sub(2 * diffglass.words.REACH)))
+        if s.no_space { diffglass.space.extend(mut s.mates, s.doc, row) }
+        if old > 0 && s.layout().cols != s.cols {
+            // Longer line numbers left less room for the lines.
+            let at = pin(s)
+            lay_out_at(mut s, at)
+        } else {
+            diffglass.split.extend(mut s.lines, s.doc, s.layout(), s.closed, s.mates, s.reader.adds())
+            s.cols = s.layout().cols
+            let gone = if s.selection is .Some(x) { let (_, b) = x.span(); b.line >= s.line_count() } else { false }
+            if gone { s.clear_selection() }
+        }
+        s.scroll = std.num.min(s.scroll, s.max_scroll())
+        // The tree is built whole, so a long one waits until there is more to add.
+        if last || s.treed < 2000 || s.doc.files.len() - s.treed > s.treed / 8 {
+            s.treed = s.doc.files.len()
+            s.tree = diffglass.tree.build(s.doc.files, picked(s))
+            s.tree.close(s.doc.files, folded)
+            if !motion.moving(s.marker) { s.marker = motion.rest(marker_y(s)) }
+        }
+    }
+    if s.finding { s.find.more(s.doc.base) }
+    let late = std.mem.replace(mut s.late, [])
+    for f in late { save_file(mut s, f) }
+}
+
+/// Rows from `from` on now have numbers `by` higher; `DiffDoc` has seen to its own.
+priv fn renumber(mut s: State, from: u32, by: u32) {
+    if by == 0 { return }
+    s.lines.renumber(from, by)
+    for i in 0..s.notes.len() { for k in 0..s.notes[i].rows.len() { if s.notes[i].rows[k] >= from { s.notes[i].rows[k] += by } } }
+    for i in 0..s.thread_rows.len() { s.thread_rows[i] += by }
+    if std.mem.replace(mut s.draft, .None) is .Some(d) {
+        for k in 0..d.note.rows.len() { if d.note.rows[k] >= from { d.note.rows[k] += by } }
+        s.draft = .Some(move d)
+    }
+    s.cache.reset()
 }
 
 /// Puts a newer version of the same diff in place. The page, closed files, the filter and the search
@@ -923,7 +1045,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 cmds.focus(note_field())
             }
         }
-        .Reload => { s.menu = false; s.reload_wanted = s.reloadable }
+        .Reload => { s.menu = false; s.reload_wanted = s.reloadable && !s.loading }
         .NoteEdit { at } => open_note(mut s, at, mut cmds)
         .NoteText { text } => {
             if std.mem.replace(mut s.draft, .None) is .Some(d) {
@@ -1228,7 +1350,8 @@ priv fn want_pictures(mut s: State, first: u64, last: u64) {
     if s.doc.pictures.len() == 0 { return }
     let (from, to) = s.pictures_in(first, last)
     for at in from..to {
-        if !s.picture_open(at) { continue }
+        // The image may be in the patch, and not all of it here.
+        if !s.picture_open(at) || s.partial(s.doc.pictures[at].file.to_u64()) { continue }
         for old in [true, false] {
             if s.doc.pictures[at].side(old).load == .Unasked { set_side(mut s, at, old, diffglass.pictures.Side { load: .Wanted }) }
         }
@@ -1826,6 +1949,7 @@ priv fn press_gap(mut s: State, side: Side, y: f32, all: bool) -> bool {
 
 /// Opens the gap at header `row` of file `f`, or with 0 all of them, once the contents are here.
 priv fn show_more(mut s: State, f: u64, row: u64, all: bool) {
+    if s.partial(f) { return }
     if has_gaps(s, f) { widen(mut s, f, row, all); return }
     let rest: Vec<Ask> = []
     for a in s.asks {
@@ -1849,7 +1973,7 @@ priv fn widen(mut s: State, f: u64, row: u64, all: bool) {
 }
 
 priv fn toggle_whole(mut s: State, f: u64) {
-    if !s.openable { return }
+    if !s.openable || s.partial(f) { return }
     if s.closed[f] { set_closed(mut s, f, false) }
     let whole = has_gaps(s, f)
     for g in s.doc.gaps { if g.file.to_u64() == f && g.left() > 0 { whole = false } }
@@ -1869,7 +1993,7 @@ priv fn toggle_whole(mut s: State, f: u64) {
 
 /// Switches a Markdown file or a table between how it reads and its source.
 priv fn toggle_rich(mut s: State, f: u64) {
-    if diffglass.rich.kind_of(s.doc.files[f].path) is .None { return }
+    if diffglass.rich.kind_of(s.doc.files[f].path) is .None || s.partial(f) { return }
     if s.closed[f] { set_closed(mut s, f, false) }
     let at = pin(s)
     drop_note_rows(mut s)
@@ -1962,12 +2086,18 @@ priv fn save_settings(mut s: State) {
     })
 }
 
-priv fn need_keys(mut s: State) {
-    if s.keys.len() == s.doc.files.len() { return }
-    for f in 0..s.doc.files.len() { s.keys.push(diffglass.saved.key(s.doc, f)) }
+priv fn need_keys(mut s: State) { keys_to(mut s, s.doc.files.len()) }
+
+priv fn keys_to(mut s: State, end: u64) {
+    for f in s.keys.len()..end { s.keys.push(diffglass.saved.key(s.doc, f)) }
 }
 
 priv fn save_file(mut s: State, f: u64) {
+    if s.partial(f) {
+        for x in s.late { if x == f { return } }
+        s.late.push(f)
+        return
+    }
     need_keys(mut s)
     let text = if s.viewed[f] { "viewed\n" } else { "" }
     for n in s.notes { if n.file == f { text = "$text${n.saved(s.doc)}" } }
@@ -1975,12 +2105,15 @@ priv fn save_file(mut s: State, f: u64) {
 }
 
 
-/// The names of the entries to read for the document that was just loaded.
+/// The names of the entries to read for the files that are here since the last time.
 pub fn State.asked(mut s: State) -> Vec<str> {
     let out: Vec<str> = []
     if s.known.len() == 0 { return move out }
-    need_keys(mut s)
-    for k in s.keys { for x in s.known { if x == k { out.push(diffglass.saved.name(k)); break } } }
+    let end = if s.loading { s.doc.files.len().saturating_sub(1) } else { s.doc.files.len() }
+    if s.recalled >= end { return move out }
+    keys_to(mut s, end)
+    for f in s.recalled..end { for x in s.known { if x == s.keys[f] { out.push(diffglass.saved.name(x)); break } } }
+    s.recalled = end
     out
 }
 

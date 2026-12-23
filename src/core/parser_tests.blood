@@ -103,3 +103,59 @@ test "stress: 50,000 rows parse in under 10 ms" {
     provide { std.sys.Host } { std.sys.Stdio.eprintln("parse 50k rows: best ${best / 1000} us") }
     assert best < 10_000_000
 }
+
+/// Reads `text` in pieces of `size` bytes, or cut only after whole lines.
+priv fn in_pieces(text: str, size: u64) -> DiffDoc {
+    let doc = DiffDoc {}
+    let r = Reader.new(true)
+    let at: u64 = 0
+    while at < text.len() {
+        let end = text.floor_char_boundary(std.num.min(at + size, text.len()))
+        if end <= at { end = text.len() }
+        doc.text = "${doc.text}${text[at..end]}"
+        r.read(mut doc, false)
+        at = end
+    }
+    r.read(mut doc, true)
+    doc
+}
+
+test "a diff that arrives in pieces ends up as the same document" {
+    let all = "${sample()}--- a/q.sql\r\n+++ b/q.sql\r\n@@ -1,3 +1,3 @@\r\n--- old\r\n+++ new\r\n same\r\n\r\ndiff --git a/one b/two\nsimilarity index 90%\nrename from one\nrename to two\nindex abc1..def2 100644\n--- a/one\n+++ b/two\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/i.png b/i.png\nindex 1234..5678 100644\nBinary files a/i.png and b/i.png differ\ndiff --git a/v.svg b/v.svg\nindex 12345..56789 100644\n--- a/v.svg\n+++ b/v.svg\n@@ -1 +1 @@\n-<svg/>\n+<svg>é</svg>\ndiff --git a/cut b/cut\n--- a/cut\n+++ b/cut\n@@ -1,9 +1,9 @@\n one\ndiff --git a/end b/end\n--- a/end\n+++ b/end\n@@ -1 +1 @@\n-1\n+2"
+    let whole = parse_pictures(all.clone())
+    assert whole.files.len() == 8 && whole.pictures.len() == 2
+    for size in 1..=all.len() {
+        let d = in_pieces(all, size)
+        assert d.rows == whole.rows && d.text == whole.text
+        assert d.added == whole.added && d.removed == whole.removed && d.base == whole.base
+        assert d.files.len() == whole.files.len() && d.pictures.len() == whole.pictures.len()
+        for i in 0..d.files.len() {
+            let (x, y) = (i, i)
+            assert d.files[x].path == whole.files[y].path && d.files[x].status == whole.files[y].status
+            assert d.files[x].start_row == whole.files[y].start_row && d.files[x].row_count == whole.files[y].row_count
+            assert d.files[x].added_count == whole.files[y].added_count && d.files[x].removed_count == whole.files[y].removed_count
+            assert d.files[x].old_path == whole.files[y].old_path && d.files[x].old_id == whole.files[y].old_id && d.files[x].new_id == whole.files[y].new_id
+        }
+        for i in 0..d.pictures.len() { assert d.pictures[i].row == whole.pictures[i].row && d.pictures[i].file == whole.pictures[i].file }
+    }
+}
+
+test "rows that were not in the diff move back when more of it arrives" {
+    let doc = DiffDoc { text: "--- a/x\n+++ b/x\n@@ -3 +3 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1,2 +1,2 @@\n-1\n" }
+    let r = Reader.new(false)
+    r.read(mut doc, false)
+    assert doc.base == 7
+    assert diffglass.gap.fill(mut doc, 0, "one\ntwo\nb\nfour\n", false)
+    let extra = doc.rows.len() - doc.base
+    let before: Vec<str> = []
+    for g in doc.gaps { for k in g.row..g.row + g.n { before.push(doc.row_text(k.to_u64()).to_owned()) } }
+    doc.text = "${doc.text} 2\n+3\n"
+    r.read(mut doc, true)
+    assert doc.base == 9 && doc.rows.len() == 9 + extra
+    let after: Vec<str> = []
+    for g in doc.gaps {
+        for k in g.row..g.row + g.n { after.push(doc.row_text(k.to_u64()).to_owned()) }
+        if g.tail() { assert doc.rows[g.head.to_u64()].kind == .HunkHeader }
+    }
+    assert after == before && after == ["one", "two", "four"]
+}

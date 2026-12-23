@@ -43,6 +43,11 @@ pub fn Cache.reset(mut c: Cache) {
     c.lexed_rows = 0
 }
 
+/// Forgets the rows from `row` on, which may read differently now.
+pub fn Cache.forget(mut c: Cache, row: u64) {
+    for slot in mut c.slots { if slot.id != EMPTY && slot.id >= row / BLOCK { slot.id = EMPTY; slot.used = 0 } }
+}
+
 /// Makes rows `first..last` available to `spans`. At most `SLOTS` blocks are kept.
 pub fn Cache.ensure(mut c: Cache, doc: diffglass.parser.DiffDoc, first: u64, last: u64) {
     let end = std.num.min(last, doc.rows.len())
