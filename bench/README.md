@@ -6,7 +6,7 @@ How the numbers in the [README](../README.md#speed) were made, and how to make t
 ## Run them
 
 You need macOS on Apple silicon for all of it, since the native window is measured too, and what
-[Building from source](../README.md#building-from-source) lists, the page included. Then:
+[Build it yourself](../README.md#build-it-yourself) lists, the page included. Then:
 
 ```sh
 brew install git-delta difftastic   # compared with when they are there
