@@ -22,6 +22,10 @@ const errorBox = document.getElementById('error')
 const pictures = showPictures(document.getElementById('pictures'), () => repaint())
 let wasm = null, handle = 0n, pointer = { x: -1, y: -1 }, loading = false
 
+// Settles after the app's first frame. A pull request can arrive before the module has started.
+let started
+const running = new Promise(done => { started = done })
+
 // The host keeps its instance to itself, so take the exports as they pass and watch each step.
 const instantiate = WebAssembly.instantiate
 WebAssembly.instantiate = async (bytes, imports) => {
@@ -37,6 +41,7 @@ WebAssembly.instantiate = async (bytes, imports) => {
     },
     step_surface(...args) {
       const ok = wasm.step_surface(...args)
+      started()
       const status = wasm.bdiff_status(handle)
       pictures.step(wasm, handle, !!(status & HAS_PICTURES))
       if (!loading && status & WANTS_STRESS) {
@@ -104,6 +109,7 @@ async function load(name, read, files = null) {
   errorBox.hidden = true
   try {
     const bytes = await read()
+    await running
     if (mine !== request) return
     const size = Math.max(bytes.length, 1)
     const at = wasm.blood_alloc(size, 16) >>> 0
