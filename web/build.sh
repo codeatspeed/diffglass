@@ -13,6 +13,8 @@ pkg_dir() {
   return 1
 }
 
+# On a fresh clone they are not there yet.
+pkg_dir ui > /dev/null 2>&1 || blood pkg fetch
 ui=$(pkg_dir ui)
 host=$(pkg_dir ui.web)
 mkdir -p dist/js
