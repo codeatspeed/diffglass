@@ -41,7 +41,7 @@ const cells = JSON.stringify(rows.flatMap(([a, x, b, y]) => [cell(a, x), cell(b,
 ---
 <section class="hero" data-cells={cells}>
   <canvas aria-hidden="true"></canvas>
-  <h1 data-out="23 lines|changed." data-in="3 edits|matter."><span>23 lines changed.</span> <span class="sr">3 edits matter.</span></h1>
+  <h1 data-out="See what|changed." data-in="See what|matters."><span>See what changed.</span> <span class="sr">See what matters.</span></h1>
   <div class="low"><slot /></div>
 </section>
 <style>
