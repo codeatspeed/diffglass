@@ -1,6 +1,6 @@
 /// Image previews: which sides of a changed image are loaded, and where they stand on screen.
 /// Loading and decoding belong to the hosts; the two hosts draw what `boxes` says.
-namespace bdiff.pictures
+namespace diffglass.pictures
 
 /// Rows a preview takes under its file's header, so that every row keeps one height.
 pub const ROWS: u32 = 16

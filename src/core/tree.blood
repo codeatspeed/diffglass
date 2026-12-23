@@ -1,6 +1,6 @@
 /// The changed files as a folder tree. Files keep the order of the diff, so the tree reads the way
 /// the diff scrolls; a folder with nothing but one folder in it shares its line.
-namespace bdiff.tree
+namespace diffglass.tree
 
 /// Deeper folders are written as part of the file name, which also bounds the recursion.
 priv const MAX_DEPTH: u32 = 32
@@ -29,7 +29,7 @@ pub struct Tree {
     pub place: Vec<u32> = []
 }
 
-pub fn build(files: [bdiff.parser.FileEntry]) -> Tree {
+pub fn build(files: [diffglass.parser.FileEntry]) -> Tree {
     let nodes: Vec<Node> = []
     grow(files, 0, files.len(), 0, 0, mut nodes)
     let t = Tree { nodes: move nodes }
@@ -39,7 +39,7 @@ pub fn build(files: [bdiff.parser.FileEntry]) -> Tree {
 }
 
 /// Adds files `a..b`, whose paths agree up to byte `at`.
-priv fn grow(files: [bdiff.parser.FileEntry], a: u64, b: u64, at: u64, depth: u32, mut nodes: Vec<Node>) {
+priv fn grow(files: [diffglass.parser.FileEntry], a: u64, b: u64, at: u64, depth: u32, mut nodes: Vec<Node>) {
     let i = a
     while i < b {
         let f = files[i]

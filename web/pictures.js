@@ -17,11 +17,11 @@ export function showPictures(root, repaint) {
 
   // Copies the bytes the app left for the page.
   function blob(wasm, h) {
-    const n = wasm.bdiff_blob_len(h)
+    const n = wasm.diffglass_blob_len(h)
     if (!n) return new Uint8Array(0)
     const at = wasm.blood_alloc(n, 16) >>> 0
     if (!at) throw Error('out of memory')
-    wasm.bdiff_blob(h, at, n)
+    wasm.diffglass_blob(h, at, n)
     const out = new Uint8Array(wasm.memory.buffer, at, n).slice()
     wasm.blood_free(at, n)
     return out
@@ -31,7 +31,7 @@ export function showPictures(root, repaint) {
     const mine = diff
     let url = ''
     try {
-      const bytes = wasm.bdiff_contents(h, at, old) ? blob(wasm, h) : await files?.(path, !!old)
+      const bytes = wasm.diffglass_contents(h, at, old) ? blob(wasm, h) : await files?.(path, !!old)
       if (!bytes?.length) throw Error('no contents')
       url = URL.createObjectURL(new Blob([bytes], { type: typeOf(path) }))
       const img = new Image()
@@ -42,11 +42,11 @@ export function showPictures(root, repaint) {
       box.append(img)
       loaded.set(++last, { url, box, img })
       // An SVG without a size of its own has none to report; browsers draw it 300 by 150.
-      wasm.bdiff_picture(h, at, old, last, img.naturalWidth || 300, img.naturalHeight || 150, bytes.length)
+      wasm.diffglass_picture(h, at, old, last, img.naturalWidth || 300, img.naturalHeight || 150, bytes.length)
     } catch {
       if (url) URL.revokeObjectURL(url)
       if (mine !== diff) return
-      wasm.bdiff_picture(h, at, old, 0, 0, 0, 0)
+      wasm.diffglass_picture(h, at, old, 0, 0, 0, 0)
     }
     repaint()
   }
@@ -54,7 +54,7 @@ export function showPictures(root, repaint) {
   function place(wasm, h) {
     scratch ||= wasm.blood_alloc((AREA + BOX * MOST) * 4, 16) >>> 0
     if (!scratch) return
-    const n = wasm.bdiff_boxes(h, scratch, AREA + BOX * MOST)
+    const n = wasm.diffglass_boxes(h, scratch, AREA + BOX * MOST)
     const v = new Float32Array(wasm.memory.buffer, scratch, AREA + BOX * n)
     Object.assign(root.style, { left: `${v[0]}px`, top: `${v[1]}px`, width: `${v[2]}px`, height: `${v[3]}px` })
     const seen = []
@@ -83,13 +83,13 @@ export function showPictures(root, repaint) {
     },
     /// Runs after every frame of the app.
     step(wasm, h, any) {
-      for (let id; (id = wasm.bdiff_released(h));) {
+      for (let id; (id = wasm.diffglass_released(h));) {
         const one = loaded.get(id)
         if (one) URL.revokeObjectURL(one.url)
         loaded.delete(id)
       }
       if (any) {
-        for (let want; (want = wasm.bdiff_want(h));) {
+        for (let want; (want = wasm.diffglass_want(h));) {
           const path = new TextDecoder().decode(blob(wasm, h))
           load(wasm, h, (want - 1) >> 1, (want - 1) & 1, path)
         }

@@ -1,7 +1,7 @@
 /// Flat unified-diff parser. One pass turns the text into two contiguous arrays: every visible
 /// line as a 24-byte `DiffRow`, and one `FileEntry` per file. Rows hold byte offsets into
 /// `DiffDoc.text`, never copies, so scrolling is an index into `rows` and nothing else.
-namespace bdiff.parser
+namespace diffglass.parser
 
 @derive(Copy, Eq, Show)
 pub enum RowKind { FileHeader, HunkHeader, Added, Removed, Context, Preview }
@@ -43,7 +43,7 @@ pub struct DiffDoc {
     pub rows: Vec<DiffRow> = []
     pub files: Vec<FileEntry> = []
     /// Images with preview rows, in document order.
-    pub pictures: Vec<bdiff.pictures.Picture> = []
+    pub pictures: Vec<diffglass.pictures.Picture> = []
     pub added: u64 = 0
     pub removed: u64 = 0
 }
@@ -82,7 +82,7 @@ priv fn parse(move input: str, fetchable: bool) -> DiffDoc {
     let added: u32 = 0
     let removed: u32 = 0
     let file: u32 = 0
-    let pictures: Vec<bdiff.pictures.Picture> = []
+    let pictures: Vec<diffglass.pictures.Picture> = []
     // The open file's `index` and `rename from` lines, as ranges of `b`.
     let ids = (0u64, 0u64)
     let renamed = (0u64, 0u64)
@@ -153,7 +153,7 @@ priv fn parse(move input: str, fetchable: bool) -> DiffDoc {
                 want_paths = false
                 // An SVG is text and an image. Its preview goes before the first hunk.
                 let f = file.to_u64()
-                if fetchable && rows.len() == files[f].start_row.to_u64() + 1 && bdiff.pictures.is_svg(files[f].path) {
+                if fetchable && rows.len() == files[f].start_row.to_u64() + 1 && diffglass.pictures.is_svg(files[f].path) {
                     add_picture(mut files[f], mut rows, mut pictures, file, b, ids, renamed)
                 }
                 rows.push(DiffRow { kind: .HunkHeader, file_idx: file, start: at.to_u32(), len: (end - at).to_u32() })
@@ -195,7 +195,7 @@ priv fn parse(move input: str, fetchable: bool) -> DiffDoc {
                 files[f].path = clean_path(b, at + 10, end, "")
             } else if (c == 'B' && has(b, at, end, "Binary files ")) || (c == 'G' && has(b, at, end, "GIT binary patch")) {
                 let carried = c == 'G'
-                if (fetchable || carried) && bdiff.pictures.is_picture(files[f].path) {
+                if (fetchable || carried) && diffglass.pictures.is_picture(files[f].path) {
                     if carried { files[f].binary_at = (nl + 1).to_u32() }
                     add_picture(mut files[f], mut rows, mut pictures, file, b, ids, renamed)
                 } else if carried {
@@ -219,7 +219,7 @@ priv fn parse(move input: str, fetchable: bool) -> DiffDoc {
 
 /// Opens the preview of `f`; its status still says whether a side is missing.
 priv fn add_picture(
-    mut f: FileEntry, mut rows: Vec<DiffRow>, mut pictures: Vec<bdiff.pictures.Picture>,
+    mut f: FileEntry, mut rows: Vec<DiffRow>, mut pictures: Vec<diffglass.pictures.Picture>,
     file: u32, b: [u8], ids: (u64, u64), renamed: (u64, u64),
 ) {
     let (from, to) = ids
@@ -233,10 +233,10 @@ priv fn add_picture(
     let (rf, rt) = renamed
     f.old_path = if rt > rf { clean_path(b, rf, rt, "") } else { f.path.clone() }
     let row = rows.len().to_u32()
-    let old = bdiff.pictures.Side { load: if f.status == .Added { .Absent } else { .Unasked } }
-    let new = bdiff.pictures.Side { load: if f.status == .Deleted { .Absent } else { .Unasked } }
-    pictures.push(bdiff.pictures.Picture { file, row, old, new })
-    for _i in 0..bdiff.pictures.ROWS { rows.push(DiffRow { kind: .Preview, file_idx: file, start: 0, len: 0 }) }
+    let old = diffglass.pictures.Side { load: if f.status == .Added { .Absent } else { .Unasked } }
+    let new = diffglass.pictures.Side { load: if f.status == .Deleted { .Absent } else { .Unasked } }
+    pictures.push(diffglass.pictures.Picture { file, row, old, new })
+    for _i in 0..diffglass.pictures.ROWS { rows.push(DiffRow { kind: .Preview, file_idx: file, start: 0, len: 0 }) }
 }
 
 @inline

@@ -30,7 +30,7 @@ function open(width = 1200, height = 800) {
   const h = w.open_surface(width, height, 0)
   const header = w.blood_alloc(HEADER_BYTES, 16)
   let now = 1_000_000n
-  w.bdiff_set_cell(h, 7.8)
+  w.diffglass_set_cell(h, 7.8)
   const page = {
     h,
     step(kind = 0, a = 0, b = 0) {
@@ -61,15 +61,15 @@ function open(width = 1200, height = 800) {
       w.blood_free(at, n * RUN_BYTES)
       return out
     },
-    input(kind, mods, a, b = 0) { w.bdiff_input(h, now, kind, mods, a, b) },
+    input(kind, mods, a, b = 0) { w.diffglass_input(h, now, kind, mods, a, b) },
     key(code, mods = 0) { this.input(EV.key, mods, typeof code === 'string' ? code.charCodeAt(0) : code) },
     load(data) {
       const bytes = Buffer.from(data)
       const at = w.blood_alloc(Math.max(bytes.length, 1), 16)
       new Uint8Array(w.memory.buffer, at, bytes.length).set(bytes)
-      w.bdiff_stage(h, at, bytes.length)
+      w.diffglass_stage(h, at, bytes.length)
       w.blood_free(at, Math.max(bytes.length, 1))
-      return w.bdiff_parse(h)
+      return w.diffglass_parse(h)
     },
     /// Steps until the springs rest and returns the number of frames that took.
     settle() {
@@ -124,24 +124,24 @@ test('Cmd+K focuses the palette, whose own keys pick a file', () => {
   p.load(TWO)
   assert.equal(p.step().focus, 0n)
   p.key('k', 1)
-  assert.equal(w.bdiff_status(p.h) & PALETTE_OPEN, PALETTE_OPEN)
+  assert.equal(w.diffglass_status(p.h) & PALETTE_OPEN, PALETTE_OPEN)
   assert.notEqual(p.step().focus, 0n)
   p.key(KEY.esc)
-  assert.equal(w.bdiff_status(p.h) & PALETTE_OPEN, 0)
+  assert.equal(w.diffglass_status(p.h) & PALETTE_OPEN, 0)
   assert.equal(p.step().focus, 0n)
 
   p.key('k', 1)
   p.step()
   p.key(KEY.down)
   p.key(KEY.enter)
-  assert.equal(w.bdiff_status(p.h) & PALETTE_OPEN, 0)
+  assert.equal(w.diffglass_status(p.h) & PALETTE_OPEN, 0)
   assert.ok(p.settle() > 5)
 })
 
 test('50,000 rows: j springs to the next file, and a frame holds only what is on screen', () => {
   const p = open()
-  w.bdiff_stage_stress(p.h)
-  assert.equal(w.bdiff_parse(p.h), 50_000)
+  w.diffglass_stage_stress(p.h)
+  assert.equal(w.diffglass_parse(p.h), 50_000)
   const first = p.step()
   assert.match(first.text, /Lines50,000/)
   assert.ok(first.runs < 1000, `${first.runs} runs`)
@@ -166,8 +166,8 @@ test('s puts the two sides next to each other, and back', () => {
 
 test('the wheel scrolls down and stops at the end', () => {
   const p = open()
-  w.bdiff_stage_stress(p.h)
-  w.bdiff_parse(p.h)
+  w.diffglass_stage_stress(p.h)
+  w.diffglass_parse(p.h)
   const top = p.step().text
   p.input(EV.move, 0, 800 * 16, 400 * 16)
   p.input(EV.scroll, 0, 0, -8000 * 16)
@@ -209,11 +209,11 @@ test('Cmd+F finds text, Enter steps through it, and Esc gives the keys back', ()
   const p = open()
   p.load(TWO)
   p.key('f', 1)
-  assert.equal(w.bdiff_status(p.h) & 4, 4)
+  assert.equal(w.diffglass_status(p.h) & 4, 4)
   assert.notEqual(p.step().focus, 0n)
   assert.match(p.step().text, /Find in diff/)
   p.key(KEY.esc)
-  assert.equal(w.bdiff_status(p.h) & 4, 0)
+  assert.equal(w.diffglass_status(p.h) & 4, 0)
   assert.equal(p.step().focus, 0n)
 })
 
@@ -222,10 +222,10 @@ test('dragging over code selects it, and the page can copy it', () => {
   p.load(TWO)
   p.step()
   const copy = () => {
-    const n = w.bdiff_copy(p.h)
+    const n = w.diffglass_copy(p.h)
     if (!n) return ''
     const at = w.blood_alloc(n, 16)
-    assert.equal(w.bdiff_copied(p.h, at, n), n)
+    assert.equal(w.diffglass_copied(p.h, at, n), n)
     const text = Buffer.from(w.memory.buffer, at, n).toString()
     w.blood_free(at, n)
     return text
@@ -246,8 +246,8 @@ test('dragging over code selects it, and the page can copy it', () => {
 test('a closed or unknown surface is refused', () => {
   const p = open()
   w.close_surface(p.h)
-  assert.equal(w.bdiff_parse(p.h), 0)
-  assert.equal(w.bdiff_status(0n), 0)
+  assert.equal(w.diffglass_parse(p.h), 0)
+  assert.equal(w.diffglass_status(0n), 0)
 })
 
 const DOT = `diff --git a/x.png b/x.png
@@ -263,7 +263,7 @@ LcmYdHN@f5619Sl=
 
 function boxes(h) {
   const at = w.blood_alloc(400, 16)
-  const n = w.bdiff_boxes(h, at, 100)
+  const n = w.diffglass_boxes(h, at, 100)
   const all = Array.from(new Float32Array(w.memory.buffer, at, 4 + 9 * n))
   w.blood_free(at, 400)
   return { area: all.slice(0, 4), images: Array.from({ length: n }, (_, i) => all.slice(4 + 9 * i, 13 + 9 * i)) }
@@ -273,18 +273,18 @@ test('a changed image is asked for once, unpacked from the patch, and placed', (
   const p = open()
   p.load(DOT)
   p.step()
-  assert.equal(w.bdiff_status(p.h) & 8, 8)
-  assert.deepEqual([w.bdiff_want(p.h), w.bdiff_want(p.h), w.bdiff_want(p.h)], [2, 1, 0])
+  assert.equal(w.diffglass_status(p.h) & 8, 8)
+  assert.deepEqual([w.diffglass_want(p.h), w.diffglass_want(p.h), w.diffglass_want(p.h)], [2, 1, 0])
   const at = w.blood_alloc(16, 16)
-  assert.equal(w.bdiff_contents(p.h, 0, 0), 11)
-  assert.equal(w.bdiff_blob(p.h, at, 16), 11)
+  assert.equal(w.diffglass_contents(p.h, 0, 0), 11)
+  assert.equal(w.diffglass_blob(p.h, at, 16), 11)
   assert.equal(Buffer.from(w.memory.buffer, at, 11).toString(), 'hello\0world')
-  assert.equal(w.bdiff_contents(p.h, 0, 1), 4)
+  assert.equal(w.diffglass_contents(p.h, 0, 1), 4)
   w.blood_free(at, 16)
   assert.match(p.step().text, /Loading/)
   assert.equal(boxes(p.h).images.length, 0)
-  w.bdiff_picture(p.h, 0, 1, 7, 100, 50, 4)
-  w.bdiff_picture(p.h, 0, 0, 8, 200, 50, 11)
+  w.diffglass_picture(p.h, 0, 1, 7, 100, 50, 4)
+  w.diffglass_picture(p.h, 0, 0, 8, 200, 50, 11)
   assert.match(p.step().text, /200 × 50/)
   const { area, images } = boxes(p.h)
   assert.deepEqual(images.map(b => [b[0], b[3], b[4]]), [[7, 100, 50], [8, 200, 50]])
@@ -297,16 +297,16 @@ test('a changed image is asked for once, unpacked from the patch, and placed', (
   const swipe = boxes(p.h).images
   assert.deepEqual(swipe.map(b => [b[0], b[8]]), [[8, 0], [7, 1]])
   p.load(TWO)
-  assert.deepEqual([w.bdiff_released(p.h), w.bdiff_released(p.h), w.bdiff_released(p.h)].sort(), [0, 7, 8])
-  assert.equal(w.bdiff_status(p.h) & 8, 0)
+  assert.deepEqual([w.diffglass_released(p.h), w.diffglass_released(p.h), w.diffglass_released(p.h)].sort(), [0, 7, 8])
+  assert.equal(w.diffglass_status(p.h) & 8, 0)
 })
 
 test('an image that cannot be loaded says so', () => {
   const p = open()
   p.load(DOT)
   p.step()
-  while (w.bdiff_want(p.h));
-  w.bdiff_picture(p.h, 0, 1, 0, 0, 0, 0)
+  while (w.diffglass_want(p.h));
+  w.diffglass_picture(p.h, 0, 1, 0, 0, 0, 0)
   assert.match(p.step().text, /cannot be shown/)
 })
 
@@ -334,19 +334,19 @@ test('a gathered wheel moves what is under the pointer', () => {
   const p = open()
   p.load(Array.from({ length: 60 }, (_, i) => TWO.replaceAll('one.rs', `one${i}.rs`)).join(''))
   const top = p.step().text
-  w.bdiff_wheel(p.h, 800, 400, 0, 400, 1)
+  w.diffglass_wheel(p.h, 800, 400, 0, 400, 1)
   const down = p.step()
   assert.notEqual(down.text, top)
   p.settle()
   // A notch is not there yet after one frame.
-  w.bdiff_wheel(p.h, 800, 400, 0, -400, 0)
-  assert.equal(w.bdiff_status(p.h) & 16, 16)
+  w.diffglass_wheel(p.h, 800, 400, 0, -400, 0)
+  assert.equal(w.diffglass_status(p.h) & 16, 16)
   assert.ok(p.settle() > 5)
   assert.equal(p.step().text, top)
-  w.bdiff_wheel(p.h, 100, 400, 0, 300, 1)
+  w.diffglass_wheel(p.h, 100, 400, 0, 300, 1)
   assert.notEqual(p.step().text, top)
   p.key('k', 1)
   const palette = p.step().text
-  w.bdiff_wheel(p.h, 800, 400, 0, 400, 1)
+  w.diffglass_wheel(p.h, 800, 400, 0, 400, 1)
   assert.equal(p.step().text, palette)
 })

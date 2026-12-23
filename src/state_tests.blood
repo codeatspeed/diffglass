@@ -1,8 +1,8 @@
-namespace bdiff.state
+namespace diffglass.state
 
 priv fn loaded(rows: u64, files: u64) -> State {
     let s = State.new(.Web)
-    s.load(bdiff.stress.synth_diff(rows, files))
+    s.load(diffglass.stress.synth_diff(rows, files))
     s
 }
 
@@ -207,7 +207,7 @@ test "split view keeps the top row, and scrolls and jumps by its own lines" {
     for i in first..last {
         let l = s.lines.lines[i]
         for row in [l.left, l.right] {
-            if row == bdiff.split.NONE { continue }
+            if row == diffglass.split.NONE { continue }
             let r = s.doc.rows[row.to_u64()]
             assert r.kind == .FileHeader || r.kind == .HunkHeader || s.cache.spans(row.to_u64()).len() > 0
         }
@@ -229,9 +229,9 @@ test "split view survives a new document and an empty one" {
     let s = State.new(.Mac)
     send(mut s, .ToggleSplit)
     assert !s.split
-    s.load(bdiff.stress.synth_diff(500, 5))
+    s.load(diffglass.stress.synth_diff(500, 5))
     send(mut s, .ToggleSplit)
-    s.load(bdiff.stress.synth_diff(2000, 10))
+    s.load(diffglass.stress.synth_diff(2000, 10))
     assert s.split && s.lines.file_starts.len() == 10
     s.load("hello")
     assert s.max_scroll() == 0.0
@@ -435,7 +435,7 @@ test "far images are given back, and load again when they return" {
         if p.old.load == .Ready { ready += 1 }
         if p.new.load == .Ready { ready += 1 }
     }
-    assert ready <= bdiff.pictures.KEEP && s.released.len() + ready == next.to_u64()
+    assert ready <= diffglass.pictures.KEEP && s.released.len() + ready == next.to_u64()
     send(mut s, .Top)
     assert answer(mut s, mut next) > 0 && s.doc.pictures[0].pair()
 }

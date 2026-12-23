@@ -1,35 +1,35 @@
 /// The browser host: a zero-import WebAssembly surface with the exports `pkg/ui/web/js/window.js`
-/// calls, plus the few `bdiff_*` calls `web/boot.js` makes (dropped files, keys, timing).
+/// calls, plus the few `diffglass_*` calls `web/boot.js` makes (dropped files, keys, timing).
 /// Single-threaded by target, so nothing here uses `PoolTasks`.
-namespace bdiff.web
+namespace diffglass.web
 
 struct App {
-    surf: ui.web.Surface<bdiff.state.Msg>
-    s: bdiff.state.State
-    /// Text staged by `bdiff_stage` or `bdiff_stage_stress` until `bdiff_parse` takes it. Staging
+    surf: ui.web.Surface<diffglass.state.Msg>
+    s: diffglass.state.State
+    /// Text staged by `diffglass_stage` or `diffglass_stage_stress` until `diffglass_parse` takes it. Staging
     /// apart from parsing lets the page time the parse alone.
     staged: str = ""
-    /// The selected text `bdiff_copy` gathered for `bdiff_copied`.
+    /// The selected text `diffglass_copy` gathered for `diffglass_copied`.
     copied: str = ""
-    /// Bytes on their way to the page, read by `bdiff_blob`.
+    /// Bytes on their way to the page, read by `diffglass_blob`.
     blob: Vec<u8> = []
 }
 
-priv fn on_step(mut s: bdiff.state.State, move m: bdiff.state.Msg, move c: ui.Cmds<bdiff.state.Msg>) -> ui.Cmds<bdiff.state.Msg> {
-    bdiff.state.on(mut s, move m, mut c)
+priv fn on_step(mut s: diffglass.state.State, move m: diffglass.state.Msg, move c: ui.Cmds<diffglass.state.Msg>) -> ui.Cmds<diffglass.state.Msg> {
+    diffglass.state.on(mut s, move m, mut c)
     move c
 }
 
 fn App.step(mut a: App, now_ns: u64, kind: u32, mods: u32, x: i32, y: i32) -> ui.web.FrameHeader {
-    a.surf.step_with(mut a.s, now_ns, kind, mods, x, y, bdiff.view.draw, on_step)
+    a.surf.step_with(mut a.s, now_ns, kind, mods, x, y, diffglass.view.draw, on_step)
 }
 
 fn App.open(width: f32, height: f32, reduced: bool) -> App {
-    let s = bdiff.state.State.new(.Web)
+    let s = diffglass.state.State.new(.Web)
     s.vw = width
     s.vh = height
     s.reduced = reduced
-    App { surf: ui.web.Surface.open<bdiff.state.Msg>(width, height, reduced), s: move s }
+    App { surf: ui.web.Surface.open<diffglass.state.Msg>(width, height, reduced), s: move s }
 }
 
 /// One host turn: a page event, a spring step when one is due, and the frame that follows.
@@ -58,9 +58,9 @@ fn App.status(a: App) -> u32 {
 }
 
 /// Applies a message that did not come from the view.
-fn App.send(mut a: App, move m: bdiff.state.Msg) {
-    let cmds = ui.Cmds.new<bdiff.state.Msg>()
-    bdiff.state.on(mut a.s, move m, mut cmds)
+fn App.send(mut a: App, move m: diffglass.state.Msg) {
+    let cmds = ui.Cmds.new<diffglass.state.Msg>()
+    diffglass.state.on(mut a.s, move m, mut cmds)
     a.surf.win.invalidate()
 }
 
@@ -84,7 +84,7 @@ pub fn step_surface(h: u64, now_ns: u64, kind: u32, mods: u32, x: i32, y: i32, m
 @export("edit_surface")
 pub fn edit_surface(h: u64, id: u64, now_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> u32 {
     std.hot.try_with_box_mut<App, u32>(h) { mut a =>
-        if a.surf.edit_with(mut a.s, id, now_ns, basis, command, anchor, caret, data, bdiff.view.draw, on_step) { 1 } else { 0 }
+        if a.surf.edit_with(mut a.s, id, now_ns, basis, command, anchor, caret, data, diffglass.view.draw, on_step) { 1 } else { 0 }
     } ?? 0
 }
 
@@ -161,50 +161,50 @@ pub fn read_surfaces(h: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
     a.surf.copy_surfaces(mut out)
 }
 
-// ── bdiff's own calls ─────────────────────────────────────────────────────────────────────────
+// ── diffglass's own calls ─────────────────────────────────────────────────────────────────────────
 
 /// Stages a dropped file. Bytes that are not UTF-8 become replacement characters.
-@export("bdiff_stage")
+@export("diffglass_stage")
 pub fn stage(h: u64, data: [u8]) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.staged = std.text.from_utf8_lossy(data); true }
 }
 
-@export("bdiff_stage_stress")
+@export("diffglass_stage_stress")
 pub fn stage_stress(h: u64) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
         a.s.stress_wanted = false
-        a.staged = bdiff.stress.synth_diff(bdiff.stress.STRESS_ROWS, 200)
+        a.staged = diffglass.stress.synth_diff(diffglass.stress.STRESS_ROWS, 200)
         true
     }
 }
 
-@export("bdiff_parse")
+@export("diffglass_parse")
 pub fn parse(h: u64) -> u32 {
     std.hot.try_with_box_mut<App, u32>(h) { mut a => a.parse() } ?? 0
 }
 
 /// Loads a throwaway diff, so the engine compiles the parser and the highlighter while the page is
 /// idle and not while somebody waits for their file.
-@export("bdiff_warm")
+@export("diffglass_warm")
 pub fn warm() -> u32 {
-    let s = bdiff.state.State.new(.Web)
-    s.load(bdiff.stress.synth_diff(10_000, 40))
+    let s = diffglass.state.State.new(.Web)
+    s.load(diffglass.stress.synth_diff(10_000, 40))
     s.doc.rows.len().to_u32()
 }
 
-@export("bdiff_set_parse_us")
+@export("diffglass_set_parse_us")
 pub fn set_parse_us(h: u64, us: u32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.parse_us = us.to_u64(); a.surf.win.invalidate(); true }
 }
 
 /// The advance of one code cell, measured by the page in the font it will draw with.
-@export("bdiff_set_cell")
+@export("diffglass_set_cell")
 pub fn set_cell(h: u64, w: f32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.cell_w = w; a.surf.win.invalidate(); true }
 }
 
-/// Gathers the selected text and returns its length in bytes; `bdiff_copied` reads it.
-@export("bdiff_copy")
+/// Gathers the selected text and returns its length in bytes; `diffglass_copied` reads it.
+@export("diffglass_copy")
 pub fn copy(h: u64) -> u32 {
     std.hot.try_with_box_mut<App, u32>(h) { mut a =>
         a.s.copy_wanted = false
@@ -213,7 +213,7 @@ pub fn copy(h: u64) -> u32 {
     } ?? 0
 }
 
-@export("bdiff_copied")
+@export("diffglass_copied")
 pub fn copied(h: u64, mut out: [u8]) -> u32 {
     std.hot.try_with_box_mut<App, u32>(h) { mut a =>
         let b: [u8] = a.copied
@@ -227,13 +227,13 @@ pub fn copied(h: u64, mut out: [u8]) -> u32 {
 // Image previews. The page fetches and decodes; these say what to load and where it goes.
 
 /// Whether the page can fetch the files of the diff it stages next.
-@export("bdiff_fetchable")
+@export("diffglass_fetchable")
 pub fn fetchable(h: u64, on: u32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.fetchable = on != 0; true }
 }
 
 /// The next side to load as `2 * at + old + 1`, or 0; its path is the blob.
-@export("bdiff_want")
+@export("diffglass_want")
 pub fn want(h: u64) -> u32 {
     std.hot.try_with_box_mut<App, u32>(h) { mut a =>
         match a.s.take_wanted() {
@@ -248,22 +248,22 @@ pub fn want(h: u64) -> u32 {
 }
 
 /// Unpacks the contents the patch itself carries into the blob. 0 when it carries none.
-@export("bdiff_contents")
+@export("diffglass_contents")
 pub fn contents(h: u64, at: u32, old: u32) -> u32 {
     std.hot.try_with_box_mut<App, u32>(h) { mut a =>
         a.blob = []
         if at.to_u64() < a.s.doc.pictures.len() {
             let from = a.s.doc.files[a.s.doc.pictures[at.to_u64()].file.to_u64()].binary_at
-            if from > 0 { a.blob = try { bdiff.gitbin.contents(a.s.doc.text, from.to_u64(), old != 0)? } catch { bdiff.gitbin.Bad {} => [] } }
+            if from > 0 { a.blob = try { diffglass.gitbin.contents(a.s.doc.text, from.to_u64(), old != 0)? } catch { diffglass.gitbin.Bad {} => [] } }
         }
         a.blob.len().to_u32()
     } ?? 0
 }
 
-@export("bdiff_blob_len")
+@export("diffglass_blob_len")
 pub fn blob_len(h: u64) -> u32 { std.hot.try_with_box<App, u32>(h) { a => a.blob.len().to_u32() } ?? 0 }
 
-@export("bdiff_blob")
+@export("diffglass_blob")
 pub fn blob(h: u64, mut out: [u8]) -> u32 {
     std.hot.try_with_box_mut<App, u32>(h) { mut a =>
         let n = std.num.min(a.blob.len(), out.len())
@@ -274,7 +274,7 @@ pub fn blob(h: u64, mut out: [u8]) -> u32 {
 }
 
 /// One side is decoded (`image` is the page's number for it, never 0) or cannot be (`image` 0).
-@export("bdiff_picture")
+@export("diffglass_picture")
 pub fn picture(h: u64, at: u32, old: u32, image: u32, w: u32, height: u32, bytes: u32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
         a.send(if image == 0 { .PictureFailed { at: at.to_u64(), old: old != 0 } }
@@ -284,7 +284,7 @@ pub fn picture(h: u64, at: u32, old: u32, image: u32, w: u32, height: u32, bytes
 }
 
 /// An image the page can free, or 0.
-@export("bdiff_released")
+@export("diffglass_released")
 pub fn released(h: u64) -> u32 {
     std.hot.try_with_box_mut<App, u32>(h) { mut a => a.s.released.pop() ?? 0u32 } ?? 0
 }
@@ -292,13 +292,13 @@ pub fn released(h: u64) -> u32 {
 /// Writes the diff area (x, y, w, h), then nine numbers for every image on screen, back to front:
 /// image, x and y in the area, w, h, the window's w and h, opacity, and 1 when the window covers
 /// what is behind it. Returns the number of images.
-@export("bdiff_boxes")
+@export("diffglass_boxes")
 pub fn boxes(h: u64, mut out: [f32]) -> u32 {
     std.hot.try_with_box<App, u32>(h) { a =>
         let s = a.s
         if out.len() < 4 { return 0u32 }
-        out[0] = bdiff.state.SIDE_W
-        out[1] = bdiff.state.TOP_H
+        out[0] = diffglass.state.SIDE_W
+        out[1] = diffglass.state.TOP_H
         out[2] = s.picture_w()
         out[3] = s.view_h()
         let n: u64 = 0
@@ -306,7 +306,7 @@ pub fn boxes(h: u64, mut out: [f32]) -> u32 {
         let (from, to) = s.pictures_in(first, last)
         for at in from..to {
             let p = s.doc.pictures[at]
-            for b in bdiff.pictures.boxes(p, s.picture_mode, s.picture_mix, s.picture_w(), bdiff.state.PICTURE_H) {
+            for b in diffglass.pictures.boxes(p, s.picture_mode, s.picture_mix, s.picture_w(), diffglass.state.PICTURE_H) {
                 let k = 4 + n * 9
                 if k + 9 > out.len() { return n.to_u32() }
                 out[k] = p.side(b.old).image.to_f32()
@@ -327,30 +327,30 @@ pub fn boxes(h: u64, mut out: [f32]) -> u32 {
 
 /// Wheel deltas gathered over one display frame, at `x`, `y`. Goes past the layout, which an input
 /// event would run once more; the frame that follows shows the result.
-@export("bdiff_wheel")
+@export("diffglass_wheel")
 pub fn wheel(h: u64, x: f32, y: f32, dx: f32, dy: f32, precise: u32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
-        if a.s.palette.open || !a.s.has_doc() || y < bdiff.state.TOP_H { return false }
-        if x < bdiff.state.SIDE_W { a.send(.SideWheel { dy }) }
+        if a.s.palette.open || !a.s.has_doc() || y < diffglass.state.TOP_H { return false }
+        if x < diffglass.state.SIDE_W { a.send(.SideWheel { dy }) }
         else if precise != 0 || dy == 0.0 { a.send(.Wheel { dx, dy }) }
         else { a.send(.Notch { dy }) }
         true
     }
 }
 
-@export("bdiff_drag")
+@export("diffglass_drag")
 pub fn drag(h: u64, over: u32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.send(.DragOver { on: over != 0 }); true }
 }
 
-@export("bdiff_status")
+@export("diffglass_status")
 pub fn status(h: u64) -> u32 {
     std.hot.try_with_box<App, u32>(h) { a => a.status() } ?? 0
 }
 
 /// Routes an event the page handles itself (keys `host.js` drops, wheel deltas gathered over one
 /// display frame) the way a host turn would, leaving the frame for the next `step_surface`.
-@export("bdiff_input")
+@export("diffglass_input")
 pub fn input(h: u64, now_ns: u64, kind: u32, mods: u32, x: i32, y: i32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => let _ = a.step(now_ns, kind, mods, x, y); a.surf.win.invalidate(); true }
 }

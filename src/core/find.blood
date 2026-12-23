@@ -1,6 +1,6 @@
 /// Text search over the rows of a diff. `step` looks at a bounded number of bytes, so a host can
 /// spread a large document over several frames and scrolling never waits for it.
-namespace bdiff.find
+namespace diffglass.find
 
 @derive(Copy, Eq, Show)
 pub struct Match { pub row: u32, pub start: u32 }
@@ -39,7 +39,7 @@ pub fn Find.running(f: Find) -> bool { f.next < f.rows }
 pub fn Find.full(f: Find) -> bool { f.matches.len() >= LIMIT }
 
 /// Searches the next stretch of rows. File headers are searched by path, other rows by text.
-pub fn Find.step(mut f: Find, doc: bdiff.parser.DiffDoc) {
+pub fn Find.step(mut f: Find, doc: diffglass.parser.DiffDoc) {
     let last = std.num.min(f.next + STEP_ROWS, std.num.min(f.rows, doc.rows.len()))
     let bytes: u64 = 0
     while f.next < last && bytes < STEP_BYTES {

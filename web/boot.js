@@ -35,14 +35,14 @@ WebAssembly.instantiate = async (bytes, imports) => {
     ...wasm,
     open_surface(w, h, reduced) {
       handle = wasm.open_surface(w, h, reduced)
-      wasm.bdiff_set_cell(handle, cellWidth())
+      wasm.diffglass_set_cell(handle, cellWidth())
       idle(warm)
       return handle
     },
     step_surface(...args) {
       const ok = wasm.step_surface(...args)
       started()
-      const status = wasm.bdiff_status(handle)
+      const status = wasm.diffglass_status(handle)
       pictures.step(wasm, handle, !!(status & HAS_PICTURES))
       if (!loading && status & WANTS_STRESS) {
         loading = true
@@ -56,7 +56,7 @@ WebAssembly.instantiate = async (bytes, imports) => {
 
 const idle = window.requestIdleCallback ?? (run => setTimeout(run, 200))
 function warm() {
-  try { wasm.bdiff_warm() } catch (err) { fail(err) }
+  try { wasm.diffglass_warm() } catch (err) { fail(err) }
 }
 
 // The advance of one code cell in the font `render.js` draws with.
@@ -68,7 +68,7 @@ function cellWidth() {
 
 const clamp = v => Math.max(-0x7fffffff, Math.min(0x7fffffff, Math.round(v)))
 function input(kind, mods = 0, a = 0, b = 0) {
-  wasm.bdiff_input(handle, BigInt(Math.round(performance.now() * 1e6)), kind, mods, clamp(a), clamp(b))
+  wasm.diffglass_input(handle, BigInt(Math.round(performance.now() * 1e6)), kind, mods, clamp(a), clamp(b))
 }
 
 // The host paints after each event it handles; a still pointer is one that changes nothing.
@@ -80,11 +80,11 @@ function repaint() {
 
 // `files` fetches what the diff leaves out, when there is somewhere to fetch it from.
 function parse(files = null) {
-  wasm.bdiff_fetchable(handle, files ? 1 : 0)
+  wasm.diffglass_fetchable(handle, files ? 1 : 0)
   pictures.reset(files)
   const t0 = performance.now()
-  wasm.bdiff_parse(handle)
-  wasm.bdiff_set_parse_us(handle, Math.max(1, Math.round((performance.now() - t0) * 1000)))
+  wasm.diffglass_parse(handle)
+  wasm.diffglass_set_parse_us(handle, Math.max(1, Math.round((performance.now() - t0) * 1000)))
   surface.focus({ preventScroll: true })
   repaint()
 }
@@ -95,7 +95,7 @@ function loadStress() {
   request++
   errorBox.hidden = true
   try {
-    wasm.bdiff_stage_stress(handle)
+    wasm.diffglass_stage_stress(handle)
     parse()
   } catch (err) {
     fail(err)
@@ -115,7 +115,7 @@ async function load(name, read, files = null) {
     const at = wasm.blood_alloc(size, 16) >>> 0
     if (!at) throw Error(`${name} does not fit in this tab's memory`)
     new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes)
-    wasm.bdiff_stage(handle, at, bytes.length)
+    wasm.diffglass_stage(handle, at, bytes.length)
     wasm.blood_free(at, size)
     errorBox.hidden = true
     parse(files)
@@ -164,8 +164,8 @@ surface.addEventListener('wheel', e => {
   pointer = { x: e.clientX, y: e.clientY }
   wheelFrame ||= requestAnimationFrame(() => {
     // While something moves, the host paints this frame anyway.
-    const paints = wasm.bdiff_status(handle) & MOVING
-    wasm.bdiff_wheel(handle, pointer.x, pointer.y, wheelX, wheelY, notches ? 0 : 1)
+    const paints = wasm.diffglass_status(handle) & MOVING
+    wasm.diffglass_wheel(handle, pointer.x, pointer.y, wheelX, wheelY, notches ? 0 : 1)
     wheelX = wheelY = wheelFrame = 0
     notches = false
     if (!paints) repaint()
@@ -174,7 +174,7 @@ surface.addEventListener('wheel', e => {
 
 addEventListener('keydown', e => {
   if (!wasm || e.isComposing || e.altKey) return
-  const status = wasm.bdiff_status(handle), open = !!(status & PALETTE_OPEN)
+  const status = wasm.diffglass_status(handle), open = !!(status & PALETTE_OPEN)
   const keys = open ? PALETTE_KEYS : status & FIND_OPEN ? FIND_KEYS : REVIEW_KEYS
   let code = CODES[e.key] ?? 0, mods = e.shiftKey ? SHIFT : 0
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
@@ -207,11 +207,11 @@ addEventListener('keydown', e => {
 // Copying stays the browser's gesture, so it needs no clipboard permission.
 addEventListener('copy', e => {
   if (!wasm || document.activeElement?.tagName === 'INPUT') return
-  const n = wasm.bdiff_copy(handle)
+  const n = wasm.diffglass_copy(handle)
   if (!n) return
   const at = wasm.blood_alloc(n, 16) >>> 0
   if (!at) return
-  wasm.bdiff_copied(handle, at, n)
+  wasm.diffglass_copied(handle, at, n)
   e.clipboardData.setData('text/plain', new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, at, n)))
   wasm.blood_free(at, n)
   e.preventDefault()
@@ -230,7 +230,7 @@ addEventListener('paste', e => {
 
 // `dragenter` fires for a child before `dragleave` fires for its parent, hence the count.
 let depth = 0
-const drag = on => { if (wasm) { wasm.bdiff_drag(handle, on ? 1 : 0); repaint() } }
+const drag = on => { if (wasm) { wasm.diffglass_drag(handle, on ? 1 : 0); repaint() } }
 addEventListener('dragenter', e => { e.preventDefault(); if (depth++ === 0) drag(true) })
 addEventListener('dragover', e => e.preventDefault())
 addEventListener('dragleave', () => { if (--depth === 0) drag(false) })

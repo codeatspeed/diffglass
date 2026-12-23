@@ -2,7 +2,7 @@
 /// Nothing is tokenized on load: `ensure`
 /// lexes the 32-row blocks a viewport touches, and a small cache keeps the most recently used ones,
 /// so scrolling lexes one new block at a time and allocates nothing once warm.
-namespace bdiff.highlight
+namespace diffglass.highlight
 
 pub const BLOCK: u64 = 32
 /// 32 blocks hold 1,024 rows, several times the tallest viewport. The rows need not be consecutive:
@@ -19,14 +19,14 @@ priv struct Block {
     /// Row `i` of the block owns `spans[from[i]..from[i + 1]]`.
     from: [u32; 33] = [0u32; 33]
     /// Changed words, laid out like `spans`.
-    marks: Vec<bdiff.words.Mark> = []
+    marks: Vec<diffglass.words.Mark> = []
     marks_from: [u32; 33] = [0u32; 33]
 }
 
 pub struct Cache {
     priv slots: Vec<Block> = []
     priv clock: u64 = 0
-    priv scratch: bdiff.words.Scratch = bdiff.words.Scratch.new()
+    priv scratch: diffglass.words.Scratch = diffglass.words.Scratch.new()
     /// Rows tokenized since `new`, for tests and the "never the whole diff" promise.
     pub lexed_rows: u64 = 0
 }
@@ -44,7 +44,7 @@ pub fn Cache.reset(mut c: Cache) {
 }
 
 /// Makes rows `first..last` available to `spans`. At most `SLOTS` blocks are kept.
-pub fn Cache.ensure(mut c: Cache, doc: bdiff.parser.DiffDoc, first: u64, last: u64) {
+pub fn Cache.ensure(mut c: Cache, doc: diffglass.parser.DiffDoc, first: u64, last: u64) {
     let end = std.num.min(last, doc.rows.len())
     if first >= end { return }
     for id in first / BLOCK..=(end - 1) / BLOCK {
@@ -80,7 +80,7 @@ pub fn Cache.spans(c: Cache, row: u64) -> [syntax.Span] {
 }
 
 /// The changed words of `row` (byte ranges of its text), or empty when it was never ensured.
-pub fn Cache.marks(c: Cache, row: u64) -> [bdiff.words.Mark] {
+pub fn Cache.marks(c: Cache, row: u64) -> [diffglass.words.Mark] {
     let i = row % BLOCK
     match find(c, row / BLOCK) {
         .Some(slot) => c.slots[slot].marks.view_of()[c.slots[slot].marks_from[i].to_u64()..c.slots[slot].marks_from[i + 1].to_u64()]
@@ -88,14 +88,14 @@ pub fn Cache.marks(c: Cache, row: u64) -> [bdiff.words.Mark] {
     }
 }
 
-priv fn compare(mut b: Block, mut scratch: bdiff.words.Scratch, doc: bdiff.parser.DiffDoc, id: u64) {
+priv fn compare(mut b: Block, mut scratch: diffglass.words.Scratch, doc: diffglass.parser.DiffDoc, id: u64) {
     b.marks.clear()
     for i in 0..BLOCK {
         b.marks_from[i] = b.marks.len().to_u32()
         let row = id * BLOCK + i
         if row >= doc.rows.len() { continue }
-        if bdiff.words.partner(doc, row) is .Some(at) {
-            bdiff.words.compare(doc.row_text(row), doc.row_text(at), mut scratch, mut b.marks)
+        if diffglass.words.partner(doc, row) is .Some(at) {
+            diffglass.words.compare(doc.row_text(row), doc.row_text(at), mut scratch, mut b.marks)
         }
     }
     b.marks_from[BLOCK] = b.marks.len().to_u32()
@@ -104,7 +104,7 @@ priv fn compare(mut b: Block, mut scratch: bdiff.words.Scratch, doc: bdiff.parse
 /// Lexes one block and returns how many rows were tokenized. The lexers warm up on the rows above
 /// it (at most one block, never across a hunk) so a comment opened just off screen still colors.
 /// Each side of the diff has its own lexer: a removed `/*` must not swallow the added lines.
-priv fn fill(mut b: Block, doc: bdiff.parser.DiffDoc, id: u64) -> u64 {
+priv fn fill(mut b: Block, doc: diffglass.parser.DiffDoc, id: u64) -> u64 {
     b.id = id
     b.spans.clear()
     let first = id * BLOCK
@@ -114,7 +114,7 @@ priv fn fill(mut b: Block, doc: bdiff.parser.DiffDoc, id: u64) -> u64 {
         warm -= 1
     }
     let file = doc.rows[warm].file_idx
-    let fresh = bdiff.lex.start(doc.files[file.to_u64()].path)
+    let fresh = diffglass.lex.start(doc.files[file.to_u64()].path)
     let old = fresh
     let new = fresh
     let count: u64 = 0
@@ -124,7 +124,7 @@ priv fn fill(mut b: Block, doc: bdiff.parser.DiffDoc, id: u64) -> u64 {
         let r = doc.rows[i]
         if r.file_idx != file {
             file = r.file_idx
-            fresh = bdiff.lex.start(doc.files[file.to_u64()].path)
+            fresh = diffglass.lex.start(doc.files[file.to_u64()].path)
         }
         match r.kind {
             .FileHeader | .HunkHeader | .Preview => {
@@ -145,14 +145,14 @@ priv fn fill(mut b: Block, doc: bdiff.parser.DiffDoc, id: u64) -> u64 {
     count
 }
 
-priv fn lex(mut lexer: bdiff.lex.Lexer, doc: bdiff.parser.DiffDoc, row: u64, mut out: Vec<syntax.Span>) {
+priv fn lex(mut lexer: diffglass.lex.Lexer, doc: diffglass.parser.DiffDoc, row: u64, mut out: Vec<syntax.Span>) {
     let text: view str = doc.row_text(row)
     let base = out.len()
     let stop = if text.len() > MAX_LEX_BYTES { text.floor_char_boundary(MAX_LEX_BYTES) } else { text.len() }
     let line: view str = text[0..stop]
     let at: u64 = 0
     while at < stop {
-        let run = bdiff.lex.next(mut lexer, line, at)
+        let run = diffglass.lex.next(mut lexer, line, at)
         if run.end <= at { break }
         // Whitespace has no ink, so it joins the run before it: fewer spans, fewer draw calls.
         let n = out.len()

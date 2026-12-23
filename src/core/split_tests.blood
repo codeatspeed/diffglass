@@ -1,7 +1,7 @@
-namespace bdiff.split
+namespace diffglass.split
 
 priv fn lines(text: str) -> Vec<Line> {
-    let s = pair_rows(bdiff.parser.parse_diff(text.clone()))
+    let s = pair_rows(diffglass.parser.parse_diff(text.clone()))
     move s.lines
 }
 
@@ -24,7 +24,7 @@ test "a missing-newline marker stays on its own side" {
 }
 
 test "every row appears once per side it belongs to, in order" {
-    let doc = bdiff.parser.parse_diff(bdiff.stress.synth_diff(50_000, 200))
+    let doc = diffglass.parser.parse_diff(diffglass.stress.synth_diff(50_000, 200))
     let s = pair_rows(doc)
     assert s.file_starts.len() == 200
     for f in 0..200u64 {

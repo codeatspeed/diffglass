@@ -1,6 +1,6 @@
 /// The side-by-side layout: which row stands on the left and which on the right of every line.
 /// Like the parser's output it is one flat array of indices, so scrolling stays an array lookup.
-namespace bdiff.split
+namespace diffglass.split
 
 /// No row on this side of the line.
 pub const NONE: u32 = 4294967295u32
@@ -16,13 +16,13 @@ pub struct Lines {
 }
 
 /// "\ No newline at end of file": it belongs to the row above it, on that row's side.
-priv fn is_marker(r: bdiff.parser.DiffRow) -> bool {
+priv fn is_marker(r: diffglass.parser.DiffRow) -> bool {
     r.kind == .Context && r.old_no == 0 && r.new_no == 0
 }
 
 /// Pairs each run of removed rows with the added rows right after it, first with first; the
 /// longer run goes on against an empty side.
-pub fn pair_rows(doc: bdiff.parser.DiffDoc) -> Lines {
+pub fn pair_rows(doc: diffglass.parser.DiffDoc) -> Lines {
     let out = Lines {}
     let n = doc.rows.len()
     out.lines.reserve(n)

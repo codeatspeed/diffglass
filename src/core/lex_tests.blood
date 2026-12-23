@@ -1,4 +1,4 @@
-namespace bdiff.lex
+namespace diffglass.lex
 
 /// The tone of the first `part` in the last of `lines`, lexed in order.
 priv fn tone(path: str, lines: [str], part: str) -> syntax.Tone {

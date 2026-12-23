@@ -1,4 +1,4 @@
-namespace bdiff.view
+namespace diffglass.view
 
 test "counts group by thousands" {
     assert count(0) == "0"
@@ -19,7 +19,7 @@ test "names come from the end of a path" {
 }
 
 test "bytes map to cells across tabs and wide characters" {
-    let c = bdiff.cells.Cells {}
+    let c = diffglass.cells.Cells {}
     assert c.seek("\ta中é", 0) == 0
     assert c.seek("\ta中é", 1) == 4
     assert c.seek("\ta中é", 2) == 5
@@ -28,7 +28,7 @@ test "bytes map to cells across tabs and wide characters" {
 }
 
 test "text is centered in boxes of any height" {
-    assert one_line(0.0, 0.0, 80.0, bdiff.state.TOP_H, 0xFFFFFF, ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).trim_cap
+    assert one_line(0.0, 0.0, 80.0, diffglass.state.TOP_H, 0xFFFFFF, ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).trim_cap
 }
 
 test "the sidebar title clears the macOS window buttons" {

@@ -1,4 +1,4 @@
-# bdiff
+# Diffglass
 
 A GPU unified-diff reviewer written in [Blood](https://github.com/anomalyco/blood). One codebase
 builds a native macOS window and a zero-import WebAssembly page. Needs Blood 0.0.19.
@@ -6,12 +6,12 @@ builds a native macOS window and a zero-import WebAssembly page. Needs Blood 0.0
 ## macOS
 
 ```sh
-blood build bdiff.main --release -o bdiff
-git diff | ./bdiff
+blood build diffglass.main --release -o diffglass
+git diff | ./diffglass
 ```
 
-`./bdiff change.patch` opens a file instead, and `./bdiff https://github.com/OWNER/REPO/pull/N` a pull
-request: any that your [`gh`](https://cli.github.com) can read, or any public one without it.
+`./diffglass change.patch` opens a file instead, and `./diffglass https://github.com/OWNER/REPO/pull/N`
+a pull request: any that your [`gh`](https://cli.github.com) can read, or any public one without it.
 
 | Key | |
 |---|---|
@@ -24,11 +24,17 @@ request: any that your [`gh`](https://cli.github.com) can read, or any public on
 
 Drag over code to select it, or over the line numbers to select whole lines.
 
+The sidebar shows the changed files as a folder tree, in the order of the diff, with the lines added
+and removed in each. Click a folder to fold it. The totals are at the bottom.
+
+A notched mouse wheel glides from step to step, unless the system asked for reduced motion when it opened. A trackpad
+moves the diff directly.
+
 Changed PNG, JPEG, GIF, WebP, BMP and SVG images are shown old and new: side by side, with a swipe, or
-as an onion skin. They come from the pull request, from the git repository you run `bdiff` in, or from
-the patch itself when it was made with `git diff --binary`. The native window draws SVG without text,
-style sheets, masks, filters or radial gradients, and says "simplified" when an image has any; the
-browser draws those too. Animations show their first frame in the native window.
+as an onion skin. They come from the pull request, from the git repository you run `diffglass`
+in, or from the patch itself when it was made with `git diff --binary`. The native window draws SVG
+without text, style sheets, masks, filters or radial gradients, and says "simplified" when an image has
+any; the browser draws those too. Animations show their first frame in the native window.
 
 Building needs a `clang` based on LLVM 19 or newer.
 File, pipe and empty input, the keyboard, the palette, scrolling, the scrollbar, the sidebar and
@@ -47,7 +53,7 @@ request (`?pr=<link>` works too).
 Building needs `clang` and `wasm-ld` 19 or newer, and compiler-rt's wasm32 builtins (see [REPRO.md](REPRO.md), 2). If your `clang`
 ships without the builtins, take `libclang_rt.builtins.a` for `wasm32-unknown-wasi` from the
 `libclang_rt` archive of a [wasi-sdk release](https://github.com/WebAssembly/wasi-sdk/releases) and set
-`BDIFF_WASM_RT` to its path.
+`DIFFGLASS_WASM_RT` to its path.
 
 ## Tests
 

@@ -1,6 +1,6 @@
 /// The whole app state and its one pure reducer. `on` never reads a clock, a file or the window:
 /// time arrives as `Msg.Frame { now_ns }`, sizes as `Msg.Resize`, and documents through `load`.
-namespace bdiff.state
+namespace diffglass.state
 
 pub const ROW_H: f64 = 20.0
 pub const TOP_H: f32 = 44.0
@@ -119,8 +119,8 @@ pub struct Palette {
 
 pub struct State {
     pub os: Os
-    pub doc: bdiff.parser.DiffDoc = bdiff.parser.DiffDoc {}
-    pub cache: bdiff.highlight.Cache = bdiff.highlight.Cache.new()
+    pub doc: diffglass.parser.DiffDoc = diffglass.parser.DiffDoc {}
+    pub cache: diffglass.highlight.Cache = diffglass.highlight.Cache.new()
     pub vw: f32 = 1200.0
     pub vh: f32 = 800.0
     /// Where scrolling rests. `scroll_y` adds the glide on top.
@@ -131,7 +131,7 @@ pub struct State {
     pub glide: motion.Value = motion.rest(0.0)
     /// `glide` came from a wheel, not from a jump.
     priv notched: bool = false
-    pub tree: bdiff.tree.Tree = bdiff.tree.Tree {}
+    pub tree: diffglass.tree.Tree = diffglass.tree.Tree {}
     pub stats_open: bool = true
     pub side_scroll: f32 = 0.0
     /// The sidebar's active-file indicator, in list points.
@@ -148,10 +148,10 @@ pub struct State {
     pub note: str = ""
     /// Side by side; `lines` is built the first time a document needs it.
     pub split: bool = false
-    pub lines: bdiff.split.Lines = bdiff.split.Lines {}
+    pub lines: diffglass.split.Lines = diffglass.split.Lines {}
     /// The search bar is open.
     pub finding: bool = false
-    pub find: bdiff.find.Find = bdiff.find.Find.new()
+    pub find: diffglass.find.Find = diffglass.find.Find.new()
     /// The current match, an index into `find.matches`.
     pub find_at: Option<u64> = .None
     /// The row a new query looks for its first match from.
@@ -163,7 +163,7 @@ pub struct State {
     /// Points the pointer is past the top (negative) or bottom edge while selecting, and its column.
     priv pull: f32 = 0.0
     priv pull_col: f32 = 0.0
-    pub picture_mode: bdiff.pictures.Mode = .Beside
+    pub picture_mode: diffglass.pictures.Mode = .Beside
     /// How far the swipe or the onion skin is toward the new image, 0 to 1.
     pub picture_mix: f32 = 0.5
     priv picture_held: Option<u64> = .None
@@ -256,22 +256,22 @@ pub fn State.load(mut s: State, move text: str) {
         for side in [p.old, p.new] { if side.image != 0 { s.released.push(side.image) } }
     }
     s.picture_held = .None
-    s.doc = if s.fetchable { bdiff.parser.parse_pictures(move text) } else { bdiff.parser.parse_diff(move text) }
-    s.lines = if s.split { bdiff.split.pair_rows(s.doc) } else { bdiff.split.Lines {} }
+    s.doc = if s.fetchable { diffglass.parser.parse_pictures(move text) } else { diffglass.parser.parse_diff(move text) }
+    s.lines = if s.split { diffglass.split.pair_rows(s.doc) } else { diffglass.split.Lines {} }
     s.cache.reset()
     s.scroll = 0.0
     s.scroll_x = 0.0
     s.side_scroll = 0.0
     s.glide = motion.rest(0.0)
     s.active = 0
-    s.tree = bdiff.tree.build(s.doc.files)
+    s.tree = diffglass.tree.build(s.doc.files)
     s.marker = motion.rest(marker_y(s))
     s.last_ns = 0
     s.dragging = false
     s.drag_over = false
     s.palette = Palette {}
     s.finding = false
-    s.find = bdiff.find.Find.new()
+    s.find = diffglass.find.Find.new()
     s.find_at = .None
     s.change = Rows {}
     s.clear_selection()
@@ -304,7 +304,7 @@ pub fn State.refresh(mut s: State) {
     for i in first..last {
         let line = s.lines.lines[i]
         for row in [line.left, line.right] {
-            if row != bdiff.split.NONE { s.cache.ensure(s.doc, row.to_u64(), row.to_u64() + 1) }
+            if row != diffglass.split.NONE { s.cache.ensure(s.doc, row.to_u64(), row.to_u64() + 1) }
         }
     }
 }
@@ -413,7 +413,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .FindClose => {
             s.finding = false
-            s.find = bdiff.find.Find.new()
+            s.find = diffglass.find.Find.new()
             s.find_at = .None
             cmds.focus(ui.Id.none())
         }
@@ -442,7 +442,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let w = s.picture_w()
             let h = PICTURE_H
             if at < s.doc.pictures.len() && s.doc.pictures[at].pair() {
-                if bdiff.pictures.button_at(x, y, w, h) is .Some(mode) {
+                if diffglass.pictures.button_at(x, y, w, h) is .Some(mode) {
                     s.picture_mode = mode
                     s.picture_mix = 0.5
                 } else if s.picture_mode != .Beside {
@@ -457,13 +457,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PictureReady { at, old, w, h, bytes, image, rough } => {
             // An answer for a document that is gone, or for a side dropped since, only frees itself.
             if at < s.doc.pictures.len() && s.doc.pictures[at].side(old).load == .Loading {
-                set_side(mut s, at, old, bdiff.pictures.Side { load: .Ready, w, h, bytes, image, rough })
+                set_side(mut s, at, old, diffglass.pictures.Side { load: .Ready, w, h, bytes, image, rough })
                 drop_far_pictures(mut s)
             } else if image != 0 { s.released.push(image) }
         }
         .PictureFailed { at, old } => {
             if at < s.doc.pictures.len() && s.doc.pictures[at].side(old).load == .Loading {
-                set_side(mut s, at, old, bdiff.pictures.Side { load: .Failed })
+                set_side(mut s, at, old, diffglass.pictures.Side { load: .Failed })
             }
         }
         .LoadStress => s.stress_wanted = true
@@ -472,7 +472,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     s.refresh()
 }
 
-/// The id of the palette's text field, as `bdiff.view.draw` nests it.
+/// The id of the palette's text field, as `diffglass.view.draw` nests it.
 pub fn palette_field() -> ui.Id {
     ui.key("root").child("palette").child("panel").child("query")
 }
@@ -506,7 +506,7 @@ priv fn reveal(mut s: State, row: u64) {
 
 // ── Image previews ────────────────────────────────────────────────────────────────────────────
 
-pub const PICTURE_H: f32 = bdiff.pictures.ROWS.to_f32() * 20.0
+pub const PICTURE_H: f32 = diffglass.pictures.ROWS.to_f32() * 20.0
 
 /// The width of a preview: the whole diff, in either layout.
 pub fn State.picture_w(s: State) -> f32 { std.num.max(s.vw - SIDE_W - 12.0, 0.0) }
@@ -514,7 +514,7 @@ pub fn State.picture_w(s: State) -> f32 { std.num.max(s.vw - SIDE_W - 12.0, 0.0)
 /// The previews with a row in lines `first..last`, as a range of `doc.pictures`.
 pub fn State.pictures_in(s: State, first: u64, last: u64) -> (u64, u64) {
     let from: u64 = 0
-    while from < s.doc.pictures.len() && row_line(s, s.doc.pictures[from].row.to_u64()) + bdiff.pictures.ROWS.to_u64() <= first { from += 1 }
+    while from < s.doc.pictures.len() && row_line(s, s.doc.pictures[from].row.to_u64()) + diffglass.pictures.ROWS.to_u64() <= first { from += 1 }
     let to = from
     while to < s.doc.pictures.len() && row_line(s, s.doc.pictures[to].row.to_u64()) < last { to += 1 }
     (from, to)
@@ -525,7 +525,7 @@ pub fn State.picture_y(s: State, at: u64) -> f32 {
     (row_line(s, s.doc.pictures[at].row.to_u64()).to_f64() * ROW_H - s.scroll_y()).to_f32()
 }
 
-priv fn set_side(mut s: State, at: u64, old: bool, side: bdiff.pictures.Side) {
+priv fn set_side(mut s: State, at: u64, old: bool, side: diffglass.pictures.Side) {
     if old { s.doc.pictures[at].old = side } else { s.doc.pictures[at].new = side }
 }
 
@@ -534,7 +534,7 @@ priv fn want_pictures(mut s: State, first: u64, last: u64) {
     let (from, to) = s.pictures_in(first, last)
     for at in from..to {
         for old in [true, false] {
-            if s.doc.pictures[at].side(old).load == .Unasked { set_side(mut s, at, old, bdiff.pictures.Side { load: .Wanted }) }
+            if s.doc.pictures[at].side(old).load == .Unasked { set_side(mut s, at, old, diffglass.pictures.Side { load: .Wanted }) }
         }
     }
 }
@@ -544,7 +544,7 @@ pub fn State.take_wanted(mut s: State) -> Option<(u64, bool)> {
     for at in 0..s.doc.pictures.len() {
         for old in [true, false] {
             if s.doc.pictures[at].side(old).load == .Wanted {
-                set_side(mut s, at, old, bdiff.pictures.Side { load: .Loading })
+                set_side(mut s, at, old, diffglass.pictures.Side { load: .Loading })
                 return .Some((at, old))
             }
         }
@@ -567,7 +567,7 @@ priv fn drop_far_pictures(mut s: State) {
         if p.new.load == .Ready { ready += 1 }
     }
     let here = top_row(s)
-    while ready > bdiff.pictures.KEEP {
+    while ready > diffglass.pictures.KEEP {
         let far: u64 = 0
         let distance: u64 = 0
         for at in 0..s.doc.pictures.len() {
@@ -580,7 +580,7 @@ priv fn drop_far_pictures(mut s: State) {
             let side = s.doc.pictures[far].side(old)
             if side.load != .Ready { continue }
             if side.image != 0 { s.released.push(side.image) }
-            set_side(mut s, far, old, bdiff.pictures.Side {})
+            set_side(mut s, far, old, diffglass.pictures.Side {})
             ready -= 1
         }
     }
@@ -588,7 +588,7 @@ priv fn drop_far_pictures(mut s: State) {
 
 priv fn picture_drag(mut s: State, x: f32) {
     let .Some(at) = s.picture_held else { return }
-    let (left, right) = bdiff.pictures.frame(s.doc.pictures[at], s.picture_mode, s.picture_w(), PICTURE_H)
+    let (left, right) = diffglass.pictures.frame(s.doc.pictures[at], s.picture_mode, s.picture_w(), PICTURE_H)
     if right > left { s.picture_mix = std.num.clamp((x - left) / (right - left), 0.0, 1.0) }
 }
 
@@ -618,7 +618,7 @@ priv fn show_match(mut s: State, at: u64) {
     reveal(mut s, m.row.to_u64())
     // Sideways, only when the match is outside the column.
     let cell = cell_or_guess(s)
-    let c = bdiff.cells.Cells {}
+    let c = diffglass.cells.Cells {}
     let left = c.seek(s.doc.row_text(m.row.to_u64()), m.start.to_u64()).to_f32() * cell
     let column = (s.vw - SIDE_W) / (if s.split { 2.0 } else { 1.0 }) - 120.0
     if left < s.scroll_x || left + s.find.query.len().to_f32() * cell > s.scroll_x + column {
@@ -666,7 +666,7 @@ pub fn State.clear_selection(mut s: State) {
 /// The text a line shows on one side: a file header reads as its path, a gap as nothing.
 pub fn State.side_text(s: State, side: Side, line: u64) -> view str {
     let row = s.pane_row(side, line)
-    if row == bdiff.split.NONE { return "" }
+    if row == diffglass.split.NONE { return "" }
     let r = s.doc.rows[row.to_u64()]
     if r.kind == .FileHeader { return s.doc.files[r.file_idx.to_u64()].path }
     s.doc.row_text(row.to_u64())
@@ -675,7 +675,7 @@ pub fn State.side_text(s: State, side: Side, line: u64) -> view str {
 priv fn spot_at(s: State, side: Side, col: f32, y: f32) -> Spot {
     let at = std.num.clamp(y.to_f64() + s.scroll_y(), 0.0, std.num.max(s.content_h() - 1.0, 0.0))
     let line = (at / ROW_H).to_u64()
-    Spot { line, byte: bdiff.cells.byte_at(s.side_text(side, line), std.num.max(col, 0.0)) }
+    Spot { line, byte: diffglass.cells.byte_at(s.side_text(side, line), std.num.max(col, 0.0)) }
 }
 
 priv fn select_down(mut s: State, side: Side, col: f32, y: f32, clicks: u32, extend: bool) {
@@ -687,7 +687,7 @@ priv fn select_down(mut s: State, side: Side, col: f32, y: f32, clicks: u32, ext
         return
     }
     if clicks == 2 && col >= 0.0 {
-        let (a, b) = bdiff.cells.word_at(s.side_text(side, at.line), at.byte)
+        let (a, b) = diffglass.cells.word_at(s.side_text(side, at.line), at.byte)
         s.selection = .Some(Selection { side, anchor: Spot { line: at.line, byte: a }, head: Spot { line: at.line, byte: b } })
         // A drag after a double click would shrink the word it just selected.
         s.selecting = false
@@ -729,7 +729,7 @@ pub fn State.selected_text(s: State) -> str {
     let (a, b) = x.span()
     for line in a.line..std.num.min(b.line + 1, s.line_count()) {
         let row = s.pane_row(x.side, line)
-        if row == bdiff.split.NONE || s.doc.rows[row.to_u64()].kind == .Preview { continue }
+        if row == diffglass.split.NONE || s.doc.rows[row.to_u64()].kind == .Preview { continue }
         if s.selected(x.side, line) is .Some(part) {
             let (from, to, more) = part
             out.push_str(s.side_text(x.side, line)[from..to])
@@ -756,7 +756,7 @@ priv fn toggle_split(mut s: State) {
     let into = y - at.to_f64() * ROW_H
     let row = s.line_row(at)
     s.split = !s.split
-    if s.split && s.lines.lines.len() == 0 { s.lines = bdiff.split.pair_rows(s.doc) }
+    if s.split && s.lines.lines.len() == 0 { s.lines = diffglass.split.pair_rows(s.doc) }
     let line = row_line(s, row)
     // Lines mean something else now.
     s.clear_selection()

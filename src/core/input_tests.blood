@@ -1,4 +1,4 @@
-namespace bdiff.input
+namespace diffglass.input
 
 priv const PATCH: str = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
 
@@ -42,4 +42,10 @@ test "a terminal with no arguments shows the empty window" {
         std.sys.Stdio.CaptureControl.set_tty(true)
         assert read([])? is .None
     }
+}
+
+test "motion is reduced only when macOS says so" {
+    assert reduced_motion_with({ _ => diffglass.pr.Ran { ok: true, out: std.bytes.of_str("1\n") } })
+    assert !reduced_motion_with({ _ => diffglass.pr.Ran { ok: true, out: std.bytes.of_str("0\n") } })
+    assert !reduced_motion_with({ _ => diffglass.pr.Ran {} })
 }

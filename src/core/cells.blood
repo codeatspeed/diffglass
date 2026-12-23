@@ -1,6 +1,6 @@
 /// The cell grid of one line of code: tabs align to `TAB` and wide characters take two cells.
 /// Drawing, selecting and marking all count cells here, so they agree about where a byte is.
-namespace bdiff.cells
+namespace diffglass.cells
 
 pub const TAB: u64 = 4
 

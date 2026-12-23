@@ -1,7 +1,7 @@
 /// Line lexers for the languages `pkg/syntax` does not know, behind the same `Run`s it returns.
 /// They color tokens and do not parse: a diff shows fragments, so each guesses from one line plus
 /// one `mode` carried between lines (an open comment, string, tag or fence).
-namespace bdiff.lex
+namespace diffglass.lex
 
 @derive(Copy, Eq, Show)
 pub enum Lang { Known, Html, Css, Markdown, Data, Go, Java, Kotlin, Swift, CSharp, Ruby, Php, Dart, Zig, Scala }
@@ -103,7 +103,7 @@ priv fn blanks(b: [u8], at: u64) -> u64 {
 /// Letters, digits, `_`, and `-` when the language allows it in names.
 priv fn word(b: [u8], at: u64, dash: bool) -> u64 {
     let i = at
-    while i < b.len() && (bdiff.cells.is_word(b[i]) || (dash && b[i] == '-')) { i += 1 }
+    while i < b.len() && (diffglass.cells.is_word(b[i]) || (dash && b[i] == '-')) { i += 1 }
     i
 }
 
@@ -120,7 +120,7 @@ priv fn quoted(b: [u8], at: u64) -> u64 {
 
 priv fn number(b: [u8], at: u64) -> u64 {
     let i = at + 1
-    while i < b.len() && (bdiff.cells.is_word(b[i]) || (b[i] == '.' && i + 1 < b.len() && digit(b[i + 1]))) { i += 1 }
+    while i < b.len() && (diffglass.cells.is_word(b[i]) || (b[i] == '.' && i + 1 < b.len() && digit(b[i + 1]))) { i += 1 }
     i
 }
 
@@ -171,8 +171,8 @@ priv fn code(mut l: Lexer, line: str, at: u64) -> syntax.Run {
         let end = word(b, at + 1, false)
         return if end > at + 1 { run(end, .Variable) } else { run(end, .Punctuation) }
     }
-    if (c == '@' || c == '#') && at + 1 < b.len() && bdiff.cells.is_word(b[at + 1]) { return run(word(b, at + 1, false), .Keyword) }
-    if !bdiff.cells.is_word(c) { return other(line, at) }
+    if (c == '@' || c == '#') && at + 1 < b.len() && diffglass.cells.is_word(b[at + 1]) { return run(word(b, at + 1, false), .Keyword) }
+    if !diffglass.cells.is_word(c) { return other(line, at) }
     let end = word(b, at, false)
     run(end, name_tone(l.lang, b, at, end))
 }
@@ -343,7 +343,7 @@ priv fn data(line: str, at: u64) -> syntax.Run {
     }
     if digit(c) { return run(number(b, at), .Number) }
     let end = at
-    while end < b.len() && (bdiff.cells.is_word(b[end]) || b[end] == '-' || b[end] == '.' || b[end] == '/') { end += 1 }
+    while end < b.len() && (diffglass.cells.is_word(b[end]) || b[end] == '-' || b[end] == '.' || b[end] == '/') { end += 1 }
     if end == at { return other(line, at) }
     // A lone `-` is a list item, not a name.
     if end == at + 1 && c == '-' { return run(end, .Punctuation) }

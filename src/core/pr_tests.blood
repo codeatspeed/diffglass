@@ -1,4 +1,4 @@
-namespace bdiff.pr
+namespace diffglass.pr
 
 priv const DIFF: str = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
 

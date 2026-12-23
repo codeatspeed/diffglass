@@ -1,31 +1,31 @@
 /// The native entrypoint: a patch path, a pull request link or stdin in, one macOS window out. The browser build roots
-/// at `bdiff.web` instead, so none of this reaches the `.wasm`.
-namespace bdiff
+/// at `diffglass.web` instead, so none of this reaches the `.wasm`.
+namespace diffglass
 
-priv const USAGE: str = "usage: git diff | bdiff\n       bdiff <file.patch>\n       bdiff https://github.com/OWNER/REPO/pull/N\n"
+priv const USAGE: str = "usage: git diff | diffglass\n       diffglass <file.patch>\n       diffglass https://github.com/OWNER/REPO/pull/N\n"
 
-priv fn work(jobs: std.sync.Channel<bdiff.loader.Job>, done: std.sync.Channel<bdiff.loader.Done>, from: bdiff.loader.Source, base: std.sync.Mutex<str>) needs { std.sys.Process, std.sys.Fs } {
+priv fn work(jobs: std.sync.Channel<diffglass.loader.Job>, done: std.sync.Channel<diffglass.loader.Done>, from: diffglass.loader.Source, base: std.sync.Mutex<str>) needs { std.sys.Process, std.sys.Fs } {
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return }
-        let _ = done.send(bdiff.loader.run(job, from, base))
+        let _ = done.send(diffglass.loader.run(job, from, base))
     }
 }
 
 /// Moves finished pixels to the window and tells the state.
-priv fn show(mut s: bdiff.state.State, mut r: ui.app.Runner<ui.app.Main, bdiff.state.Msg>, d: bdiff.loader.Done) needs { ui.WindowHost } {
+priv fn show(mut s: diffglass.state.State, mut r: ui.app.Runner<ui.app.Main, diffglass.state.Msg>, d: diffglass.loader.Done) needs { ui.WindowHost } {
     let pixels: u32 = 0
     if d.ok { let _ = r.with_window(ui.app.MAIN) { mut sh => pixels = sh.upload_image(d.pixels, d.pw.to_u64(), d.ph.to_u64()).raw } }
-    let none = ui.Cmds.new<bdiff.state.Msg>()
-    let m: bdiff.state.Msg = if pixels == 0 { .PictureFailed { at: d.at, old: d.old } }
+    let none = ui.Cmds.new<diffglass.state.Msg>()
+    let m: diffglass.state.Msg = if pixels == 0 { .PictureFailed { at: d.at, old: d.old } }
         else { .PictureReady { at: d.at, old: d.old, w: d.w, h: d.h, bytes: d.bytes, image: pixels, rough: d.rough } }
-    bdiff.state.on(mut s, move m, mut none)
+    diffglass.state.on(mut s, move m, mut none)
     r.invalidate(ui.app.MAIN)
 }
 
 /// Returns the exit status: 1 when macOS would not open a window.
-priv fn mac_window(mut s: bdiff.state.State, from: bdiff.loader.Source) -> u8 needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process, std.sys.Fs } {
-    let jobs = std.sync.Channel.new<bdiff.loader.Job>(0)
-    let done = std.sync.Channel.new<bdiff.loader.Done>(0)
+priv fn mac_window(mut s: diffglass.state.State, from: diffglass.loader.Source) -> u8 needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process, std.sys.Fs } {
+    let jobs = std.sync.Channel.new<diffglass.loader.Job>(0)
+    let done = std.sync.Channel.new<diffglass.loader.Done>(0)
     let base = std.sync.Mutex.new<str>("")
     let failed = scope {
         // Most diffs have no images, so these mostly sleep.
@@ -47,18 +47,18 @@ priv fn mac_window(mut s: bdiff.state.State, from: bdiff.loader.Source) -> u8 ne
     if failed { 1 } else { 0 }
 }
 
-priv fn window_loop(mut s: bdiff.state.State, jobs: std.sync.Channel<bdiff.loader.Job>, done: std.sync.Channel<bdiff.loader.Done>) -> bool needs { ui.WindowHost } {
-    let r = ui.app.Runner.open<ui.app.Main, bdiff.state.Msg>()
+priv fn window_loop(mut s: diffglass.state.State, jobs: std.sync.Channel<diffglass.loader.Job>, done: std.sync.Channel<diffglass.loader.Done>) -> bool needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, diffglass.state.Msg>()
     defer { r.close() }
     while r.next(mut s,
         { s, mut sh =>
-            sh.window(ui.app.MAIN, "bdiff", 1280.0, 820.0)
+            sh.window(ui.app.MAIN, "Diffglass", 1280.0, 820.0)
             sh.on_change { i => .Resize { w: i.w, h: i.h } }
             // Paced by the display: presenting blocks until a Metal drawable is free.
             if s.moving() { sh.frame() } else if s.pictures_pending() { sh.every("pictures", std.time.millis(30), .PictureWait) }
         },
-        { _, s, mut v => bdiff.view.draw(s, mut v) },
-        { mut s, move m, mut c => bdiff.state.on(mut s, move m, mut c) },
+        { _, s, mut v => diffglass.view.draw(s, mut v) },
+        { mut s, move m, mut c => diffglass.state.on(mut s, move m, mut c) },
     ) {
         if r.open_error_count() > 0 { break }
         if s.copy_wanted {
@@ -68,14 +68,14 @@ priv fn window_loop(mut s: bdiff.state.State, jobs: std.sync.Channel<bdiff.loade
         }
         while s.take_wanted() is .Some(want) {
             let (at, old) = want
-            let _ = jobs.try_send(bdiff.loader.job(s.doc, at, old))
+            let _ = jobs.try_send(diffglass.loader.job(s.doc, at, old))
         }
         while done.try_recv() is .Ok(d) { show(mut s, mut r, d) }
         for id in s.released { let _ = r.with_window(ui.app.MAIN) { mut sh => sh.release_image(ui.ImageId { raw: id }) } }
         s.released.clear()
         if s.moving() {
-            let none = ui.Cmds.new<bdiff.state.Msg>()
-            bdiff.state.on(mut s, .Frame { now_ns: r.now_ns() }, mut none)
+            let none = ui.Cmds.new<diffglass.state.Msg>()
+            diffglass.state.on(mut s, .Frame { now_ns: r.now_ns() }, mut none)
             r.invalidate(ui.app.MAIN)
         }
     }
@@ -90,30 +90,31 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     }
     // The other native hosts of `pkg/ui` are not a target of this app.
     if std.os.target_os() != 1 {
-        std.sys.Stdio.eprintln("bdiff: the native window is macOS only; elsewhere, use the browser build in dist/")
+        std.sys.Stdio.eprintln("diffglass: the native window is macOS only; elsewhere, use the browser build in dist/")
         return 1
     }
-    let s = bdiff.state.State.new(.Mac)
-    let link = if args.len() > 0 { bdiff.pr.parse_url(args[0]) } else { Option<bdiff.pr.Pr>.None }
-    if link is .None && args.len() > 0 && bdiff.pr.is_web_address(args[0]) {
-        std.sys.Stdio.eprintln("bdiff: not a link to a GitHub pull request: ${args[0]}")
+    let s = diffglass.state.State.new(.Mac)
+    s.reduced = diffglass.input.reduced_motion()
+    let link = if args.len() > 0 { diffglass.pr.parse_url(args[0]) } else { Option<diffglass.pr.Pr>.None }
+    if link is .None && args.len() > 0 && diffglass.pr.is_web_address(args[0]) {
+        std.sys.Stdio.eprintln("diffglass: not a link to a GitHub pull request: ${args[0]}")
         return 1
     }
-    let from: bdiff.loader.Source = match link {
+    let from: diffglass.loader.Source = match link {
         .Some(pr) => .PullRequest { pr: pr.clone() }
         .None => .Nowhere
     }
     try {
         let input = match link {
             .Some(pr) => {
-                std.sys.Stdio.eprintln("bdiff: fetching ${pr.name()}")
-                Option<str>.Some(bdiff.pr.fetch(pr)?)
+                std.sys.Stdio.eprintln("diffglass: fetching ${pr.name()}")
+                Option<str>.Some(diffglass.pr.fetch(pr)?)
             }
-            .None => bdiff.input.read(args)?
+            .None => diffglass.input.read(args)?
         }
         if move input is .Some(text) {
             // Asking git costs a few milliseconds, so ask only for a diff that can use the answer.
-            if from is .Nowhere && (text.contains("\nBinary files ") || text.contains(".svg")) { from = bdiff.loader.work_tree() }
+            if from is .Nowhere && (text.contains("\nBinary files ") || text.contains(".svg")) { from = diffglass.loader.work_tree() }
             s.fetchable = !(from is .Nowhere)
             let t0 = std.sys.Clock.now()
             s.load(move text)
@@ -121,15 +122,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         }
     } catch {
         std.sys.IoError { kind, path } => {
-            std.sys.Stdio.eprintln("bdiff: cannot read ${if path == "" { "stdin" } else { path }}: $kind")
+            std.sys.Stdio.eprintln("diffglass: cannot read ${if path == "" { "stdin" } else { path }}: $kind")
             return 1
         }
-        bdiff.pr.Unavailable { why } => {
-            std.sys.Stdio.eprintln("bdiff: cannot open the pull request: $why")
+        diffglass.pr.Unavailable { why } => {
+            std.sys.Stdio.eprintln("diffglass: cannot open the pull request: $why")
             return 1
         }
-        bdiff.input.TooLarge {} => {
-            std.sys.Stdio.eprintln("bdiff: the diff is over 4 GiB")
+        diffglass.input.TooLarge {} => {
+            std.sys.Stdio.eprintln("diffglass: the diff is over 4 GiB")
             return 1
         }
     }

@@ -1,6 +1,6 @@
 /// Changed words within a line. A removed row is compared with the added row it became, word by
-/// word, and only for rows about to be drawn: `bdiff.highlight` keeps the answer with its tokens.
-namespace bdiff.words
+/// word, and only for rows about to be drawn: `diffglass.highlight` keeps the answer with its tokens.
+namespace diffglass.words
 
 /// Changed bytes of one row's text, `start..end`.
 @derive(Copy, Eq, Show)
@@ -28,7 +28,7 @@ pub fn Scratch.new() -> Scratch { Scratch {} }
 
 /// The row that row `i` replaced or was replaced by: the k-th removed row of a run goes with the
 /// k-th added row right after it, as in the side-by-side view.
-pub fn partner(doc: bdiff.parser.DiffDoc, i: u64) -> Option<u64> {
+pub fn partner(doc: diffglass.parser.DiffDoc, i: u64) -> Option<u64> {
     let kind = doc.rows[i].kind
     if kind != .Removed && kind != .Added { return .None }
     let first = i
@@ -62,8 +62,8 @@ priv fn split(b: [u8], mut out: Vec<Word>) {
         let blank = is_blank(b[at])
         if blank {
             while at < b.len() && is_blank(b[at]) { at += 1 }
-        } else if bdiff.cells.is_word(b[at]) {
-            while at < b.len() && bdiff.cells.is_word(b[at]) { at += 1 }
+        } else if diffglass.cells.is_word(b[at]) {
+            while at < b.len() && diffglass.cells.is_word(b[at]) { at += 1 }
         } else {
             at += 1
         }

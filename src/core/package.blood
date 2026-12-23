@@ -1,7 +1,7 @@
-/// `bdiff.core`: the diff parser, the viewport highlighter and the synthetic-diff generator.
+/// `diffglass.core`: the diff parser, the viewport highlighter and the synthetic-diff generator.
 /// Kept apart from the app so its tests link natively without `pkg/ui`'s C host (see REPRO.md).
 Package {
-    name: "bdiff.core"
+    name: "diffglass.core"
     caps: []
     test_caps: [.Fs, .Stdio]
     deps: [Dep { name: "syntax", source: .Blood }]

@@ -1,6 +1,6 @@
 /// GitHub pull requests as input. `gh` goes first, because it can read whatever its user can; the
 /// public `.diff` page through `curl` is the fallback for machines without a signed-in `gh`.
-namespace bdiff.pr
+namespace diffglass.pr
 
 /// Every field is checked by `parse_url`, so none can be read as an option or another path.
 @derive(Eq, Show)
@@ -94,11 +94,11 @@ pub fn Pr.merge_base(p: Pr, run: |[str]| -> Ran) -> Option<str> {
         Option<(str, str)>.Some((c.field("base")?.field("sha")?.as_str()?, c.field("head")?.field("sha")?.as_str()?))
     } catch { _ => .None }
     let .Some((base, head)) = ends else { return .None }
-    if !bdiff.pictures.is_blob_id(base) || !bdiff.pictures.is_blob_id(head) { return .None }
+    if !diffglass.pictures.is_blob_id(base) || !diffglass.pictures.is_blob_id(head) { return .None }
     let .Some(both) = p.ask("compare/$base...$head?per_page=1", run) else { return .None }
     try {
         let sha = std.json.Cursor.new(both).field("merge_base_commit")?.field("sha")?.as_str()?
-        if bdiff.pictures.is_blob_id(sha) { Option<str>.Some(sha) } else { Option<str>.None }
+        if diffglass.pictures.is_blob_id(sha) { Option<str>.Some(sha) } else { Option<str>.None }
     } catch { _ => .None }
 }
 

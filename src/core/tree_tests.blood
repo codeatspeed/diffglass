@@ -1,8 +1,8 @@
-namespace bdiff.tree
+namespace diffglass.tree
 
 priv fn of(paths: [str]) -> Tree {
-    let files: Vec<bdiff.parser.FileEntry> = []
-    for p in paths { files.push(bdiff.parser.FileEntry { path: p.clone(), added_count: 2, removed_count: 1 }) }
+    let files: Vec<diffglass.parser.FileEntry> = []
+    for p in paths { files.push(diffglass.parser.FileEntry { path: p.clone(), added_count: 2, removed_count: 1 }) }
     build(files)
 }
 

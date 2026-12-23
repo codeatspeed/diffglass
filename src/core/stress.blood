@@ -1,5 +1,5 @@
 /// Deterministic synthetic diffs, for the browser's stress button and the parser's stress tests.
-namespace bdiff.stress
+namespace diffglass.stress
 
 pub const STRESS_ROWS: u64 = 50_000
 

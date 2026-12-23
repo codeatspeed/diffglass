@@ -1,12 +1,12 @@
-/// `bdiff`: a unified diff reviewer on `pkg/ui`. One codebase, two hosts: a native macOS window
-/// (`bdiff.main`) and a zero-import WebAssembly surface (`bdiff.web`).
+/// `diffglass`: a unified diff reviewer on `pkg/ui`. One codebase, two hosts: a native macOS window
+/// (`diffglass.main`) and a zero-import WebAssembly surface (`diffglass.web`).
 Package {
-    name: "bdiff"
+    name: "diffglass"
     version: "0.1.0"
     src: "src"
-    entry: "bdiff.main"
+    entry: "diffglass.main"
     deps: [
-        Dep { name: "bdiff.core", source: .Path { path: "src/core" } }
+        Dep { name: "diffglass.core", source: .Path { path: "src/core" } }
         Dep { name: "fuzzy", source: .Blood }
         Dep { name: "image", source: .Blood }
         Dep { name: "motion", source: .Blood }
@@ -16,6 +16,6 @@ Package {
         Dep { name: "ui.web", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "bdiff_*"]
+        symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "diffglass_*"]
     }
 }

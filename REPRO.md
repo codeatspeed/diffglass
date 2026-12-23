@@ -1,4 +1,4 @@
-# Toolchain bugs met while building `bdiff`
+# Toolchain bugs met while building `diffglass`
 
 Seen with Blood 0.0.19.
 

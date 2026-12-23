@@ -1,6 +1,6 @@
 /// The dark review UI. Diff rows, sidebar rows and palette rows are flat `paint_rect`/`paint_text`
 /// marks on a handful of retained nodes, so a frame costs what is on screen, not what is loaded.
-namespace bdiff.view
+namespace diffglass.view
 
 priv const CODE_PT: f32 = 13.0
 priv const ROW: f32 = 20.0
@@ -38,7 +38,7 @@ priv fn tone_ink(t: syntax.Tone) -> u32 {
     }
 }
 
-pub fn draw(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+pub fn draw(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let root = v.style(ui.Style { bg: .Some(ink(BG)), pad: ui.Insets.zero(), clip_children: true })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         keys(s, mut v)
@@ -60,7 +60,7 @@ pub fn draw(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
 }
 
 /// One binding table for both hosts; the browser shell forwards the same key codes AppKit sends.
-priv fn keys(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     if s.palette.open { return }
     let none = ui.Mods {}
     let cmd = ui.Mods { cmd: true }
@@ -98,7 +98,7 @@ priv fn keys(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
 }
 
 /// A dialog hears only the keys bound inside it.
-priv fn palette_keys(mut v: ui.View<bdiff.state.Msg>) {
+priv fn palette_keys(mut v: ui.View<diffglass.state.Msg>) {
     let none = ui.Mods {}
     let ctrl = ui.Mods { ctrl: true }
     v.key(.Escape, none, .PaletteClose)
@@ -110,11 +110,11 @@ priv fn palette_keys(mut v: ui.View<bdiff.state.Msg>) {
     v.key(.Char { ch: 'p' }, ctrl, .PaletteMove { n: -1 })
 }
 
-priv fn rect(mut v: ui.View<bdiff.state.Msg>, x: f32, y: f32, w: f32, h: f32, fill: ui.Color, radius: f32) {
+priv fn rect(mut v: ui.View<diffglass.state.Msg>, x: f32, y: f32, w: f32, h: f32, fill: ui.Color, radius: f32) {
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill, radius })
 }
 
-priv fn text(mut v: ui.View<bdiff.state.Msg>, t: str, x: f32, y: f32, w: f32, h: f32, color: u32, font: ui.Font) {
+priv fn text(mut v: ui.View<diffglass.state.Msg>, t: str, x: f32, y: f32, w: f32, h: f32, color: u32, font: ui.Font) {
     if w <= 0.0 || t.len() == 0 { return }
     let _ = v.paint_text(t, one_line(x, y, w, h, color, font))
 }
@@ -133,17 +133,17 @@ priv fn mono_right(pt: f32) -> ui.Font { ui.Font.aligned(pt, ui.FACE_MONO, .Righ
 
 /// The left edge of the sidebar's title. The macOS window has no title bar of its own, so its
 /// close, minimize and zoom buttons sit on the sidebar's first 70 points.
-fn side_title_x(os: bdiff.state.Os) -> f32 {
+fn side_title_x(os: diffglass.state.Os) -> f32 {
     match os { .Mac => 84.0, .Web => 16.0 }
 }
 
-priv fn sidebar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
-    let w = bdiff.state.SIDE_W
+priv fn sidebar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
+    let w = diffglass.state.SIDE_W
     let st = v.style(ui.Style { bg: .Some(ink(PANEL)), clip_children: true, pad: ui.Insets.zero() })
     v.col("side", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: st }) { mut v =>
-        v.row("side_head", ui.Box { w: .Fill, h: .Fixed { pt: bdiff.state.TOP_H } }) { mut v =>
+        v.row("side_head", ui.Box { w: .Fill, h: .Fixed { pt: diffglass.state.TOP_H } }) { mut v =>
             v.stack("side_title", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                text(mut v, "Files", side_title_x(s.os), 0.0, 80.0, bdiff.state.TOP_H, TEXT, sans(13.0, ui.FACE_SEMIBOLD))
+                text(mut v, "Files", side_title_x(s.os), 0.0, 80.0, diffglass.state.TOP_H, TEXT, sans(13.0, ui.FACE_SEMIBOLD))
             }
             if s.tree.has_folders() {
                 let btn = v.style(ui.Style {
@@ -156,8 +156,8 @@ priv fn sidebar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
             }
         }
         v.stack("files", ui.Box { w: .Fill, h: .Fixed { pt: s.side_h() }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            let row_h = bdiff.state.SIDE_ROW_H
-            let top = bdiff.state.SIDE_PAD - s.side_scroll
+            let row_h = diffglass.state.SIDE_ROW_H
+            let top = diffglass.state.SIDE_PAD - s.side_scroll
             // The sprung indicator: one pill that slides between rows.
             rect(mut v, 8.0, top + s.marker.x, w - 16.0, row_h, ui.Color.from_rgb(BLUE, 0.16), 6.0)
             rect(mut v, 8.0, top + s.marker.x + 5.0, 3.0, row_h - 10.0, ink(BLUE), 1.5)
@@ -181,8 +181,8 @@ priv fn sidebar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
 }
 
 /// A folder or a file of the tree.
-priv fn tree_line(mut v: ui.View<bdiff.state.Msg>, f: bdiff.parser.FileEntry, n: bdiff.tree.Node, active: bool, y: f32, w: f32) {
-    let h = bdiff.state.SIDE_ROW_H
+priv fn tree_line(mut v: ui.View<diffglass.state.Msg>, f: diffglass.parser.FileEntry, n: diffglass.tree.Node, active: bool, y: f32, w: f32) {
+    let h = diffglass.state.SIDE_ROW_H
     let x = 18.0 + std.num.min(n.depth, 8u32).to_f32() * 14.0
     let name = f.path[n.from.to_u64()..n.to.to_u64()]
     // Guides tie a file to its folder.
@@ -213,7 +213,7 @@ priv fn tree_line(mut v: ui.View<bdiff.state.Msg>, f: bdiff.parser.FileEntry, n:
     if n.dir {
         text(mut v, if n.open { "▾" } else { "▸" }, x, y, 16.0, h, MUTED, ui.Font.aligned(15.0, ui.FACE_REGULAR, .Center))
     } else {
-        let icon = bdiff.icons.of(f.path)
+        let icon = diffglass.icons.of(f.path)
         rect(mut v, x, y + 4.0, 16.0, 16.0, ui.Color.from_rgb(icon.color, 0.20), 4.0)
         text(mut v, icon.label, x - 2.0, y + 4.0, 20.0, 16.0, icon.color, ui.Font.aligned(8.5, ui.FACE_SEMIBOLD, .Center))
     }
@@ -230,9 +230,9 @@ priv fn ui_dim(rgb: u32) -> u32 {
 }
 
 /// Totals of the whole diff under the tree. A click on the title folds them away.
-priv fn stats(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
-    let w = bdiff.state.SIDE_W
-    let title = bdiff.state.STATS_TITLE_H
+priv fn stats(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
+    let w = diffglass.state.SIDE_W
+    let title = diffglass.state.STATS_TITLE_H
     v.stack("diff_stats", ui.Box { w: .Fill, h: .Fixed { pt: s.stats_h() }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         let open = s.stats_h() > title
         rect(mut v, 0.0, 0.0, w, 1.0, ink(LINE), 0.0)
@@ -263,13 +263,13 @@ priv fn stats(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
     }
     v.on_input { move e =>
         match e.kind {
-            .Down { .. } => if e.y < bdiff.state.STATS_TITLE_H { .Send(.ToggleStats) } else { .Pass }
+            .Down { .. } => if e.y < diffglass.state.STATS_TITLE_H { .Send(.ToggleStats) } else { .Pass }
             _ => .Pass
         }
     }
 }
 
-priv fn badge(st: bdiff.parser.FileStatus) -> (str, u32) {
+priv fn badge(st: diffglass.parser.FileStatus) -> (str, u32) {
     match st {
         .Modified => ("M", AMBER)
         .Added => ("A", GREEN)
@@ -294,9 +294,9 @@ priv fn fit_end(t: str, cells: u64) -> view str {
 
 // ── Top bar ───────────────────────────────────────────────────────────────────────────────────
 
-priv fn top_bar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
-    let h = bdiff.state.TOP_H
-    let w = std.num.max(s.vw - bdiff.state.SIDE_W, 0.0)
+priv fn top_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
+    let h = diffglass.state.TOP_H
+    let w = std.num.max(s.vw - diffglass.state.SIDE_W, 0.0)
     v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ink(BG)), clip_children: true }) }) { mut v =>
         rect(mut v, 0.0, h - 1.0, w, 1.0, ink(LINE), 0.0)
         v.stack("stats", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
@@ -360,11 +360,11 @@ pub fn millis(us: u64) -> str {
 @derive(Copy)
 priv struct Grid { font: ui.Font, cell: f32, scroll: f64, no_w: f32 }
 
-priv fn diff(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+priv fn diff(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let font = mono(CODE_PT)
     let cell = if s.cell_w > 0.0 { s.cell_w } else { v.measure_text("0000000000", font) / 10.0 }
     let g = Grid { font, cell, scroll: s.scroll_y(), no_w: s.no_digits.to_f32() * 6.7 + 12.0 }
-    let room = std.num.max(s.vw - bdiff.state.SIDE_W - 12.0, 0.0)
+    let room = std.num.max(s.vw - diffglass.state.SIDE_W - 12.0, 0.0)
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("diff", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
         v.row("panes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -383,10 +383,10 @@ priv fn diff(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
 }
 
 /// A changed image, over the blank rows the parser left for it.
-priv fn preview(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, at: u64) {
+priv fn preview(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, at: u64) {
     let p = s.doc.pictures[at]
     let w = s.picture_w()
-    let h = bdiff.state.PICTURE_H
+    let h = diffglass.state.PICTURE_H
     let clip = v.style(ui.Style { clip_children: true })
     // Padding cannot be negative. Above the top edge the box keeps only its visible height, and the
     // picture hangs out of it from the bottom.
@@ -408,26 +408,26 @@ priv fn preview(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, at: u64) 
             }
             // A node's own marks go before its children.
             if p.pair() {
-                let from = (w - 3.0 * bdiff.pictures.BUTTON_W) / 2.0
-                let y = h - bdiff.pictures.FOOT + 8.0
-                rect(mut v, from, y, 3.0 * bdiff.pictures.BUTTON_W, 24.0, ink(RAISED), 6.0)
-                let modes: [(bdiff.pictures.Mode, str); 3] = [(.Beside, "2-up"), (.Swipe, "Swipe"), (.Onion, "Onion skin")]
+                let from = (w - 3.0 * diffglass.pictures.BUTTON_W) / 2.0
+                let y = h - diffglass.pictures.FOOT + 8.0
+                rect(mut v, from, y, 3.0 * diffglass.pictures.BUTTON_W, 24.0, ink(RAISED), 6.0)
+                let modes: [(diffglass.pictures.Mode, str); 3] = [(.Beside, "2-up"), (.Swipe, "Swipe"), (.Onion, "Onion skin")]
                 for i in 0..modes.len() {
                     let (mode, name) = modes[i]
-                    let x = from + i.to_f32() * bdiff.pictures.BUTTON_W
+                    let x = from + i.to_f32() * diffglass.pictures.BUTTON_W
                     let on = mode == s.picture_mode
-                    if on { rect(mut v, x, y, bdiff.pictures.BUTTON_W, 24.0, ui.Color.from_rgb(BLUE, 0.28), 6.0) }
-                    text(mut v, name, x, y, bdiff.pictures.BUTTON_W, 24.0, if on { TEXT } else { MUTED }, ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center))
+                    if on { rect(mut v, x, y, diffglass.pictures.BUTTON_W, 24.0, ui.Color.from_rgb(BLUE, 0.28), 6.0) }
+                    text(mut v, name, x, y, diffglass.pictures.BUTTON_W, 24.0, if on { TEXT } else { MUTED }, ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center))
                 }
                 if s.picture_mode != .Beside {
-                    let (left, right) = bdiff.pictures.frame(p, s.picture_mode, w, h)
+                    let (left, right) = diffglass.pictures.frame(p, s.picture_mode, w, h)
                     let x = left + (right - left) * s.picture_mix
-                    rect(mut v, left, h - bdiff.pictures.FOOT + 2.0, right - left, 2.0, ink(LINE), 1.0)
-                    rect(mut v, x - 4.0, h - bdiff.pictures.FOOT - 1.0, 8.0, 8.0, ink(BLUE), 4.0)
+                    rect(mut v, left, h - diffglass.pictures.FOOT + 2.0, right - left, 2.0, ink(LINE), 1.0)
+                    rect(mut v, x - 4.0, h - diffglass.pictures.FOOT - 1.0, 8.0, 8.0, ink(BLUE), 4.0)
                 }
             }
             // The browser host has no image plane; its page lays the images over these boxes itself.
-            let boxes: Vec<bdiff.pictures.Box> = if s.os == .Web { [] } else { bdiff.pictures.boxes(p, s.picture_mode, s.picture_mix, w, h) }
+            let boxes: Vec<diffglass.pictures.Box> = if s.os == .Web { [] } else { diffglass.pictures.boxes(p, s.picture_mode, s.picture_mix, w, h) }
             for b in boxes {
                 let side = p.side(b.old)
                 v.stack(if b.old { "old" } else { "new" }, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: b.x, top: b.y } }) { mut v =>
@@ -452,7 +452,7 @@ priv fn preview(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, at: u64) 
 }
 
 /// What is known about one side: `Old · 640 × 480 · 12.3 KB`.
-pub fn side_note(side: bdiff.pictures.Side, old: bool, single: bool) -> str {
+pub fn side_note(side: diffglass.pictures.Side, old: bool, single: bool) -> str {
     let name = if single { if old { "Deleted" } else { "Added" } } else if old { "Old" } else { "New" }
     if side.load != .Ready { return name }
     "$name  ·  ${side.w} × ${side.h}  ·  ${size(side.bytes)}${if side.rough { "  ·  simplified" } else { "" }}"
@@ -467,7 +467,7 @@ pub fn size(bytes: u64) -> str {
 }
 
 /// What shows through a transparent image.
-priv fn checkers(mut v: ui.View<bdiff.state.Msg>, w: f32, h: f32) {
+priv fn checkers(mut v: ui.View<diffglass.state.Msg>, w: f32, h: f32) {
     let cell: f32 = 12.0
     rect(mut v, 0.0, 0.0, w, h, ink(0xF0F2F5), 0.0)
     let rows = std.f32.ceil(h / cell).to_u64()
@@ -482,7 +482,7 @@ priv fn checkers(mut v: ui.View<bdiff.state.Msg>, w: f32, h: f32) {
 }
 
 /// One column of code with its line numbers.
-priv fn pane(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, key: str, side: bdiff.state.Side, w: f32, g: Grid) {
+priv fn pane(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, key: str, side: diffglass.state.Side, w: f32, g: Grid) {
     let clip = v.style(ui.Style { clip_children: true })
     let numbers: f32 = if side == .Both { 2.0 } else { 1.0 }
     let gutter_w = g.no_w * numbers + 22.0
@@ -491,9 +491,9 @@ priv fn pane(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, key: str, si
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fill, style: clip }) { mut v =>
         v.stack("gutter", ui.Box { w: .Fixed { pt: gutter_w }, h: .Fill, style: clip }) { mut v =>
             for i in first..last {
-                let y = (i.to_f64() * bdiff.state.ROW_H - g.scroll).to_f32()
+                let y = (i.to_f64() * diffglass.state.ROW_H - g.scroll).to_f32()
                 let at = s.pane_row(side, i)
-                if at == bdiff.split.NONE {
+                if at == diffglass.split.NONE {
                     rect(mut v, 0.0, y, gutter_w, ROW, ink(PANEL), 0.0)
                     continue
                 }
@@ -504,9 +504,9 @@ priv fn pane(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, key: str, si
         }
         v.stack("code", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
             for i in first..last {
-                let y = (i.to_f64() * bdiff.state.ROW_H - g.scroll).to_f32()
+                let y = (i.to_f64() * diffglass.state.ROW_H - g.scroll).to_f32()
                 let at = s.pane_row(side, i)
-                if at == bdiff.split.NONE {
+                if at == diffglass.split.NONE {
                     rect(mut v, 0.0, y, code_w, ROW, ink(PANEL), 0.0)
                     continue
                 }
@@ -514,7 +514,7 @@ priv fn pane(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, key: str, si
                 if s.selected(side, i) is .Some(part) {
                     let (from, to, more) = part
                     let line = s.side_text(side, i)
-                    let run = bdiff.cells.Cells {}
+                    let run = diffglass.cells.Cells {}
                     let x0 = if s.doc.rows[at.to_u64()].kind == .FileHeader { 6.0 } else { 6.0 - s.scroll_x }
                     // Half a cell past the end shows that the line break is selected too.
                     let left = std.num.max(x0 + run.seek(line, from).to_f32() * g.cell, 0.0)
@@ -541,7 +541,7 @@ priv fn column(x: f32, gutter_w: f32, x0: f32, cell: f32) -> f32 {
     if x < gutter_w || cell <= 0.0 { -1.0 } else { (x - x0) / cell }
 }
 
-priv fn gutter_row(mut v: ui.View<bdiff.state.Msg>, r: bdiff.parser.DiffRow, side: bdiff.state.Side, y: f32, w: f32, g: Grid) {
+priv fn gutter_row(mut v: ui.View<diffglass.state.Msg>, r: diffglass.parser.DiffRow, side: diffglass.state.Side, y: f32, w: f32, g: Grid) {
     rect(mut v, 0.0, y, w, ROW, row_fill(r.kind, true), 0.0)
     if r.old_no > 0 && side != .New { text(mut v, "${r.old_no}", 0.0, y, g.no_w, ROW, FAINT, mono_right(11.0)) }
     if r.new_no > 0 && side != .Old {
@@ -555,7 +555,7 @@ priv fn gutter_row(mut v: ui.View<bdiff.state.Msg>, r: bdiff.parser.DiffRow, sid
     }
 }
 
-priv fn code_row(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, i: u64, side: bdiff.state.Side, y: f32, w: f32, g: Grid) {
+priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, i: u64, side: diffglass.state.Side, y: f32, w: f32, g: Grid) {
     let r = s.doc.rows[i]
     let fill = row_fill(r.kind, false)
     if fill.a > 0.0 { rect(mut v, 0.0, y, w, ROW, fill, 0.0) }
@@ -575,11 +575,11 @@ priv fn code_row(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, i: u64, 
             let marks = s.cache.marks(i)
             if marks.len() > 0 {
                 let tint = if r.kind == .Added { ui.Color.from_rgb(0x2EA065, 0.42) } else { ui.Color.from_rgb(0xE5484D, 0.42) }
-                let run = bdiff.cells.Cells {}
+                let run = diffglass.cells.Cells {}
                 for m in marks { band(mut run, mut v, line, m.start.to_u64(), m.end.to_u64(), x0, y, g.cell, w, tint) }
             }
             let (from, to) = s.find.of_row(i)
-            let hit = bdiff.cells.Cells {}
+            let hit = diffglass.cells.Cells {}
             for m in from..to {
                 let at = s.find.matches[m].start.to_u64()
                 let now = s.find_at == .Some(m)
@@ -590,7 +590,7 @@ priv fn code_row(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>, i: u64, 
     }
 }
 
-priv fn scrollbar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+priv fn scrollbar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.stack("bar", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         let (top, h) = s.thumb()
         if h > 0.0 { rect(mut v, 3.0, top + 2.0, 6.0, h - 4.0, ink(if s.dragging { MUTED } else { 0x3A414E }), 3.0) }
@@ -606,7 +606,7 @@ priv fn scrollbar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
     }
 }
 
-priv fn wheel(e: ui.InputEvent) -> ui.Reply<bdiff.state.Msg> {
+priv fn wheel(e: ui.InputEvent) -> ui.Reply<diffglass.state.Msg> {
     match e.kind {
         // A trackpad reports every step of the finger; a wheel jumps by notches, which `state` eases.
         .Wheel { dx, dy, precise } => .Send(if precise || dy == 0.0 { .Wheel { dx, dy } } else { .Notch { dy } })
@@ -614,7 +614,7 @@ priv fn wheel(e: ui.InputEvent) -> ui.Reply<bdiff.state.Msg> {
     }
 }
 
-priv fn row_fill(k: bdiff.parser.RowKind, gutter: bool) -> ui.Color {
+priv fn row_fill(k: diffglass.parser.RowKind, gutter: bool) -> ui.Color {
     match k {
         .Added => ui.Color.from_rgb(0x2EA065, if gutter { 0.24 } else { 0.13 })
         .Removed => ui.Color.from_rgb(0xE5484D, if gutter { 0.24 } else { 0.13 })
@@ -624,7 +624,7 @@ priv fn row_fill(k: bdiff.parser.RowKind, gutter: bool) -> ui.Color {
     }
 }
 
-priv fn header_note(f: bdiff.parser.FileEntry, shown: bool) -> str {
+priv fn header_note(f: diffglass.parser.FileEntry, shown: bool) -> str {
     match f.status {
         .Modified => ""
         .Added => "new file"
@@ -642,7 +642,7 @@ priv fn blank(b: [u8], from: u64, to: u64) -> bool {
 
 /// Tints bytes `start..end` of a line.
 priv fn band(
-    mut c: bdiff.cells.Cells, mut v: ui.View<bdiff.state.Msg>, line: str, start: u64, end: u64,
+    mut c: diffglass.cells.Cells, mut v: ui.View<diffglass.state.Msg>, line: str, start: u64, end: u64,
     x0: f32, y: f32, cell: f32, width: f32, tint: ui.Color,
 ) {
     let left = std.num.max(x0 + c.seek(line, start).to_f32() * cell, 0.0)
@@ -653,7 +653,7 @@ priv fn band(
 /// Draws one line of code as colored runs on a cell grid, skipping what is scrolled or clipped
 /// away. Positions come from cell counts, so tabs align and only visible text reaches the GPU.
 fn code_line(
-    mut v: ui.View<bdiff.state.Msg>, line: str, spans: [syntax.Span],
+    mut v: ui.View<diffglass.state.Msg>, line: str, spans: [syntax.Span],
     y: f32, x0: f32, cell: f32, width: f32, font: ui.Font,
 ) {
     if cell <= 0.0 { return }
@@ -677,7 +677,7 @@ fn code_line(
         // One run: ASCII up to a tab, or a single wider character, so the grid cannot drift.
         while at < stop && col < to_cell {
             if b[at] == '\t' {
-                col += bdiff.cells.TAB - col % bdiff.cells.TAB
+                col += diffglass.cells.TAB - col % diffglass.cells.TAB
                 at += 1
                 continue
             }
@@ -706,7 +706,7 @@ fn code_line(
 // ── Search bar ────────────────────────────────────────────────────────────────────────────────
 
 /// `3 / 128`, or what there is to say before there is a match.
-pub fn find_note(s: bdiff.state.State) -> str {
+pub fn find_note(s: diffglass.state.State) -> str {
     let n = s.find.matches.len()
     if s.find.query.len() == 0 { return "" }
     if n == 0 { return if s.find.running() { "…" } else { "No results" } }
@@ -714,11 +714,11 @@ pub fn find_note(s: bdiff.state.State) -> str {
     "${count(at)} / ${count(n)}${if s.find.running() || s.find.full() { "+" } else { "" }}"
 }
 
-priv fn find_bar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+priv fn find_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let w = std.num.min(400.0, std.num.max(s.vw - 48.0, 200.0))
     // The outer box only places the panel; the diff under it stays live.
     let place = v.style(ui.Style { overlay: true, blocks_input: false })
-    v.stack("find", ui.Box { w: .Fill, h: .Fill, style: place, pad: ui.Insets { left: s.vw - w - 24.0, top: bdiff.state.TOP_H + 8.0 } }) { mut v =>
+    v.stack("find", ui.Box { w: .Fill, h: .Fill, style: place, pad: ui.Insets { left: s.vw - w - 24.0, top: diffglass.state.TOP_H + 8.0 } }) { mut v =>
         let panel = v.style(ui.Style {
             overlay: true, blocks_input: true, bg: .Some(ink(RAISED)), radius: 10.0
             border_w: 1.0, border: .Some(ink(0x353C49)), clip_children: true, pad: ui.Insets.all(6.0)
@@ -736,7 +736,7 @@ priv fn find_bar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
 
 // ── Palette, welcome, drop veil ───────────────────────────────────────────────────────────────
 
-priv fn palette(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+priv fn palette(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.5)) })
     let w = std.num.min(PALETTE_W, std.num.max(s.vw - 32.0, 200.0))
     let x = (s.vw - w) / 2.0
@@ -752,7 +752,7 @@ priv fn palette(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
             let field = v.style(ui.Style { bg: .Some(ink(BG)), color: .Some(ink(TEXT)), radius: 6.0, font: sans(13.0, ui.FACE_REGULAR) })
             v.field("query", "Jump to file", s.palette.query, ui.FieldSpec { h: .Fixed { pt: 36.0 }, style: field }) { move t => .PaletteQuery { text: move t } }
             let hits = s.palette.hits.len()
-            let row_h = bdiff.state.PALETTE_ROW_H
+            let row_h = diffglass.state.PALETTE_ROW_H
             let list_h = std.num.max(hits, 1u64).to_f32() * row_h
             v.stack("hits", ui.Box { w: .Fill, h: .Fixed { pt: list_h } }) { mut v =>
                 let inner = w - 18.0
@@ -762,7 +762,7 @@ priv fn palette(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
             }
             v.on_input { move e =>
                 match e.kind {
-                    .Down { .. } => .Send(.PalettePick { at: (std.num.max(e.y, 0.0) / bdiff.state.PALETTE_ROW_H).to_u64() })
+                    .Down { .. } => .Send(.PalettePick { at: (std.num.max(e.y, 0.0) / diffglass.state.PALETTE_ROW_H).to_u64() })
                     _ => .Pass
                 }
             }
@@ -775,9 +775,9 @@ priv fn palette(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
 }
 
 /// A path with the matched characters lit, on the same cell grid as code.
-priv fn hit_line(mut v: ui.View<bdiff.state.Msg>, s: bdiff.state.State, hit: bdiff.state.Hit, y: f32, w: f32) {
+priv fn hit_line(mut v: ui.View<diffglass.state.Msg>, s: diffglass.state.State, hit: diffglass.state.Hit, y: f32, w: f32) {
     let f = s.doc.files[hit.file]
-    let h = bdiff.state.PALETTE_ROW_H
+    let h = diffglass.state.PALETTE_ROW_H
     let font = mono(12.5)
     let cell = (if s.cell_w > 0.0 { s.cell_w } else { v.measure_text("0000000000", mono(CODE_PT)) / 10.0 }) * 12.5 / CODE_PT
     let max = (std.num.max(w - 110.0, 0.0) / cell).to_u64()
@@ -803,7 +803,7 @@ priv fn hit_line(mut v: ui.View<bdiff.state.Msg>, s: bdiff.state.State, hit: bdi
     text(mut v, "+${f.added_count} -${f.removed_count}", w - 100.0, y, 90.0, h, FAINT, mono_right(11.0))
 }
 
-priv fn welcome(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+priv fn welcome(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let title = v.style(ui.Style { color: .Some(ink(TEXT)), font: ui.Font.aligned(22.0, ui.FACE_SEMIBOLD, .Center) })
     let body = v.style(ui.Style { color: .Some(ink(MUTED)), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center) })
     let code = v.style(ui.Style { color: .Some(ink(TEXT)), font: ui.Font.aligned(13.0, ui.FACE_MONO, .Center) })
@@ -827,9 +827,9 @@ priv fn welcome(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
                 .Mac => {
                     v.text_box("title", "Nothing to review", .Fill, .Fixed { pt: 30.0 }, title)
                     v.text_box("body", "Pipe a diff in, or pass a patch file or a pull request:", .Fill, .Fixed { pt: 20.0 }, body)
-                    v.text_box("pipe", "git diff | bdiff", .Fill, .Fixed { pt: 20.0 }, code)
-                    v.text_box("file", "bdiff change.patch", .Fill, .Fixed { pt: 20.0 }, code)
-                    v.text_box("link", "bdiff https://github.com/OWNER/REPO/pull/N", .Fill, .Fixed { pt: 20.0 }, code)
+                    v.text_box("pipe", "git diff | diffglass", .Fill, .Fixed { pt: 20.0 }, code)
+                    v.text_box("file", "diffglass change.patch", .Fill, .Fixed { pt: 20.0 }, code)
+                    v.text_box("link", "diffglass https://github.com/OWNER/REPO/pull/N", .Fill, .Fixed { pt: 20.0 }, code)
                 }
             }
             if s.note != "" { v.text_box("note", s.note, .Fill, .Fixed { pt: 20.0 }, warn) }
@@ -837,7 +837,7 @@ priv fn welcome(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
     }
 }
 
-priv fn drop_veil(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
+priv fn drop_veil(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let veil = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(BG, 0.82)) })
     v.stack("veil", ui.Box { w: .Fill, h: .Fill, style: veil }) { mut v =>
         rect(mut v, 16.0, 16.0, s.vw - 32.0, s.vh - 32.0, ui.Color.from_rgb(BLUE, 0.10), 14.0)

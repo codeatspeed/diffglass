@@ -1,4 +1,4 @@
-namespace bdiff.words
+namespace diffglass.words
 
 /// The changed parts of `mine` in brackets.
 priv fn marked(mine: str, other: str) -> str {
@@ -43,7 +43,7 @@ test "marks stay on character boundaries" {
 }
 
 test "rows pair up like the side-by-side view, within one run" {
-    let d = bdiff.parser.parse_diff("--- a/x\n+++ b/x\n@@ -1,5 +1,6 @@\n-a\n-b\n+A\n+B\n+C\n x\n-q\n y\n+z\n")
+    let d = diffglass.parser.parse_diff("--- a/x\n+++ b/x\n@@ -1,5 +1,6 @@\n-a\n-b\n+A\n+B\n+C\n x\n-q\n y\n+z\n")
     // Rows: header, hunk, -a, -b, +A, +B, +C, x, -q, y, +z.
     assert partner(d, 2) == .Some(4) && partner(d, 4) == .Some(2)
     assert partner(d, 3) == .Some(5) && partner(d, 5) == .Some(3)
@@ -54,6 +54,6 @@ test "a long rewrite is left alone" {
     let text = "--- a/x\n+++ b/x\n@@ -1,300 +1,300 @@\n"
     for i in 0..300u64 { text.push("-old $i\n") }
     for i in 0..300u64 { text.push("+new $i\n") }
-    let d = bdiff.parser.parse_diff(move text)
+    let d = diffglass.parser.parse_diff(move text)
     assert partner(d, 2) is .None && partner(d, 301) is .None && partner(d, 302) is .None && partner(d, 601) is .None
 }

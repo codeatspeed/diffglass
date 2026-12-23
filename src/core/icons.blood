@@ -1,5 +1,5 @@
 /// The little tile in front of a file name: a color for the language and a letter or two.
-namespace bdiff.icons
+namespace diffglass.icons
 
 @derive(Eq, Show)
 pub struct Icon { pub label: str, pub color: u32 }

@@ -1,6 +1,6 @@
 /// File contents carried inside a patch by `git diff --binary`: zlib data in git's base85, first
 /// the new file and then the old one, each whole (`literal`) or as edits to the other (`delta`).
-namespace bdiff.gitbin
+namespace diffglass.gitbin
 
 /// Larger contents are refused before any memory is reserved for them.
 pub const MAX_BYTES: u64 = 67_108_864
