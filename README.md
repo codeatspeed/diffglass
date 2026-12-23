@@ -125,7 +125,7 @@ Median times on an Apple M2. The inputs are real and public. [Run the benchmarks
 | GitHub | 825 ms (526–1,628) | 900 ms (491–1,601) | 904 ms (539–3,126) |
 | DiffsHub | 1,590 ms (1,289–2,013) | 2,326 ms (1,867–2,544) | 2,003 ms (1,424–2,602) |
 
-Diffglass was not hosted yet for this test. Its page came from the same computer, with a simulated network delay.
+Diffglass's page came from the same computer for this test, with a simulated network delay.
 All three scroll about equally smoothly.
 
 **Size after `npm install`:**

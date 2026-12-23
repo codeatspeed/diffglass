@@ -74,8 +74,8 @@ delta, difftastic and Visual Studio Code are the versions you have installed.
 
 ## What it does not say
 
-- Diffglass has no public address yet. For the pull requests its page came from the same computer, with 40 ms of delay and
-  50 Mbit/s for each file. That is a guess at a website, and not one. `node bench/web.mjs 5 https://…` measures a hosted copy.
+- For the pull requests, Diffglass's page came from the same computer, over a simulated network: 40 ms of delay and 50 Mbit/s
+  for each file. `node bench/web.mjs 5 https://…` measures a hosted copy.
 - The websites do more than show a diff, and are measured signed out. Their times depend on your network, on where you are and on
   the hour: an earlier run saw GitHub take twice as long. The first sample of each site in `web.json` is
   the only one with new connections; the later ones reuse them.
