@@ -11,6 +11,21 @@ priv fn work(jobs: std.sync.Channel<diffglass.loader.Job>, done: std.sync.Channe
     }
 }
 
+/// Uploads the icons the diff on screen needs and does not have yet.
+priv fn load_icons(mut s: diffglass.state.State, mut r: ui.app.Runner<ui.app.Main, diffglass.state.Msg>) needs { ui.WindowHost } {
+    if s.icons.len() == 0 { for _i in 0..diffglass.icon_art.COUNT { s.icons.push(0) } }
+    let side: u64 = 2 * diffglass.state.ICON.to_u64()
+    for spots in [s.tree_icons(), s.header_icons()] {
+        for p in spots {
+            let at = p.icon.to_u64()
+            if s.icons[at] != 0 { continue }
+            let art = try { svg.render(diffglass.icon_art.SVG[at], side, side)? } catch { _ => continue }
+            let _ = r.with_window(ui.app.MAIN) { mut sh => s.icons[at] = sh.upload_image(art.pixels, art.width, art.height).raw }
+            r.invalidate(ui.app.MAIN)
+        }
+    }
+}
+
 /// Moves finished pixels to the window and tells the state.
 priv fn show(mut s: diffglass.state.State, mut r: ui.app.Runner<ui.app.Main, diffglass.state.Msg>, d: diffglass.loader.Done) needs { ui.WindowHost } {
     let pixels: u32 = 0
@@ -73,6 +88,7 @@ priv fn window_loop(mut s: diffglass.state.State, jobs: std.sync.Channel<diffgla
         while done.try_recv() is .Ok(d) { show(mut s, mut r, d) }
         for id in s.released { let _ = r.with_window(ui.app.MAIN) { mut sh => sh.release_image(ui.ImageId { raw: id }) } }
         s.released.clear()
+        load_icons(mut s, mut r)
         if s.moving() {
             let none = ui.Cmds.new<diffglass.state.Msg>()
             diffglass.state.on(mut s, .Frame { now_ns: r.now_ns() }, mut none)

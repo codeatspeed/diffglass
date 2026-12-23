@@ -12,8 +12,8 @@ pub const STATS_TITLE_H: f32 = 36.0
 pub const STATS_H: f32 = 172.0
 /// The "Viewed" box takes this much of a file header's right end.
 pub const VIEWED_W: f32 = 88.0
-/// Where a file header's name starts, after its arrow.
-pub const NAME_X: f32 = 26.0
+/// Where a file header's name starts, after its arrow and icon.
+pub const NAME_X: f32 = 44.0
 pub const PALETTE_LIMIT: u64 = 10
 pub const PALETTE_ROW_H: f32 = 32.0
 /// Rows drawn past the viewport's bottom edge.
@@ -181,6 +181,8 @@ pub struct State {
     /// How far the swipe or the onion skin is toward the new image, 0 to 1.
     pub picture_mix: f32 = 0.5
     priv picture_held: Option<u64> = .None
+    /// For every icon of `icon_art`, the native host's image, or 0 until it is uploaded.
+    pub icons: Vec<u32> = []
     /// Pixels no longer needed; the host frees them.
     pub released: Vec<u32> = []
     /// The host can fetch file contents, so images get previews.
@@ -540,6 +542,49 @@ priv fn reveal(mut s: State, row: u64) {
     // The search bar covers the first rows.
     let head = (if s.finding { 3.0 } else { 1.0 }) * ROW_H
     if y < s.scroll_y() + head || y + 3.0 * ROW_H > s.scroll_y() + view { scroll_to(mut s, y - std.f64.floor(view / 3.0 / ROW_H) * ROW_H) }
+}
+
+// ── File icons ────────────────────────────────────────────────────────────────────────────────
+
+pub const ICON: f32 = 16.0
+/// An icon and its top left corner, in points of the file tree or of the diff.
+@derive(Copy, Eq, Show)
+pub struct IconSpot { pub icon: u32, pub x: f32, pub y: f32 }
+
+/// The icons on screen in the file tree.
+pub fn State.tree_icons(s: State) -> Vec<IconSpot> {
+    let out: Vec<IconSpot> = []
+    let (first, last) = s.side_window()
+    for i in first..last {
+        let n = s.tree.nodes[s.tree.shown[i].to_u64()]
+        if n.dir { continue }
+        out.push(IconSpot {
+            icon: diffglass.icons.of(s.doc.files[n.file.to_u64()].path)
+            x: tree_x(n.depth), y: SIDE_PAD - s.side_scroll + i.to_f32() * SIDE_ROW_H + (SIDE_ROW_H - ICON) / 2.0
+        })
+    }
+    out
+}
+
+/// Where a tree line starts.
+pub fn tree_x(depth: u32) -> f32 { 18.0 + std.num.min(depth, 8u32).to_f32() * 14.0 }
+
+/// The width of the line numbers of one side.
+pub fn State.numbers_w(s: State) -> f32 { s.no_digits.to_f32() * 6.7 + 12.0 }
+/// The width left of the code: line numbers and the marker.
+pub fn State.gutter_w(s: State) -> f32 { s.numbers_w() * (if s.split { 1.0 } else { 2.0 }) + 22.0 }
+
+/// The icons of the file headers on screen.
+pub fn State.header_icons(s: State) -> Vec<IconSpot> {
+    let out: Vec<IconSpot> = []
+    let (first, last) = s.window()
+    for i in first..last {
+        let r = s.doc.rows[s.line_row(i)]
+        if r.kind != .FileHeader { continue }
+        let y = (i.to_f64() * ROW_H - s.scroll_y()).to_f32()
+        out.push(IconSpot { icon: diffglass.icons.of(s.doc.files[r.file_idx.to_u64()].path), x: s.gutter_w() + NAME_X - ICON - 5.0, y: y + (ROW_H.to_f32() - ICON) / 2.0 })
+    }
+    out
 }
 
 // ── Image previews ────────────────────────────────────────────────────────────────────────────

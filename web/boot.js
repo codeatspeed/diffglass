@@ -2,6 +2,7 @@
 // request links pasted into it or given as `?pr=`, the shortcuts it does not forward (Cmd+K, arrows), and the clock around a parse.
 
 import { EV } from './js/abi.js'
+import { showIcons } from './icons.js'
 import { showPictures } from './pictures.js'
 import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
@@ -20,6 +21,7 @@ const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'v', 'c', 'C', 'n', 'p', '
 const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')
 const pictures = showPictures(document.getElementById('pictures'), () => repaint())
+const icons = showIcons(document.getElementById('icons'), () => repaint())
 let wasm = null, handle = 0n, pointer = { x: -1, y: -1 }, loading = false
 
 // Settles after the app's first frame. A pull request can arrive before the module has started.
@@ -43,6 +45,7 @@ WebAssembly.instantiate = async (bytes, imports) => {
       const ok = wasm.step_surface(...args)
       started()
       const status = wasm.diffglass_status(handle)
+      icons.step(wasm, handle)
       pictures.step(wasm, handle, !!(status & HAS_PICTURES))
       if (!loading && status & WANTS_STRESS) {
         loading = true

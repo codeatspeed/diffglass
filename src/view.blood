@@ -172,6 +172,7 @@ priv fn sidebar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             }
             if top < 0.0 { rect(mut v, 0.0, 0.0, w, 1.0, ink(LINE), 0.0) }
             rect(mut v, w - 1.0, 0.0, 1.0, s.side_h(), ink(LINE), 0.0)
+            icons(s, mut v, s.tree_icons())
         }
         v.on_input { move e =>
             match e.kind {
@@ -184,10 +185,27 @@ priv fn sidebar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     }
 }
 
+/// Lays file icons over the enclosing stack. The browser's page draws its own in the same places.
+priv fn icons(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, spots: [diffglass.state.IconSpot]) {
+    if s.icons.len() == 0 { return }
+    let size = diffglass.state.ICON
+    let pass = v.style(ui.Style { blocks_input: false })
+    for i in 0..spots.len() {
+        let p = spots[i]
+        let image = s.icons[p.icon.to_u64()]
+        let seen = std.num.min(size + p.y, size)
+        if image == 0 || seen <= 0.0 { continue }
+        // Padding cannot be negative: past the top edge the icon hangs out of what is left of its box.
+        v.row("icon$i", ui.Box { w: .Fill, h: .Fixed { pt: std.num.max(p.y, 0.0) + seen }, align: .End, style: pass, pad: ui.Insets { left: p.x } }) { mut v =>
+            v.image("art", ui.Size { w: size, h: size }, ui.ImageId { raw: image })
+        }
+    }
+}
+
 /// A folder or a file of the tree.
 priv fn tree_line(mut v: ui.View<diffglass.state.Msg>, f: diffglass.parser.FileEntry, n: diffglass.tree.Node, viewed: bool, active: bool, y: f32, w: f32) {
     let h = diffglass.state.SIDE_ROW_H
-    let x = 18.0 + std.num.min(n.depth, 8u32).to_f32() * 14.0
+    let x = diffglass.state.tree_x(n.depth)
     let name = f.path[n.from.to_u64()..n.to.to_u64()]
     // Guides tie a file to its folder.
     for d in 0..std.num.min(n.depth, 8u32) { rect(mut v, 25.0 + d.to_f32() * 14.0, y, 1.0, h, ink(LINE), 0.0) }
@@ -220,10 +238,6 @@ priv fn tree_line(mut v: ui.View<diffglass.state.Msg>, f: diffglass.parser.FileE
     let color = match f.status { _ if n.dir => 0xC4CBD8, _ if viewed => MUTED, .Added => GREEN, .Deleted => RED, _ => if active { TEXT } else { 0xAEB6C4 } }
     if n.dir {
         text(mut v, if n.open { "▾" } else { "▸" }, x, y, 16.0, h, MUTED, ui.Font.aligned(15.0, ui.FACE_REGULAR, .Center))
-    } else {
-        let icon = diffglass.icons.of(f.path)
-        rect(mut v, x, y + 4.0, 16.0, 16.0, ui.Color.from_rgb(icon.color, 0.20), 4.0)
-        text(mut v, icon.label, x - 2.0, y + 4.0, 20.0, 16.0, icon.color, ui.Font.aligned(8.5, ui.FACE_SEMIBOLD, .Center))
     }
     let cells = (std.num.max(room, 0.0) / 6.6).to_u64()
     let font = sans(12.5, if active || n.dir { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
@@ -377,7 +391,7 @@ priv struct Grid { font: ui.Font, cell: f32, scroll: f64, no_w: f32 }
 priv fn diff(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let font = mono(CODE_PT)
     let cell = if s.cell_w > 0.0 { s.cell_w } else { v.measure_text("0000000000", font) / 10.0 }
-    let g = Grid { font, cell, scroll: s.scroll_y(), no_w: s.no_digits.to_f32() * 6.7 + 12.0 }
+    let g = Grid { font, cell, scroll: s.scroll_y(), no_w: s.numbers_w() }
     let room = std.num.max(s.vw - diffglass.state.SIDE_W - 12.0, 0.0)
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("diff", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
@@ -390,6 +404,7 @@ priv fn diff(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             }
             scrollbar(s, mut v)
         }
+        icons(s, mut v, s.header_icons())
         let (first, last) = s.window()
         let (from, to) = s.pictures_in(first, last)
         for at in from..to { if s.picture_open(at) { preview(s, mut v, at) } }
@@ -498,8 +513,7 @@ priv fn checkers(mut v: ui.View<diffglass.state.Msg>, w: f32, h: f32) {
 /// One column of code with its line numbers.
 priv fn pane(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, key: str, side: diffglass.state.Side, w: f32, g: Grid) {
     let clip = v.style(ui.Style { clip_children: true })
-    let numbers: f32 = if side == .Both { 2.0 } else { 1.0 }
-    let gutter_w = g.no_w * numbers + 22.0
+    let gutter_w = s.gutter_w()
     let code_w = std.num.max(w - gutter_w, 0.0)
     let (first, last) = s.window()
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fill, style: clip }) { mut v =>

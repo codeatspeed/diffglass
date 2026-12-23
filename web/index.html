@@ -8,6 +8,7 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f13; }
   #surface { position: fixed; inset: 0; outline: none; }
+  #icons { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   #pictures { position: absolute; overflow: hidden; pointer-events: none; }
   #pictures div { position: absolute; overflow: hidden; }
   #pictures img { position: absolute; left: 0; top: 0; }
@@ -18,6 +19,7 @@
 <div id="surface" data-capture-scroll="true" tabindex="-1">
   <canvas id="back"></canvas>
   <canvas id="labels"></canvas>
+  <canvas id="icons"></canvas>
   <div id="pictures"></div>
   <div id="access"></div>
 </div>

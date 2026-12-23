@@ -73,3 +73,6 @@ node --test web/test.mjs   # after web/build.sh
 ## License
 
 [MIT](LICENSE)
+
+The file icons are from [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme),
+under the [same license](web/icons-license.txt).

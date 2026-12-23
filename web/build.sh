@@ -20,5 +20,5 @@ BLOOD_WASM_LD="$PWD/web/wasm-ld.sh" blood build diffglass.web \
   --target wasm32-unknown-unknown --emit cdylib --release -o dist/surface.wasm
 for f in abi editor host render trap window; do install -m 644 "$host/js/$f.js" dist/js/; done
 install -m 644 "$ui/linux/shaders.wgsl.inc" dist/js/ui.wgsl
-install -m 644 web/index.html web/boot.js web/pr.js web/pictures.js dist/
+install -m 644 web/index.html web/boot.js web/pr.js web/pictures.js web/icons.js web/icons-license.txt dist/
 echo "surface.wasm: $(wc -c < dist/surface.wasm) bytes, $(gzip -9 -n -c dist/surface.wasm | wc -c) gzipped"

@@ -326,6 +326,43 @@ pub fn boxes(h: u64, mut out: [f32]) -> u32 {
     } ?? 0
 }
 
+/// Puts the SVG text of icon `at` into the blob and returns its length; 0 past the last icon.
+@export("diffglass_icon")
+pub fn icon(h: u64, at: u32) -> u32 {
+    std.hot.try_with_box_mut<App, u32>(h) { mut a =>
+        a.blob = if at.to_u64() < diffglass.icon_art.COUNT { std.bytes.of_str(diffglass.icon_art.SVG[at.to_u64()]) } else { [] }
+        a.blob.len().to_u32()
+    } ?? 0
+}
+
+/// Writes the file tree's box and the diff's (x, y, w, h each), then for each of them the number of
+/// icons on screen and their icon, x and y in the page. Returns how many numbers it wrote.
+@export("diffglass_icons")
+pub fn icons(h: u64, mut out: [f32]) -> u32 {
+    std.hot.try_with_box<App, u32>(h) { a =>
+        let s = a.s
+        if !s.has_doc() || out.len() < 10 { return 0u32 }
+        let side = diffglass.state.SIDE_W
+        let top = diffglass.state.TOP_H
+        let head: [f32; 8] = [0.0, top, side, s.side_h(), side, top, s.picture_w(), s.view_h()]
+        for i in 0..8u64 { out[i] = head[i] }
+        let n: u64 = 8
+        for area in 0..2u64 {
+            let spots = if area == 0 { s.tree_icons() } else { s.header_icons() }
+            if n + 1 + 3 * spots.len() > out.len() { break }
+            out[n] = spots.len().to_f32()
+            n += 1
+            for p in spots {
+                out[n] = p.icon.to_f32()
+                out[n + 1] = head[area * 4] + p.x
+                out[n + 2] = top + p.y
+                n += 3
+            }
+        }
+        n.to_u32()
+    } ?? 0
+}
+
 /// Wheel deltas gathered over one display frame, at `x`, `y`. Goes past the layout, which an input
 /// event would run once more; the frame that follows shows the result.
 @export("diffglass_wheel")

@@ -352,3 +352,21 @@ test('a gathered wheel moves what is under the pointer', () => {
   w.diffglass_wheel(p.h, 800, 400, 0, 400, 1)
   assert.equal(p.step().text, palette)
 })
+
+test('icons say what they are and where they go', () => {
+  const p = open()
+  p.load(TWO)
+  p.step()
+  const at = w.blood_alloc(400, 16)
+  const n = w.diffglass_icons(p.h, at, 100)
+  const v = [...new Float32Array(w.memory.buffer, at, n)]
+  w.blood_free(at, 400)
+  // Two files, each in the tree and over the diff.
+  assert.equal(v[8], 2)
+  assert.equal(v[9 + 6], 2)
+  assert.ok(v[10] < 288 && v[9 + 6 + 2] > 288)
+  assert.equal(v[9], v[9 + 6 + 1])
+  const len = w.diffglass_icon(p.h, v[9])
+  assert.ok(len > 100)
+  assert.equal(w.diffglass_icon(p.h, 9999), 0)
+})
