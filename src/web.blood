@@ -52,9 +52,9 @@ fn App.parse(mut a: App) -> u32 {
 }
 
 /// Bit 0: the stress button was pressed. Bit 1: the palette is open. Bit 2: the search bar is.
-/// Bit 3: the diff has image previews.
+/// Bit 3: the diff has image previews. Bit 4: something moves, so the next display frame paints.
 fn App.status(a: App) -> u32 {
-    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 })
+    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 }) | (if a.s.moving() { 16u32 } else { 0u32 })
 }
 
 /// Applies a message that did not come from the view.
@@ -323,6 +323,19 @@ pub fn boxes(h: u64, mut out: [f32]) -> u32 {
         }
         n.to_u32()
     } ?? 0
+}
+
+/// Wheel deltas gathered over one display frame, at `x`, `y`. Goes past the layout, which an input
+/// event would run once more; the frame that follows shows the result.
+@export("bdiff_wheel")
+pub fn wheel(h: u64, x: f32, y: f32, dx: f32, dy: f32, precise: u32) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
+        if a.s.palette.open || !a.s.has_doc() || y < bdiff.state.TOP_H { return false }
+        if x < bdiff.state.SIDE_W { a.send(.SideWheel { dy }) }
+        else if precise != 0 || dy == 0.0 { a.send(.Wheel { dx, dy }) }
+        else { a.send(.Notch { dy }) }
+        true
+    }
 }
 
 @export("bdiff_drag")

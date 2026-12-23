@@ -329,3 +329,24 @@ test('files of a pull request come from its head and from where it left the base
   await assert.rejects(files('gone.png', false), /404/)
   assert.equal(typeOf('a/B.PNG'), 'image/png')
 })
+
+test('a gathered wheel moves what is under the pointer', () => {
+  const p = open()
+  p.load(Array.from({ length: 60 }, (_, i) => TWO.replaceAll('one.rs', `one${i}.rs`)).join(''))
+  const top = p.step().text
+  w.bdiff_wheel(p.h, 800, 400, 0, 400, 1)
+  const down = p.step()
+  assert.notEqual(down.text, top)
+  p.settle()
+  // A notch is not there yet after one frame.
+  w.bdiff_wheel(p.h, 800, 400, 0, -400, 0)
+  assert.equal(w.bdiff_status(p.h) & 16, 16)
+  assert.ok(p.settle() > 5)
+  assert.equal(p.step().text, top)
+  w.bdiff_wheel(p.h, 100, 400, 0, 300, 1)
+  assert.notEqual(p.step().text, top)
+  p.key('k', 1)
+  const palette = p.step().text
+  w.bdiff_wheel(p.h, 800, 400, 0, 400, 1)
+  assert.equal(p.step().text, palette)
+})

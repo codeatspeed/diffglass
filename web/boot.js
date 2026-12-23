@@ -6,9 +6,7 @@ import { showPictures } from './pictures.js'
 import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
-// Marks a scroll that came in fine steps, for `pkg/ui`.
-const PRECISE = 1 << 22
-const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8
+const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16
 // The key codes AppKit sends, which `pkg/ui` uses on every host.
 const CODES = {
   Enter: 13, Escape: 27, ' ': 32,
@@ -149,7 +147,7 @@ function fail(err) {
 addEventListener('pointermove', e => { if (e.isTrusted) pointer = { x: e.clientX, y: e.clientY } }, true)
 
 // The host paints twice for every wheel event. Gathering them paints once per display frame.
-let wheelX = 0, wheelY = 0, wheelFrame = 0, precise = PRECISE
+let wheelX = 0, wheelY = 0, wheelFrame = 0, notches = false
 // A notched wheel counts in steps of 120. On a Mac a trackpad's count is three times its distance,
 // which now and then lands on 120 as well.
 const notched = e => e.deltaMode === 1 || (Math.abs(e.wheelDeltaY) >= 120 && e.wheelDeltaY % 120 === 0 && Math.abs(e.wheelDeltaY) !== 3 * Math.abs(e.deltaY))
@@ -160,17 +158,17 @@ surface.addEventListener('wheel', e => {
   const unit = e.deltaMode === 1 ? 24 : e.deltaMode === 2 ? innerHeight : 1
   // Shift turns a plain mouse wheel sideways; browsers that already do so send no deltaY.
   const [dx, dy] = e.shiftKey && !e.deltaX ? [e.deltaY, 0] : [e.deltaX, e.deltaY]
-  if (notched(e)) precise = 0
+  if (notched(e)) notches = true
   wheelX += dx * unit
   wheelY += dy * unit
   pointer = { x: e.clientX, y: e.clientY }
   wheelFrame ||= requestAnimationFrame(() => {
-    // Positions and deltas travel in sixteenths of a point; content moves against the wheel.
-    input(EV.move, 0, pointer.x * 16, pointer.y * 16)
-    input(EV.scroll, precise, -wheelX * 16, -wheelY * 16)
+    // While something moves, the host paints this frame anyway.
+    const paints = wasm.bdiff_status(handle) & MOVING
+    wasm.bdiff_wheel(handle, pointer.x, pointer.y, wheelX, wheelY, notches ? 0 : 1)
     wheelX = wheelY = wheelFrame = 0
-    precise = PRECISE
-    repaint()
+    notches = false
+    if (!paints) repaint()
   })
 }, { capture: true, passive: false })
 
