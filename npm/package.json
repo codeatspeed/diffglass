@@ -1,0 +1,12 @@
+{
+  "name": "diffglass",
+  "version": "0.1.0",
+  "description": "A fast diff reviewer: git changes, patches and GitHub pull requests, in a native macOS window or the browser",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "diffglass": "cli.js" },
+  "files": ["cli.js", "browser.js", "bin", "web"],
+  "engines": { "node": ">=20" },
+  "repository": { "type": "git", "url": "git+https://github.com/codeatspeed/diffglass.git" },
+  "keywords": ["diff", "git", "code-review", "pull-request", "patch", "gpu", "webassembly"]
+}

@@ -458,7 +458,17 @@ addEventListener('drop', e => {
 await import('./js/host.js')
 surface.focus({ preventScroll: true })
 
-const asked = new URLSearchParams(location.search).get('pr')
+// `npx diffglass` serves the page with a diff next to it, and says in `?diff=` what to call it.
+const params = new URLSearchParams(location.search), local = params.get('diff')
+if (local) {
+  load(local, async () => {
+    const r = await fetch('changes.diff', { cache: 'no-store' }).catch(() => null)
+    if (!r?.ok) throw Error(`Cannot open ${local}: diffglass no longer runs in the terminal.`)
+    return r.body
+  }, 'the terminal says why')
+}
+
+const asked = params.get('pr')
 if (asked) {
   const pr = pullRequest(asked)
   if (pr) loadPullRequest(pr)

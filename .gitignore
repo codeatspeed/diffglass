@@ -8,3 +8,8 @@
 *.obj
 /diffglass
 /dist/
+/npm/bin/
+/npm/web/
+/npm/README.md
+/npm/LICENSE
+*.tgz
