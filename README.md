@@ -1,16 +1,75 @@
 # Diffglass
 
-A GPU unified-diff reviewer written in [Blood](https://github.com/anomalyco/blood). One codebase
-builds a native macOS window and a zero-import WebAssembly page. Needs Blood 0.0.19.
+A fast diff reviewer for git changes, patches and GitHub pull requests: a native window on macOS, and a page in any
+browser. Written in [Blood](https://github.com/anomalyco/blood), drawn on the GPU.
 
-## macOS
+![Opening a comparison from GitHub, scrolling through it and jumping to a file](docs/review.gif)
+
+## Install
 
 ```sh
-blood build diffglass.main --release -o diffglass
-./diffglass
+npx diffglass
 ```
 
-In a git repository that shows the changes since the last commit, new files included. It also takes:
+Run it in a git repository and it shows what you have not committed. You do not need Blood for this. `npm install -g diffglass` keeps it as `diffglass`.
+
+| You have | You get | You need |
+|---|---|---|
+| a Mac with Apple silicon, macOS 15 or newer | the native window | [Node.js](https://nodejs.org) 20 or newer, `git` |
+| anything else, or `--web` | the page, in your browser | the same |
+
+[`gh`](https://cli.github.com), signed in, opens private pull requests in the native window and sends your reviews. To build it
+yourself, see [Building from source](#building-from-source).
+
+## What it does
+
+**Compares code, not lines.** A call that was spread over five lines is still the same call, and only what is new in it is marked.
+
+![The same change compared line by line and then as code](docs/syntax.gif)
+
+**Follows code that moved**, within a file or to another one.
+
+![Jumping from the old place of a function to its new one](docs/moved.gif)
+
+**Shows a diff while it arrives.** This one is 404 MB: most of Linux v6.0 to v7.0.
+
+![Scrolling through a 404 MB diff while it loads](docs/large.gif)
+
+**Takes notes for your coding agent.** Copy them all as one prompt, or send them to GitHub as a review.
+
+![Writing a note on a line and copying all notes](docs/notes.gif)
+
+**Previews images, Markdown and tables** instead of their source.
+
+![Swiping between the old and the new version of an image](docs/preview.gif)
+
+## Speed
+
+Measured on an Apple M2 with a 60 Hz display. Run them yourself: they are in [`bench/`](bench).
+
+From the command to the first screen of code, for a patch file (`python3 bench/files.py`), medians:
+
+| | 50,000 lines | 1,000,000 lines | Memory for the latter |
+|---|---|---|---|
+| **Diffglass** | **158 ms** | **245 ms** | **223 MB** |
+| hunk 0.26 | 702 ms | 4,717 ms | 3,855 MB |
+| delta 0.19, which prints all of it | 1,533 ms | 29,353 ms | |
+
+From opening the address of a public pull request to the first changes on screen, in a fresh Chrome (`node bench/web.mjs`),
+as the median and range of three runs:
+
+| | [vite #3588](https://github.com/vitejs/vite/pull/3588) | [deno #12369](https://github.com/denoland/deno/pull/12369) |
+|---|---|---|
+| **Diffglass** | **565 ms** (565–1152) | **690 ms** (571–1156) |
+| GitHub | 1,769 ms (1605–2468) | 2,036 ms (1585–3014) |
+| DiffsHub | 2,554 ms (2194–5064) | 2,886 ms (2083–3260) |
+
+Diffglass has no public address yet, so its page came from the same computer with 40 ms of delay and 50 Mbit/s added. The diff
+itself came from GitHub every time. While scrolling fast, Diffglass had no late frame; the others had one or none in two seconds.
+
+## Using it
+
+Without arguments it shows the changes since the last commit, new files included. It also takes:
 
 | | |
 |---|---|
@@ -106,32 +165,54 @@ in, or from the patch itself when it was made with `git diff --binary`. The nati
 without text, style sheets, masks, filters or radial gradients, and says "simplified" when an image has
 any; the browser draws those too. Animations show their first frame in the native window.
 
-### Building
+### In the browser
 
-Building needs a `clang` based on LLVM 19 or newer.
-File, pipe and empty input, the keyboard, the palette, scrolling, the scrollbar, the sidebar and
-resizing all work in the native window.
-
-## Browser
-
-```sh
-web/build.sh
-python3 -m http.server 8000 --bind 127.0.0.1 -d dist
-```
-
-Open `http://localhost:8000` and drop a `.patch` file on the page, or paste a link to a public pull
-request, commit or comparison (`?pr=<link>` works too). The first files show while the rest arrives. Comparisons that
-GitHub makes no diff of only open in the native window.
+Drop a `.patch` file on the page, or paste a link to a public pull request, commit or comparison (`?pr=<link>` works too).
+The first files show while the rest arrives. Comparisons that GitHub makes no diff of only open in the native window.
 
 For a private repository the page asks for a GitHub token; a fine-grained one that can read contents and pull requests is
 enough, or write pull requests if you want to comment. It is sent to `api.github.com` only, and it is gone when you close the tab unless you tick "Remember".
 
-Building needs `clang` and `wasm-ld` 19 or newer, and compiler-rt's wasm32 builtins (see [REPRO.md](REPRO.md), 2). If your `clang`
-ships without the builtins, take `libclang_rt.builtins.a` for `wasm32-unknown-wasi` from the
-`libclang_rt` archive of a [wasi-sdk release](https://github.com/WebAssembly/wasi-sdk/releases) and set
-`DIFFGLASS_WASM_RT` to its path.
+`npx diffglass --web` serves the page and your diff to your own computer only, under an address that is new each time. `R` reads the
+changes again.
 
-## Tests
+## Building from source
+
+**1. A C compiler.** On a Mac, the Command Line Tools: `xcode-select --install`. Blood needs a `clang` based on LLVM 19 or
+newer. On Linux, install `clang` from your distribution.
+
+**2. Blood**, the language this is written in:
+
+```sh
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+sh install.sh
+export PATH="$HOME/.blood/bin:$PATH"
+```
+
+The version this project needs (0.0.19) is written in `workspace.blood`, and Blood downloads it when you have another one.
+
+**3. The native window** (macOS on Apple silicon):
+
+```sh
+git clone https://github.com/codeatspeed/diffglass
+cd diffglass
+blood build diffglass.main --release -o diffglass
+./diffglass
+```
+
+**4. The page** (macOS or Linux) also needs `wasm-ld` 19 or newer (`brew install lld`, or your distribution's `lld`) and
+compiler-rt's wasm32 builtins (see [REPRO.md](REPRO.md), 2). If your `clang` ships without the builtins, take
+`libclang_rt.builtins.a` for `wasm32-unknown-wasi` from the `libclang_rt` archive of a
+[wasi-sdk release](https://github.com/WebAssembly/wasi-sdk/releases) and set `DIFFGLASS_WASM_RT` to its path.
+
+```sh
+web/build.sh
+python3 -m http.server 8000 --bind 127.0.0.1 -d dist    # then open http://localhost:8000
+```
+
+`npm/build.sh` builds both and puts them into the npm package.
+
+### Tests
 
 ```sh
 blood check
@@ -139,6 +220,7 @@ blood test src/core
 blood test src/state_tests.blood   # on Linux, add --engine vm (REPRO.md, 1)
 blood test src/view_tests.blood    # on Linux, add --engine vm
 node --test web/test.mjs   # after web/build.sh
+node --test npm/test.mjs
 ```
 
 ## License
