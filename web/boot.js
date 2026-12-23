@@ -5,6 +5,7 @@ import { EV } from './js/abi.js'
 import { showIcons } from './icons.js'
 import { showPictures } from './pictures.js'
 import { openStore } from './store.js'
+import { openToken } from './token.js'
 import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
@@ -24,6 +25,7 @@ const errorBox = document.getElementById('error')
 const pictures = showPictures(document.getElementById('pictures'), () => repaint())
 const icons = showIcons(document.getElementById('icons'), () => repaint())
 const store = openStore()
+const token = openToken()
 let wasm = null, handle = 0n, pointer = { x: -1, y: -1 }, loading = false
 
 // Settles after the app's first frame. A pull request can arrive before the module has started.
@@ -201,23 +203,49 @@ async function load(name, read, files = null, newer = false) {
 
 const loadFile = file => load(file.name, async () => new Uint8Array(await file.arrayBuffer().catch(() => { throw Error(`${file.name} has changed since it was dropped. Drop it again.`) })))
 function loadPullRequest(pr) {
-  load(pr.name, () => {
+  const key = token.get()
+  load(pr.name, async () => {
     say(`Loading ${pr.name}…`)
-    return fetchPullRequest(pr)
-  }, pullRequestFiles(pr))
+    try {
+      return await fetchPullRequest(pr, fetch, token.get())
+    } catch (err) {
+      if (err.wantsToken) err.again = () => loadPullRequest(pr)
+      throw err
+    }
+  }, pullRequestFiles(pr, fetch, key))
 }
 
+const message = document.getElementById('message'), form = document.getElementById('token')
 function say(text) {
   errorBox.hidden = false
   errorBox.dataset.kind = 'note'
-  errorBox.textContent = text
+  message.textContent = text
+  form.hidden = true
 }
 
+// An error that a GitHub token may solve offers to take one.
+let retry = null
 function fail(err) {
   errorBox.hidden = false
   delete errorBox.dataset.kind
-  errorBox.textContent = err?.message ?? String(err)
+  message.textContent = err?.message ?? String(err)
+  retry = err?.again ?? null
+  form.hidden = !retry
+  form.forget.hidden = !token.get()
 }
+form.addEventListener('submit', e => {
+  e.preventDefault()
+  const text = form.token.value.trim()
+  form.token.value = ''
+  // Anything else cannot be sent as a header.
+  if (!/^[\w.-]+$/.test(text)) return
+  token.set(text, form.keep.checked)
+  retry?.()
+})
+form.forget.addEventListener('click', () => {
+  token.set('')
+  retry?.()
+})
 
 addEventListener('pointermove', e => { if (e.isTrusted) pointer = { x: e.clientX, y: e.clientY } }, true)
 
@@ -248,6 +276,8 @@ surface.addEventListener('wheel', e => {
 }, { capture: true, passive: false })
 
 addEventListener('keydown', e => {
+  // Keys in the page's own fields are theirs.
+  if (errorBox.contains(e.target)) return
   if (!wasm || e.isComposing || e.altKey) return
   const status = wasm.diffglass_status(handle), open = !!(status & PALETTE_OPEN)
   const keys = open ? PALETTE_KEYS : status & (FIND_OPEN | FILTERING) ? FIND_KEYS : REVIEW_KEYS

@@ -6,6 +6,7 @@ import { EV, HEADER, HEADER_BYTES, HEADER_WORDS, RUN, decodeWakeup } from '../di
 
 import { typeOf } from './pictures.js'
 import { openStore } from './store.js'
+import { openToken } from './token.js'
 import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
 const { module, instance: { exports: w } } =
@@ -446,4 +447,49 @@ test('a press on the hunk header asks for the file and opens its lines', () => {
   const { text } = p.step()
   for (const s of ['alpha', 'bravo', 'charlie', '1 unmodified line']) assert.ok(text.includes(s), s)
   assert.ok(!text.includes('3 unmodified'))
+})
+
+test('a token goes to GitHub’s API and nowhere else', async () => {
+  const pr = pullRequest('github.com/a/b/pull/1'), seen = []
+  const get = async (url, init) => {
+    seen.push([url, init.headers.Authorization])
+    if (url.includes('compare')) return Response.json({ merge_base_commit: { sha: 'cccc' } })
+    return url.endsWith('pulls/1') && !init.headers.Accept ? Response.json({ base: { sha: 'aaaa' }, head: { sha: 'bbbb' } }) : new Response('x')
+  }
+  await fetchPullRequest(pr, get, 'secret')
+  const files = pullRequestFiles(pr, get, 'secret')
+  await files('a b.png', false)
+  await files('x.png', true)
+  assert.equal(seen.length, 5)
+  for (const [url, sent] of seen) assert.ok(url.startsWith('https://api.github.com/repos/a/b/') && sent === 'Bearer secret', url)
+  assert.equal(seen[1][0], 'https://api.github.com/repos/a/b/contents/a%20b.png?ref=refs%2Fpull%2F1%2Fhead')
+  seen.length = 0
+  await fetchPullRequest(pr, get)
+  await pullRequestFiles(pr, get)('x.png', false)
+  assert.ok(seen.every(([, sent]) => sent === undefined))
+})
+
+test('a refusal says whether a token could help', async () => {
+  const pr = pullRequest('github.com/a/b/pull/1')
+  const failure = (status, token) => fetchPullRequest(pr, async () => new Response('', { status }), token).catch(err => err)
+  for (const status of [403, 404, 429]) assert.equal((await failure(status)).wantsToken, true)
+  for (const status of [406, 500]) assert.equal((await failure(status)).wantsToken, false)
+  assert.match((await failure(401, 'old')).message, /does not accept the token/)
+  assert.match((await failure(404, 'old')).message, /not allowed to read it/)
+})
+
+test('a token stays in the tab unless it is to be remembered', () => {
+  const disk = () => { const m = new Map(); return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k) } }
+  const tab = disk(), browser = disk()
+  const token = openToken(() => tab, () => browser)
+  assert.equal(token.get(), '')
+  token.set('one')
+  assert.deepEqual([tab.m.size, browser.m.size, openToken(() => tab, () => browser).get()], [1, 0, 'one'])
+  token.set('two', true)
+  assert.deepEqual([tab.m.size, browser.m.size, openToken(() => disk(), () => browser).get()], [0, 1, 'two'])
+  token.set('')
+  assert.deepEqual([tab.m.size, browser.m.size, token.get()], [0, 0, ''])
+  const none = openToken(() => { throw Error('no storage') }, () => { throw Error('no storage') })
+  none.set('three')
+  assert.equal(none.get(), 'three')
 })

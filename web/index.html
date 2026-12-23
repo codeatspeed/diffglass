@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <meta name="color-scheme" content="dark light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; form-action 'none'; base-uri 'none'">
 <title>Diffglass</title>
 <link rel="icon" href="data:,">
 <style>
@@ -17,6 +18,11 @@
   #pictures .solid img { background: repeating-conic-gradient(#d9dde3 0 25%, #f0f2f5 0 50%) 0 0 / 24px 24px; }
   #error { position: fixed; inset: auto 16px 16px; padding: 10px 14px; border-radius: 8px; background: var(--bad); color: var(--bad-text); font: 13px system-ui; }
   #error[data-kind=note] { background: var(--note); color: var(--text); }
+  #token { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  #token[hidden] { display: none; }
+  #token input[type=password] { flex: 1 1 260px; max-width: 420px; padding: 6px 8px; border: 1px solid; border-radius: 6px; background: var(--bg); color: var(--text); font: 13px ui-monospace, Menlo, monospace; }
+  #token button { padding: 6px 12px; border: 0; border-radius: 6px; background: var(--text); color: var(--bg); font: 600 13px system-ui; }
+  #token a { color: inherit; }
 </style>
 <div id="surface" data-capture-scroll="true" tabindex="-1">
   <canvas id="back"></canvas>
@@ -25,6 +31,15 @@
   <div id="pictures"></div>
   <div id="access"></div>
 </div>
-<div id="error" role="alert" hidden></div>
+<div id="error" hidden>
+  <span id="message" role="alert"></span>
+  <form id="token" hidden>
+    <input type="password" name="token" aria-label="GitHub token" placeholder="GitHub token" autocomplete="off" spellcheck="false">
+    <button>Open</button>
+    <label><input type="checkbox" name="keep"> Remember it in this browser</label>
+    <button type="button" name="forget" hidden>Forget the token</button>
+    <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">Create one that can read contents and pull requests</a>
+  </form>
+</div>
 <script type="module" src="boot.js"></script>
 </html>
