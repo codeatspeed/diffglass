@@ -259,7 +259,7 @@ priv fn small() -> State {
 }
 
 priv fn press(mut s: State, col: f32, line: u64, clicks: u32) {
-    send(mut s, .SelectDown { side: if s.split { .New } else { .Both }, col, y: (line.to_f32() + 0.5) * 20.0, clicks, extend: false })
+    send(mut s, .SelectDown { side: if s.split { .New } else { .Both }, col, y: (line.to_f32() + 0.5) * 20.0, end: 400.0, clicks, extend: false })
 }
 
 test "search goes to the first match from here, then around" {
@@ -361,7 +361,7 @@ test "a double click takes a word, a triple click or the line numbers take lines
     press(mut s, -1.0, 3, 1)
     send(mut s, .SelectMove { col: -1.0, y: 5.0 * 20.0 - 1.0 })
     assert s.selected_text() == "two\nTWO\n"
-    send(mut s, .SelectDown { side: .Both, col: 0.0, y: 5.5 * 20.0, clicks: 1, extend: true })
+    send(mut s, .SelectDown { side: .Both, col: 0.0, y: 5.5 * 20.0, end: 400.0, clicks: 1, extend: true })
     assert s.selected_text() == "two\nTWO\nthree\n"
 }
 
@@ -371,7 +371,7 @@ test "a split selects one side and skips its gaps" {
     send(mut s, .SelectAll)
     let new = s.selected_text()
     assert new.contains("TWO") && new.contains("four five") && !new.contains("two")
-    send(mut s, .SelectDown { side: .Old, col: 0.0, y: 1.0, clicks: 1, extend: false })
+    send(mut s, .SelectDown { side: .Old, col: 0.0, y: 21.0, end: 400.0, clicks: 1, extend: false })
     send(mut s, .SelectMove { col: 99.0, y: 9999.0 })
     let old = s.selected_text()
     assert old.contains("two\nthree") && old.ends_with("x") && !old.contains("four")
@@ -553,4 +553,70 @@ test "the totals fold away and never crowd out the files" {
     send(mut s, .ToggleStats)
     s.vh = 300.0
     assert s.stats_h() == STATS_TITLE_H
+}
+
+test "a closed file keeps its header, and the page stays where it is" {
+    let s = loaded(4000, 20)
+    let all = s.line_count()
+    send(mut s, .NextFile)
+    let _ = settle(mut s)
+    let y = s.scroll_y()
+    send(mut s, .ToggleFile)
+    assert s.closed[1] && s.scroll_y() == y && s.line_count() == all - s.doc.files[1].row_count.to_u64() + 1
+    let (first, _) = s.window()
+    assert s.line_row(first) == s.doc.files[1].start_row.to_u64() && s.line_row(first + 1) == s.doc.files[2].start_row.to_u64()
+    // The change after a closed file is in the next open one.
+    send(mut s, .NextChange)
+    assert s.doc.rows[s.change.from].file_idx == 2
+    send(mut s, .ToggleSplit)
+    assert s.closed[1]
+    send(mut s, .ToggleSplit)
+    send(mut s, .ToggleFiles)
+    assert s.line_count() == 20
+    send(mut s, .ToggleFiles)
+    assert s.line_count() == all
+}
+
+test "closing a file from its middle lands on its header" {
+    let s = loaded(4000, 20)
+    send(mut s, .Wheel { dx: 0.0, dy: 100.0 * 20.0 })
+    assert s.active == 0
+    send(mut s, .ToggleFile)
+    assert s.scroll_y() == 0.0 && s.line_row(1) == s.doc.files[1].start_row.to_u64()
+}
+
+test "viewed files close and v goes on to the next one" {
+    let s = loaded(4000, 4)
+    send(mut s, .ToggleViewed)
+    assert s.viewed_count() == 1 && s.closed[0] && s.active == 1
+    send(mut s, .ToggleViewed)
+    send(mut s, .ToggleViewed)
+    send(mut s, .ToggleViewed)
+    assert s.viewed_count() == 4 && s.active == 3 && s.line_count() == 4
+    send(mut s, .ToggleViewed)
+    assert s.viewed_count() == 3 && !s.closed[3] && s.active == 3
+}
+
+priv fn press_head(mut s: State, end: f32) {
+    send(mut s, .SelectDown { side: .Both, col: 3.0, y: 5.0, end, clicks: 1, extend: false })
+}
+
+test "a press on a header closes the file, and on its right end marks it viewed" {
+    let s = loaded(400, 4)
+    press_head(mut s, 500.0)
+    assert s.closed[0] && !s.viewed[0] && s.selection is .None
+    press_head(mut s, 500.0)
+    assert !s.closed[0]
+    press_head(mut s, 20.0)
+    assert s.closed[0] && s.viewed[0]
+    press_head(mut s, 20.0)
+    assert !s.closed[0] && !s.viewed[0]
+}
+
+test "generated files start closed, and search opens them" {
+    let s = State.new(.Web)
+    s.load("--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1 +1 @@\n-old\n+needle\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-x\n+y\n")
+    assert s.closed[0] && !s.closed[1]
+    send(mut s, .FindQuery { text: "needle" })
+    assert !s.closed[0] && s.find_at == .Some(0)
 }

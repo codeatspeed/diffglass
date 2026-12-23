@@ -305,6 +305,7 @@ pub fn boxes(h: u64, mut out: [f32]) -> u32 {
         let (first, last) = s.window()
         let (from, to) = s.pictures_in(first, last)
         for at in from..to {
+            if !s.picture_open(at) { continue }
             let p = s.doc.pictures[at]
             for b in diffglass.pictures.boxes(p, s.picture_mode, s.picture_mix, s.picture_w(), diffglass.state.PICTURE_H) {
                 let k = 4 + n * 9

@@ -1,4 +1,5 @@
-/// The side-by-side layout: which row stands on the left and which on the right of every line.
+/// The lines on screen: which row stands on the left and which on the right of every line. In one
+/// column both name the same row. A closed file keeps only its header.
 /// Like the parser's output it is one flat array of indices, so scrolling stays an array lookup.
 namespace diffglass.split
 
@@ -20,16 +21,16 @@ priv fn is_marker(r: diffglass.parser.DiffRow) -> bool {
     r.kind == .Context && r.old_no == 0 && r.new_no == 0
 }
 
-/// Pairs each run of removed rows with the added rows right after it, first with first; the
-/// longer run goes on against an empty side.
-pub fn pair_rows(doc: diffglass.parser.DiffDoc) -> Lines {
+/// With `split`, pairs each run of removed rows with the added rows right after it, first with
+/// first; the longer run goes on against an empty side. `closed` has a flag per file, or is empty.
+pub fn lay_out(doc: diffglass.parser.DiffDoc, split: bool, closed: [bool]) -> Lines {
     let out = Lines {}
     let n = doc.rows.len()
     out.lines.reserve(n)
     let i: u64 = 0
     while i < n {
         let r = doc.rows[i]
-        if r.kind == .Removed || r.kind == .Added {
+        if split && (r.kind == .Removed || r.kind == .Added) {
             let left = i
             while i < n && (doc.rows[i].kind == .Removed || (i > left && is_marker(doc.rows[i]))) { i += 1 }
             let right = i
@@ -42,9 +43,13 @@ pub fn pair_rows(doc: diffglass.parser.DiffDoc) -> Lines {
             }
             continue
         }
-        if r.kind == .FileHeader { out.file_starts.push(out.lines.len().to_u32()) }
         out.lines.push(Line { left: i.to_u32(), right: i.to_u32() })
         i += 1
+        if r.kind == .FileHeader {
+            out.file_starts.push(out.lines.len().to_u32() - 1)
+            let f = r.file_idx.to_u64()
+            if f < closed.len() && closed[f] { i = (doc.files[f].start_row + doc.files[f].row_count).to_u64() }
+        }
     }
     out
 }

@@ -1,7 +1,7 @@
 namespace diffglass.split
 
 priv fn lines(text: str) -> Vec<Line> {
-    let s = pair_rows(diffglass.parser.parse_diff(text.clone()))
+    let s = lay_out(diffglass.parser.parse_diff(text.clone()), true, [])
     move s.lines
 }
 
@@ -25,7 +25,7 @@ test "a missing-newline marker stays on its own side" {
 
 test "every row appears once per side it belongs to, in order" {
     let doc = diffglass.parser.parse_diff(diffglass.stress.synth_diff(50_000, 200))
-    let s = pair_rows(doc)
+    let s = lay_out(doc, true, [])
     assert s.file_starts.len() == 200
     for f in 0..200u64 {
         let l = s.lines[s.file_starts[f].to_u64()]
@@ -49,4 +49,17 @@ test "every row appears once per side it belongs to, in order" {
 
 test "an empty document has no lines" {
     assert lines("").len() == 0
+}
+
+test "a closed file keeps its header, in both layouts" {
+    let doc = diffglass.parser.parse_diff(diffglass.stress.synth_diff(300, 3))
+    for split in [true, false] {
+        let all = lay_out(doc, split, [])
+        let s = lay_out(doc, split, [false, true, false])
+        let gone = all.file_starts[2] - all.file_starts[1] - 1
+        assert s.lines.len() + gone.to_u64() == all.lines.len() && s.file_starts[2] == s.file_starts[1] + 1
+        assert s.lines[s.file_starts[2].to_u64()].left == doc.files[2].start_row
+        assert lay_out(doc, split, [true, true, true]).lines.len() == 3
+    }
+    assert lay_out(doc, false, []).lines.len() == doc.rows.len()
 }

@@ -17,6 +17,8 @@ a pull request: any that your [`gh`](https://cli.github.com) can read, or any pu
 |---|---|
 | `J` `K` | next and previous file |
 | `N` `P` | next and previous change |
+| `V` | mark the file as viewed, close it and go on to the next |
+| `C` `Shift+C` | close or open the file, or all files |
 | `Cmd+F` or `/` | search the diff; `Enter` and `Shift+Enter` step through it |
 | `Cmd+K` | jump to a file by name |
 | `S` | one column, or side by side as at the start |
@@ -29,6 +31,9 @@ and removed in each. Click a folder to fold it. The totals are at the bottom.
 
 A notched mouse wheel glides from step to step, unless the system asked for reduced motion when it opened. A trackpad
 moves the diff directly.
+
+Click a file's heading to close or open it, or its "Viewed" box when you are done with it. Lock files,
+minified code and other generated files start closed; a search opens them when it finds something inside.
 
 Changed PNG, JPEG, GIF, WebP, BMP and SVG images are shown old and new: side by side, with a swipe, or
 as an onion skin. They come from the pull request, from the git repository you run `diffglass`

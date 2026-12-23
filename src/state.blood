@@ -10,6 +10,10 @@ pub const SIDE_PAD: f32 = 8.0
 /// The panel of totals under the file tree: its title, and with its lines.
 pub const STATS_TITLE_H: f32 = 36.0
 pub const STATS_H: f32 = 172.0
+/// The "Viewed" box takes this much of a file header's right end.
+pub const VIEWED_W: f32 = 88.0
+/// Where a file header's name starts, after its arrow.
+pub const NAME_X: f32 = 26.0
 pub const PALETTE_LIMIT: u64 = 10
 pub const PALETTE_ROW_H: f32 = 32.0
 /// Rows drawn past the viewport's bottom edge.
@@ -78,6 +82,12 @@ pub enum Msg {
     PalettePick { at: u64 }
     /// Switches between one column and side by side.
     ToggleSplit
+    /// Closes or opens the active file.
+    ToggleFile
+    /// Closes every file, or opens them all when none is open.
+    ToggleFiles
+    /// Marks the active file as viewed, which closes it, and goes to the next one that is not.
+    ToggleViewed
     FindOpen
     FindClose
     FindQuery { text: str }
@@ -87,8 +97,8 @@ pub enum Msg {
     NextChange
     PrevChange
     /// A press in the code of `side` at `col` cells and `y` points; `col` is negative over the
-    /// line numbers.
-    SelectDown { side: Side, col: f32, y: f32, clicks: u32, extend: bool }
+    /// line numbers. `end` is the distance to the pane's right edge.
+    SelectDown { side: Side, col: f32, y: f32, end: f32, clicks: u32, extend: bool }
     SelectMove { col: f32, y: f32 }
     SelectUp
     SelectNone
@@ -146,9 +156,13 @@ pub struct State {
     pub stress_wanted: bool = false
     pub parse_us: u64 = 0
     pub note: str = ""
-    /// Side by side; `lines` is built the first time a document needs it.
+    /// Side by side.
     pub split: bool = true
+    /// The lines that scroll, for this layout and the open files.
     pub lines: diffglass.split.Lines = diffglass.split.Lines {}
+    /// For every file: only its header shows, and the reader is done with it.
+    pub closed: Vec<bool> = []
+    pub viewed: Vec<bool> = []
     /// The search bar is open.
     pub finding: bool = false
     pub find: diffglass.find.Find = diffglass.find.Find.new()
@@ -186,11 +200,14 @@ pub fn State.new(os: Os) -> State { State { os } }
 
 pub fn State.has_doc(s: State) -> bool { s.doc.files.len() > 0 }
 /// Lines are what scrolls: rows of the document in one column, pairs of rows side by side.
-pub fn State.line_count(s: State) -> u64 { if s.split { s.lines.lines.len() } else { s.doc.rows.len() } }
+pub fn State.line_count(s: State) -> u64 { s.lines.lines.len() }
 /// The row a line starts with.
-pub fn State.line_row(s: State, line: u64) -> u64 { if s.split { s.lines.lines[line].row() } else { line } }
-priv fn file_line(s: State, f: u64) -> u64 {
-    (if s.split { s.lines.file_starts[f] } else { s.doc.files[f].start_row }).to_u64()
+pub fn State.line_row(s: State, line: u64) -> u64 { s.lines.lines[line].row() }
+priv fn file_line(s: State, f: u64) -> u64 { s.lines.file_starts[f].to_u64() }
+pub fn State.viewed_count(s: State) -> u64 {
+    let n: u64 = 0
+    for v in s.viewed { if v { n += 1 } }
+    n
 }
 pub fn State.view_h(s: State) -> f32 { std.num.max(s.vh - TOP_H, 0.0) }
 pub fn State.content_h(s: State) -> f64 { s.line_count().to_f64() * ROW_H }
@@ -217,8 +234,7 @@ pub fn State.moving(s: State) -> bool {
 /// The row a pane shows on a line, or `split.NONE`.
 pub fn State.pane_row(s: State, side: Side, line: u64) -> u32 {
     match side {
-        .Both => line.to_u32()
-        .Old => s.lines.lines[line].left
+        .Both | .Old => s.lines.lines[line].left
         .New => s.lines.lines[line].right
     }
 }
@@ -257,7 +273,13 @@ pub fn State.load(mut s: State, move text: str) {
     }
     s.picture_held = .None
     s.doc = if s.fetchable { diffglass.parser.parse_pictures(move text) } else { diffglass.parser.parse_diff(move text) }
-    s.lines = if s.split { diffglass.split.pair_rows(s.doc) } else { diffglass.split.Lines {} }
+    s.closed = []
+    s.viewed = []
+    for f in 0..s.doc.files.len() {
+        s.closed.push(diffglass.generated.is_generated(s.doc, f))
+        s.viewed.push(false)
+    }
+    s.lines = diffglass.split.lay_out(s.doc, s.split, s.closed)
     s.cache.reset()
     s.scroll = 0.0
     s.scroll_x = 0.0
@@ -297,15 +319,10 @@ pub fn State.load(mut s: State, move text: str) {
 pub fn State.refresh(mut s: State) {
     let (first, last) = s.window()
     want_pictures(mut s, first, last)
-    if !s.split {
-        s.cache.ensure(s.doc, first, last)
-        return
-    }
     for i in first..last {
         let line = s.lines.lines[i]
-        for row in [line.left, line.right] {
-            if row != diffglass.split.NONE { s.cache.ensure(s.doc, row.to_u64(), row.to_u64() + 1) }
-        }
+        if line.left != diffglass.split.NONE { s.cache.ensure(s.doc, line.left.to_u64(), line.left.to_u64() + 1) }
+        if line.right != diffglass.split.NONE && line.right != line.left { s.cache.ensure(s.doc, line.right.to_u64(), line.right.to_u64() + 1) }
     }
 }
 
@@ -399,8 +416,28 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .PaletteAccept => pick(mut s, s.palette.sel, mut cmds)
         .PalettePick { at } => pick(mut s, at, mut cmds)
+        .ToggleFile => { if s.has_doc() { set_closed(mut s, s.active, !s.closed[s.active]) } }
+        .ToggleFiles => {
+            let close = false
+            for c in s.closed { if !c { close = true } }
+            for i in 0..s.closed.len() { s.closed[i] = close }
+            lay_out(mut s)
+        }
+        .ToggleViewed => {
+            if s.has_doc() {
+                let f = s.active
+                set_viewed(mut s, f, !s.viewed[f])
+                let next = f + 1
+                while next < s.viewed.len() && s.viewed[next] { next += 1 }
+                if s.viewed[f] && next < s.viewed.len() { jump(mut s, next) }
+            }
+        }
         .ToggleSplit => {
-            toggle_split(mut s)
+            if s.has_doc() {
+                s.split = !s.split
+                lay_out(mut s)
+                s.scroll_x = std.num.min(s.scroll_x, scroll_x_max(s))
+            }
             // Space must page the diff again, not press the button that was just clicked.
             cmds.focus(ui.Id.none())
         }
@@ -426,7 +463,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FindPrev => find_step(mut s, false)
         .NextChange => step_change(mut s, true)
         .PrevChange => step_change(mut s, false)
-        .SelectDown { side, col, y, clicks, extend } => select_down(mut s, side, col, y, clicks, extend)
+        .SelectDown { side, col, y, end, clicks, extend } => { if extend || !press_header(mut s, side, y, end) { select_down(mut s, side, col, y, clicks, extend) } }
         .SelectMove { col, y } => { if s.selecting { select_to(mut s, col, y) } }
         .SelectUp => { s.selecting = false; s.pull = 0.0 }
         .SelectNone => s.clear_selection()
@@ -487,10 +524,11 @@ priv fn top_row(s: State) -> u64 {
     if first < s.line_count() { s.line_row(first) } else { 0u64 }
 }
 
-/// The line that shows `row`.
+/// The line that shows `row`, or the header of the closed file it is in.
 priv fn row_line(s: State, row: u64) -> u64 {
-    if !s.split { return row }
-    let line = file_line(s, s.doc.rows[row].file_idx.to_u64())
+    let f = s.doc.rows[row].file_idx.to_u64()
+    let line = file_line(s, f)
+    if s.closed[f] { return line }
     while line + 1 < s.lines.lines.len() && s.lines.lines[line].left.to_u64() != row && s.lines.lines[line].right.to_u64() != row { line += 1 }
     line
 }
@@ -520,6 +558,11 @@ pub fn State.pictures_in(s: State, first: u64, last: u64) -> (u64, u64) {
     (from, to)
 }
 
+/// Whether the file of preview `at` is open.
+pub fn State.picture_open(s: State, at: u64) -> bool {
+    !s.closed[s.doc.rows[s.doc.pictures[at].row.to_u64()].file_idx.to_u64()]
+}
+
 /// The top of preview `at` in points from the top of the viewport.
 pub fn State.picture_y(s: State, at: u64) -> f32 {
     (row_line(s, s.doc.pictures[at].row.to_u64()).to_f64() * ROW_H - s.scroll_y()).to_f32()
@@ -533,6 +576,7 @@ priv fn want_pictures(mut s: State, first: u64, last: u64) {
     if s.doc.pictures.len() == 0 { return }
     let (from, to) = s.pictures_in(first, last)
     for at in from..to {
+        if !s.picture_open(at) { continue }
         for old in [true, false] {
             if s.doc.pictures[at].side(old).load == .Unasked { set_side(mut s, at, old, diffglass.pictures.Side { load: .Wanted }) }
         }
@@ -615,6 +659,8 @@ priv fn find_step(mut s: State, forward: bool) {
 priv fn show_match(mut s: State, at: u64) {
     s.find_at = .Some(at)
     let m = s.find.matches[at]
+    let f = s.doc.rows[m.row.to_u64()].file_idx.to_u64()
+    if s.closed[f] && s.doc.rows[m.row.to_u64()].kind != .FileHeader { set_closed(mut s, f, false) }
     reveal(mut s, m.row.to_u64())
     // Sideways, only when the match is outside the column.
     let cell = cell_or_guess(s)
@@ -628,8 +674,10 @@ priv fn show_match(mut s: State, at: u64) {
 
 // ── Changes ───────────────────────────────────────────────────────────────────────────────────
 
+/// A changed row in an open file.
 priv fn is_change(s: State, row: u64) -> bool {
-    s.doc.rows[row].kind == .Added || s.doc.rows[row].kind == .Removed
+    let r = s.doc.rows[row]
+    (r.kind == .Added || r.kind == .Removed) && !s.closed[r.file_idx.to_u64()]
 }
 
 /// Goes to the next or previous run of changed rows, from the last one visited or the top row.
@@ -675,7 +723,8 @@ pub fn State.side_text(s: State, side: Side, line: u64) -> view str {
 priv fn spot_at(s: State, side: Side, col: f32, y: f32) -> Spot {
     let at = std.num.clamp(y.to_f64() + s.scroll_y(), 0.0, std.num.max(s.content_h() - 1.0, 0.0))
     let line = (at / ROW_H).to_u64()
-    Spot { line, byte: diffglass.cells.byte_at(s.side_text(side, line), std.num.max(col, 0.0)) }
+    let from = if s.doc.rows[s.line_row(line)].kind == .FileHeader { (NAME_X - 6.0) / cell_or_guess(s) } else { 0.0 }
+    Spot { line, byte: diffglass.cells.byte_at(s.side_text(side, line), std.num.max(col - from, 0.0)) }
 }
 
 priv fn select_down(mut s: State, side: Side, col: f32, y: f32, clicks: u32, extend: bool) {
@@ -748,21 +797,42 @@ priv fn scroll_x_max(s: State) -> f32 {
     std.num.max(s.max_line.to_f32() * cell - column / 2.0, 0.0)
 }
 
-/// Changes the layout and keeps the row at the top of the viewport where it is.
-priv fn toggle_split(mut s: State) {
+/// Lines the document up again and keeps the row at the top of the viewport where it is.
+priv fn lay_out(mut s: State) {
     if !s.has_doc() { return }
     let y = s.scroll_y()
     let at = std.num.min((y / ROW_H).to_u64(), s.line_count() - 1)
     let into = y - at.to_f64() * ROW_H
     let row = s.line_row(at)
-    s.split = !s.split
-    if s.split && s.lines.lines.len() == 0 { s.lines = diffglass.split.pair_rows(s.doc) }
-    let line = row_line(s, row)
+    s.lines = diffglass.split.lay_out(s.doc, s.split, s.closed)
     // Lines mean something else now.
     s.clear_selection()
-    s.scroll = std.num.clamp(line.to_f64() * ROW_H + into, 0.0, s.max_scroll())
+    s.scroll = std.num.clamp(row_line(s, row).to_f64() * ROW_H + into, 0.0, s.max_scroll())
     s.glide = motion.rest(0.0)
-    s.scroll_x = std.num.min(s.scroll_x, scroll_x_max(s))
+    s.notched = false
+}
+
+// ── Open, closed and viewed files ─────────────────────────────────────────────────────────────
+
+priv fn set_closed(mut s: State, f: u64, closed: bool) {
+    s.closed[f] = closed
+    lay_out(mut s)
+}
+
+priv fn set_viewed(mut s: State, f: u64, viewed: bool) {
+    s.viewed[f] = viewed
+    set_closed(mut s, f, viewed)
+}
+
+/// A press on a file header: its right end marks the file as viewed, the rest closes or opens it.
+priv fn press_header(mut s: State, side: Side, y: f32, end: f32) -> bool {
+    let line = ((y.to_f64() + s.scroll_y()) / ROW_H).to_u64()
+    if line >= s.line_count() { return false }
+    let r = s.doc.rows[s.line_row(line)]
+    if r.kind != .FileHeader { return false }
+    let f = r.file_idx.to_u64()
+    if side != .Old && end < VIEWED_W { set_viewed(mut s, f, !s.viewed[f]) } else { set_closed(mut s, f, !s.closed[f]) }
+    true
 }
 
 /// Direct manipulation: lands at once, stops any glide, and the active file follows the top row.

@@ -86,6 +86,10 @@ priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.key(.Char { ch: 'j' }, none, .NextFile)
     v.key(.Char { ch: 'k' }, none, .PrevFile)
     v.key(.Char { ch: 's' }, none, .ToggleSplit)
+    v.key(.Char { ch: 'v' }, none, .ToggleViewed)
+    v.key(.Char { ch: 'c' }, none, .ToggleFile)
+    v.key(.Char { ch: 'C' }, ui.Mods { shift: true }, .ToggleFiles)
+    v.key(.Char { ch: 'c' }, ui.Mods { shift: true }, .ToggleFiles)
     v.key(.Down, none, .Lines { n: 3 })
     v.key(.Up, none, .Lines { n: -3 })
     v.key(.Space, none, .Pages { n: 1 })
@@ -164,7 +168,7 @@ priv fn sidebar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             let (first, last) = s.side_window()
             for i in first..last {
                 let n = s.tree.nodes[s.tree.shown[i].to_u64()]
-                tree_line(mut v, s.doc.files[n.file.to_u64()], n, s.tree.place[s.active].to_u64() == i, top + i.to_f32() * row_h, w)
+                tree_line(mut v, s.doc.files[n.file.to_u64()], n, !n.dir && s.viewed[n.file.to_u64()], s.tree.place[s.active].to_u64() == i, top + i.to_f32() * row_h, w)
             }
             if top < 0.0 { rect(mut v, 0.0, 0.0, w, 1.0, ink(LINE), 0.0) }
             rect(mut v, w - 1.0, 0.0, 1.0, s.side_h(), ink(LINE), 0.0)
@@ -181,7 +185,7 @@ priv fn sidebar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
 }
 
 /// A folder or a file of the tree.
-priv fn tree_line(mut v: ui.View<diffglass.state.Msg>, f: diffglass.parser.FileEntry, n: diffglass.tree.Node, active: bool, y: f32, w: f32) {
+priv fn tree_line(mut v: ui.View<diffglass.state.Msg>, f: diffglass.parser.FileEntry, n: diffglass.tree.Node, viewed: bool, active: bool, y: f32, w: f32) {
     let h = diffglass.state.SIDE_ROW_H
     let x = 18.0 + std.num.min(n.depth, 8u32).to_f32() * 14.0
     let name = f.path[n.from.to_u64()..n.to.to_u64()]
@@ -193,6 +197,10 @@ priv fn tree_line(mut v: ui.View<diffglass.state.Msg>, f: diffglass.parser.FileE
     if !n.dir && f.status != .Modified {
         text(mut v, tag, right - 9.0, y, 12.0, h, tint, mono(11.0))
         right -= 16.0
+    }
+    if viewed {
+        text(mut v, "✓", right - 12.0, y, 14.0, h, GREEN, sans(11.5, ui.FACE_MEDIUM))
+        right -= 18.0
     }
     // Counts stand at the right and give way to a long name. An open folder's are inside it.
     let plus = "+${n.added}"
@@ -209,7 +217,7 @@ priv fn tree_line(mut v: ui.View<diffglass.state.Msg>, f: diffglass.parser.FileE
         }
     }
     let room = right - name_x
-    let color = match f.status { _ if n.dir => 0xC4CBD8, .Added => GREEN, .Deleted => RED, _ => if active { TEXT } else { 0xAEB6C4 } }
+    let color = match f.status { _ if n.dir => 0xC4CBD8, _ if viewed => MUTED, .Added => GREEN, .Deleted => RED, _ => if active { TEXT } else { 0xAEB6C4 } }
     if n.dir {
         text(mut v, if n.open { "▾" } else { "▸" }, x, y, 16.0, h, MUTED, ui.Font.aligned(15.0, ui.FACE_REGULAR, .Center))
     } else {
@@ -249,7 +257,7 @@ priv fn stats(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
         }
         if open {
             let lines: [(str, str, u32); 5] = [
-                ("Files", count(s.doc.files.len()), 0xAEB6C4), ("Additions", "+${count(s.doc.added)}", GREEN), ("Deletions", "-${count(s.doc.removed)}", RED)
+                ("Files", if s.viewed_count() > 0 { "${count(s.viewed_count())} of ${count(s.doc.files.len())} viewed" } else { count(s.doc.files.len()) }, 0xAEB6C4), ("Additions", "+${count(s.doc.added)}", GREEN), ("Deletions", "-${count(s.doc.removed)}", RED)
                 ("Lines", count(s.doc.rows.len()), 0xAEB6C4), ("Parsed in", if s.parse_us > 0 { "${millis(s.parse_us)} ms" } else { "…" }, 0xAEB6C4)
             ]
             for i in 0..lines.len() {
@@ -384,7 +392,7 @@ priv fn diff(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
         }
         let (first, last) = s.window()
         let (from, to) = s.pictures_in(first, last)
-        for at in from..to { preview(s, mut v, at) }
+        for at in from..to { if s.picture_open(at) { preview(s, mut v, at) } }
     }
 }
 
@@ -521,7 +529,7 @@ priv fn pane(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, key:
                     let (from, to, more) = part
                     let line = s.side_text(side, i)
                     let run = diffglass.cells.Cells {}
-                    let x0 = if s.doc.rows[at.to_u64()].kind == .FileHeader { 6.0 } else { 6.0 - s.scroll_x }
+                    let x0 = if s.doc.rows[at.to_u64()].kind == .FileHeader { diffglass.state.NAME_X } else { 6.0 - s.scroll_x }
                     // Half a cell past the end shows that the line break is selected too.
                     let left = std.num.max(x0 + run.seek(line, from).to_f32() * g.cell, 0.0)
                     let right = std.num.min(x0 + (run.seek(line, to).to_f32() + (if more { 0.5 } else { 0.0 })) * g.cell, code_w)
@@ -534,7 +542,7 @@ priv fn pane(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, key:
     let cell = g.cell
     v.on_input { move e =>
         match e.kind {
-            .Down { button: .Left, clicks } => .Send(.SelectDown { side, col: column(e.x, gutter_w, x0, cell), y: e.y, clicks, extend: e.mods.shift })
+            .Down { button: .Left, clicks } => .Send(.SelectDown { side, col: column(e.x, gutter_w, x0, cell), y: e.y, end: w - e.x, clicks, extend: e.mods.shift })
             .Move => .Send(.SelectMove { col: column(e.x, gutter_w, x0, cell), y: e.y })
             .Up { .. } | .Cancel => .Send(.SelectUp)
             _ => wheel(e)
@@ -568,10 +576,24 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
     match r.kind {
         // Side by side, a header is written once: its name on the left, its note on the right.
         .FileHeader => {
-            let f = s.doc.files[r.file_idx.to_u64()]
-            let note_w: f32 = if side == .Both { 170.0 } else { 16.0 }
-            if side != .New { text(mut v, fitted(f.path, w - note_w, 7.2), 6.0, y, w - note_w, ROW, TEXT, sans(12.5, ui.FACE_SEMIBOLD)) }
-            if side != .Old { text(mut v, header_note(f, i + 1 < s.doc.rows.len() && s.doc.rows[i + 1].kind == .Preview), w - 170.0, y, 154.0, ROW, MUTED, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right)) }
+            let at = r.file_idx.to_u64()
+            let f = s.doc.files[at]
+            let closed = s.closed[at]
+            let viewed = s.viewed[at]
+            if side != .New {
+                let room = w - diffglass.state.NAME_X - (if side == .Both { diffglass.state.VIEWED_W + 230.0 } else { 6.0 })
+                text(mut v, if closed { "▸" } else { "▾" }, 4.0, y, 18.0, ROW, MUTED, ui.Font.aligned(15.0, ui.FACE_REGULAR, .Center))
+                text(mut v, fitted(f.path, room, 7.2), diffglass.state.NAME_X, y, room, ROW, if viewed { MUTED } else { TEXT }, sans(12.5, ui.FACE_SEMIBOLD))
+            }
+            if side != .Old {
+                let end = w - diffglass.state.VIEWED_W
+                let note = header_note(f, i + 1 < s.doc.rows.len() && s.doc.rows[i + 1].kind == .Preview)
+                let hidden = if closed && f.row_count > 1 { "${count((f.row_count - 1).to_u64())} lines hidden" } else { "" }
+                text(mut v, if note != "" && hidden != "" { "$note, $hidden" } else { "$note$hidden" }, end - 236.0, y, 224.0, ROW, MUTED, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right))
+                rect(mut v, end + 8.0, y + 4.0, 12.0, 12.0, if viewed { ink(GREEN) } else { ink(0x3A414E) }, 3.0)
+                if viewed { text(mut v, "✓", end + 6.0, y, 16.0, ROW, BG, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center)) } else { rect(mut v, end + 9.0, y + 5.0, 10.0, 10.0, ink(RAISED), 2.0) }
+                text(mut v, "Viewed", end + 26.0, y, 56.0, ROW, if viewed { TEXT } else { MUTED }, sans(11.5, ui.FACE_REGULAR))
+            }
         }
         .Preview => ()
         .HunkHeader => { if side != .New { text(mut v, fitted(s.doc.row_text(i), w - 12.0, g.cell), 6.0, y, w, ROW, 0x7D93B8, mono(12.0)) } }
