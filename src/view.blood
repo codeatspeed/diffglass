@@ -152,6 +152,7 @@ priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.key(.Char { ch: 's' }, none, .ToggleSplit)
     v.key(.Char { ch: 'w' }, none, .ToggleWrap)
     v.key(.Char { ch: 'i' }, none, .ToggleSpace)
+    v.key(.Char { ch: 'x' }, none, .ToggleSyntax)
     v.key(.Char { ch: 't' }, none, .ToggleTheme)
     v.key(.Char { ch: 'r' }, none, .Reload)
     v.key(.Char { ch: 'm' }, none, .NoteOpen)
@@ -488,6 +489,7 @@ priv fn menu(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             v.key(.Char { ch: 's' }, none, .ToggleSplit)
             v.key(.Char { ch: 'w' }, none, .ToggleWrap)
             v.key(.Char { ch: 'i' }, none, .ToggleSpace)
+    v.key(.Char { ch: 'x' }, none, .ToggleSyntax)
             v.key(.Char { ch: 't' }, none, .ToggleTheme)
             v.key(.Char { ch: 'r' }, none, .Reload)
             v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .PaletteOpen)
@@ -496,6 +498,7 @@ priv fn menu(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             menu_line(k, mut v, "side_by_side", "Side by side", "S", .Some(s.split), btn, .ToggleSplit)
             menu_line(k, mut v, "wrap", "Wrap long lines", "W", .Some(s.wrap), btn, .ToggleWrap)
             menu_line(k, mut v, "space", "Hide white space changes", "I", .Some(s.no_space), btn, .ToggleSpace)
+            menu_line(k, mut v, "syntax", "Compare code, not lines", "X", .Some(s.syntax), btn, .ToggleSyntax)
             menu_line(k, mut v, "moved", "Mark moved code", "", .Some(s.show_moved), btn, .ToggleMoved)
             menu_line(k, mut v, "light", "Light theme", "T", .Some(s.light()), btn, .ToggleTheme)
             if s.on_github { menu_line(k, mut v, "remarks", "Comments", "", .Some(s.show_remarks), btn, .ToggleRemarks) }
@@ -530,12 +533,12 @@ priv fn menu_line(k: Skin, mut v: ui.View<diffglass.state.Msg>, key: str, label:
     }
 }
 
-priv const KEYS: [(str, str); 27] = [
+priv const KEYS: [(str, str); 28] = [
     ("J  K", "Next, previous file"), ("N  P", "Next, previous change"), (".  ,", "Next, previous comment"), ("Space  ⇧Space", "Page down, up")
        ("G  ⇧G", "Top, bottom"), ("⌘K", "Go to file"), ("/  ⌘F", "Find in the diff")
     ("F", "Filter files"), ("V", "Mark as viewed"), ("C  ⇧C", "Close file, all files")
     ("E", "Show the whole file"), ("D", "Preview Markdown and tables"), ("R", "Reload")
-    ("S", "Side by side"), ("W", "Wrap long lines"), ("I", "Hide white space changes")
+    ("S", "Side by side"), ("W", "Wrap long lines"), ("I", "Hide white space changes"), ("X", "Compare code, not lines")
     ("T", "Light or dark"), ("O", "Other end of moved code"), ("M", "Note on the selection"), ("Enter", "Save the note")
     ("Y", "Copy notes as a prompt"), ("⌘A", "Select all"), ("⌘C", "Copy")
     ("⇧Click", "Open all lines of a gap"), ("⇧Enter", "Previous match"), ("Esc", "Close, deselect"), ("?", "This list")
@@ -902,7 +905,7 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
     let k = skin(s.light())
     let r = s.doc.rows[i]
     let moved = !s.calm(i) && s.move_of(i) is .Some(_)
-    let fill = if moved { ink(over(k.bg, k.shift, k.wash)) } else { row_fill(k, kind_of(s, i), false) }
+    let fill = if moved { ink(over(k.bg, k.shift, k.wash)) } else { row_fill(if s.pale(i) { faded(k) } else { k }, kind_of(s, i), false) }
     if fill.a > 0.0 { rect(mut v, 0.0, y, w, ROW, fill, 0.0) }
     match r.kind {
         .FileHeader | .HunkHeader | .Preview => ()
@@ -1029,6 +1032,13 @@ priv fn wheel(e: ui.InputEvent) -> ui.Reply<diffglass.state.Msg> {
         .Wheel { dx, dy, precise } => .Send(if precise || dy == 0.0 { .Wheel { dx, dy } } else { .Notch { dy } })
         _ => .Pass
     }
+}
+
+/// The tints of code that was only laid out anew.
+priv fn faded(k: Skin) -> Skin {
+    let pale = k
+    pale.wash = k.wash * 0.38
+    pale
 }
 
 priv fn row_fill(k: Skin, kind: diffglass.parser.RowKind, gutter: bool) -> ui.Color {

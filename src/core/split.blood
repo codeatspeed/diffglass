@@ -35,6 +35,8 @@ pub struct Layout {
     pub cols: u64 = 0
     /// Headers of files and gaps take two lines, and hunk headers that hide nothing take none.
     pub airy: bool = false
+    /// The mates are from `pair.pairs`, which leaves out runs that are too long to look at.
+    pub alike: bool = false
 }
 
 /// "\ No newline at end of file": it belongs to the row above it, on that row's side.
@@ -44,7 +46,7 @@ priv fn is_marker(r: diffglass.parser.DiffRow) -> bool {
 
 /// With `split`, pairs each run of removed rows with the added rows right after it, first with
 /// first; the longer run goes on against an empty side. `closed` has a flag per file, or is empty.
-/// `mates` comes from `space.mates`, or is empty: rows that are mates stand on one line.
+/// `mates` comes from `space.mates` or `pair.pairs`, or is empty: rows that are mates stand on one line.
 pub fn lay_out(doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates: [u32]) -> Lines {
     let out = Lines {}
     out.lines.reserve(doc.base)
@@ -113,7 +115,7 @@ pub fn extend(mut out: Lines, doc: diffglass.parser.DiffDoc, how: Layout, closed
                 l = l_end + 1
                 r = r_end + 1
             }
-            if i >= n { out.settle(doc, left, right, i, mates.len() > 0, more) }
+            if i >= n { out.settle(doc, left, right, i, mates.len() > 0 && !(how.alike && mates[left] == diffglass.pair.NONE), more) }
             continue
         }
         if how.airy && r.kind == .HunkHeader {

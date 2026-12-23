@@ -95,6 +95,7 @@ pub enum Msg {
     ToggleRemarks
     /// Moved code is marked, or reads as removed and added.
     ToggleMoved
+    ToggleSyntax
     /// Goes to the other end of the moved code stepped to, or else to the next that moved.
     OtherEnd
     /// The next comment, or the previous one.
@@ -287,6 +288,10 @@ pub struct State {
     /// Changes in white space alone read as unchanged; `mates` pairs their rows (see `space`).
     pub no_space: bool = false
     priv mates: Vec<u32> = []
+    /// Changes are looked for in the code, whatever its line breaks. `pairs` has the lines that go
+    /// together (see `pair`).
+    pub syntax: bool = true
+    priv pairs: Vec<u32> = []
     /// What `lines` was wrapped at.
     priv cols: u64 = 0
     /// The lines that scroll, for this layout and the open files.
@@ -447,7 +452,9 @@ pub fn State.part(s: State, side: Side, line: u64) -> (u64, u64) {
 /// Whether `row` changed nothing but white space, and that is not to show.
 pub fn State.calm(s: State, row: u64) -> bool { row < s.mates.len() && s.mates[row] < diffglass.space.NEAR }
 /// Whether the changed words of `row` were found against the row it stands next to.
-pub fn State.marked(s: State, row: u64) -> bool { row >= s.mates.len() || s.mates[row] == diffglass.space.NONE }
+pub fn State.marked(s: State, row: u64) -> bool { if s.syntax { !s.calm(row) } else { row >= s.mates.len() || s.mates[row] == diffglass.space.NONE } }
+/// Whether `row` was only laid out anew: the code on it is the same.
+pub fn State.pale(s: State, row: u64) -> bool { s.syntax && !s.calm(row) && s.cache.pale(row) }
 /// The number `row` had in the old file; an unchanged row is known by its new one.
 pub fn State.old_no(s: State, row: u64) -> u32 {
     if s.calm(row) && s.doc.rows[row].kind == .Added { s.doc.rows[s.mates[row].to_u64()].old_no } else { s.doc.rows[row].old_no }
@@ -532,6 +539,7 @@ pub fn State.begin(mut s: State) {
     s.max_line = 0
     s.moves = diffglass.moved.Moves.new()
     s.mates = []
+    s.pairs = []
     s.lines = diffglass.split.Lines.new()
     s.cols = s.layout().cols
     s.cache.reset()
@@ -637,12 +645,15 @@ priv fn grow(mut s: State, move text: str, last: bool) {
         // New rows may be what the ones right before them changed into.
         s.cache.forget(std.num.min(row, base.saturating_sub(2 * diffglass.words.REACH)))
         if s.no_space { diffglass.space.extend(mut s.mates, s.doc, row) }
+        if s.syntax { diffglass.pair.extend(mut s.pairs, s.doc, s.mates, row) }
         if old > 0 && s.layout().cols != s.cols {
             // Longer line numbers left less room for the lines.
             let at = pin(s)
             lay_out_at(mut s, at)
         } else {
-            diffglass.split.extend(mut s.lines, s.doc, s.layout(), s.closed, s.mates, s.reader.adds())
+            // Either list is as long as the diff, so it is passed as it is: choosing one makes a copy.
+            if s.split && s.syntax { diffglass.split.extend(mut s.lines, s.doc, s.layout(), s.closed, s.pairs, s.reader.adds()) }
+            else { diffglass.split.extend(mut s.lines, s.doc, s.layout(), s.closed, s.mates, s.reader.adds()) }
             s.cols = s.layout().cols
             let gone = if s.selection is .Some(x) { let (_, b) = x.span(); b.line >= s.line_count() } else { false }
             if gone { s.clear_selection() }
@@ -805,8 +816,8 @@ pub fn State.refresh(mut s: State) {
     want_pictures(mut s, first, last)
     for i in first..last {
         let line = s.lines.lines[i]
-        if line.left != diffglass.split.NONE { s.cache.ensure(s.doc, line.left.to_u64(), line.left.to_u64() + 1) }
-        if line.right != diffglass.split.NONE && line.right != line.left { s.cache.ensure(s.doc, line.right.to_u64(), line.right.to_u64() + 1) }
+        if line.left != diffglass.split.NONE { s.cache.ensure(s.doc, s.pairs, line.left.to_u64(), line.left.to_u64() + 1) }
+        if line.right != diffglass.split.NONE && line.right != line.left { s.cache.ensure(s.doc, s.pairs, line.right.to_u64(), line.right.to_u64() + 1) }
     }
 }
 
@@ -997,7 +1008,15 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.no_space = !s.no_space
             save_settings(mut s)
             s.mates = if s.no_space { diffglass.space.mates(s.doc) } else { [] }
+            pair_up(mut s)
             s.change = Rows {}
+            lay_out(mut s)
+            cmds.focus(ui.Id.none())
+        }
+        .ToggleSyntax => {
+            s.syntax = !s.syntax
+            save_settings(mut s)
+            pair_up(mut s)
             lay_out(mut s)
             cmds.focus(ui.Id.none())
         }
@@ -1218,7 +1237,7 @@ pub fn State.numbers_w(s: State) -> f32 { s.no_digits.to_f32() * 6.7 + 12.0 }
 /// How the lines are to be laid out in the window as it is.
 priv fn State.layout(s: State) -> diffglass.split.Layout {
     let column = s.picture_w() / (if s.split { 2.0 } else { 1.0 }) - s.gutter_w() - 12.0
-    diffglass.split.Layout { split: s.split, airy: s.airy, cols: if s.wrap { std.num.max((std.num.max(column, 0.0) / cell_or_guess(s)).to_u64(), 16u64) } else { 0u64 } }
+    diffglass.split.Layout { split: s.split, airy: s.airy, alike: s.split && s.syntax, cols: if s.wrap { std.num.max((std.num.max(column, 0.0) / cell_or_guess(s)).to_u64(), 16u64) } else { 0u64 } }
 }
 
 /// The width left of the code: line numbers and the marker.
@@ -1681,7 +1700,7 @@ priv fn pin(s: State) -> (u64, f64) {
 
 priv fn lay_out_at(mut s: State, at: (u64, f64)) {
     let (row, into) = at
-    s.lines = diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.mates)
+    s.lines = if s.split && s.syntax { diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.pairs) } else { diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.mates) }
     s.cols = s.layout().cols
     // Lines mean something else now.
     s.clear_selection()
@@ -2078,11 +2097,16 @@ priv fn fit_number(mut s: State, no: u32) {
 
 // ── What is kept between runs ─────────────────────────────────────────────────────────────────
 
+priv fn pair_up(mut s: State) {
+    s.pairs = if s.syntax { diffglass.pair.pairs(s.doc, s.mates) } else { [] }
+    s.cache.reset()
+}
+
 priv fn save_settings(mut s: State) {
     let theme = match s.theme { .None => "system", .Some(light) => if light { "light" } else { "dark" } }
     s.outbox.push(diffglass.saved.Entry {
         name: diffglass.saved.SETTINGS.clone()
-        text: "split=${s.split}\nwrap=${s.wrap}\nno_space=${s.no_space}\nmoved=${s.show_moved}\ntheme=$theme\n"
+        text: "split=${s.split}\nwrap=${s.wrap}\nno_space=${s.no_space}\nmoved=${s.show_moved}\nsyntax=${s.syntax}\ntheme=$theme\n"
     })
 }
 
@@ -2126,6 +2150,7 @@ pub fn State.recall(mut s: State, entries: [diffglass.saved.Entry]) {
             if e.text.contains("wrap=false") { s.wrap = false }
             if e.text.contains("no_space=true") { s.no_space = true }
             if e.text.contains("moved=false") { s.show_moved = false }
+            if e.text.contains("syntax=false") { s.syntax = false }
             s.theme = if e.text.contains("theme=light") { .Some(true) } else if e.text.contains("theme=dark") { .Some(false) } else { .None }
             continue
         }

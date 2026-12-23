@@ -1,0 +1,68 @@
+namespace diffglass.tokens
+
+/// The changed rows of a diff of `path`, the changed parts in brackets and `~` before a row that was
+/// only laid out anew.
+priv fn seen(path: str, body: str) -> str {
+    let doc = diffglass.parser.parse_diff("--- a/$path\n+++ b/$path\n@@ -1,400 +1,400 @@\n$body")
+    let pairs = diffglass.pair.pairs(doc, [])
+    let s = Scratch.new()
+    let out = ""
+    for row in 2..doc.rows.len() {
+        if doc.rows[row].kind != .Removed && doc.rows[row].kind != .Added { continue }
+        let marks: Vec<diffglass.words.Mark> = []
+        let pale = compare(doc, pairs, row, mut s, mut marks)
+        let text: view str = doc.row_text(row)
+        if pale { out.push("~") }
+        let at: u64 = 0
+        for m in marks {
+            out.push(text[at..m.start.to_u64()])
+            out.push("[")
+            out.push(text[m.start.to_u64()..m.end.to_u64()])
+            out.push("]")
+            at = m.end.to_u64()
+        }
+        out.push(text[at..text.len()])
+        out.push("\n")
+    }
+    out
+}
+
+test "a call spread over lines is the same call" {
+    assert seen("a.rs", "-draw(a, b);\n+draw(\n+    a,\n+    b\n+);\n") == "~draw(a, b);\n~draw(\n~    a,\n~    b\n~);\n"
+}
+
+test "what is new in a call that was spread over lines is all that is marked" {
+    let t = seen("a.rs", "-draw(first, second);\n+draw(\n+    first,\n+    extra,\n+    second,\n+);\n")
+    assert t.contains("\n~    first,\n") && t.contains("extra") && !t.contains("~    extra") && !t.contains("[second")
+}
+
+test "one changed word is marked where it went" {
+    assert seen("a.rs", "-let width = left + right;\n+// Both sides.\n+let width = left + gap + right;\n") == "let width = left + right;\n// Both sides.\nlet width = left [+ gap] + right;\n"
+}
+
+test "indentation is a change only where it means something" {
+    assert seen("a.rs", "-go(x);\n+    go(x);\n") == "~go(x);\n~    go(x);\n"
+    assert seen("a.py", "-go(x)\n+    go(x)\n") == "go(x)\n[    ]go(x)\n"
+    assert seen("a.py", "-go(x,y)\n+go(x, y)\n") == "~go(x,y)\n~go(x, y)\n"
+}
+
+test "blanks in a string count, and a string is not the code it spells" {
+    assert seen("a.rs", "-say(\"a b\");\n+say(\"a  b\");\n") == "say(\"a[ ]b\");\nsay(\"a[  ]b\");\n"
+    assert seen("a.rs", "-say(name, name);\n+say(\"name\", name);\n") == "say([name], name);\nsay([\"name\"], name);\n"
+}
+
+test "an operator changes as a whole" {
+    assert seen("a.rs", "-if total <= limit {\n+if total >= limit {\n") == "if total [<=] limit {\nif total [>=] limit {\n"
+}
+
+test "different lines are not marked" {
+    assert seen("a.rs", "-return cache.get(key)\n+for x in 0..10 {\n") == "return cache.get(key)\nfor x in 0..10 {\n"
+}
+
+test "a long edit is compared pair by pair" {
+    let body = std.bytes.Bytes.new()
+    for i in 0..110u64 { body.push_str("-let old_$i = call($i);\n") }
+    for i in 0..110u64 { body.push_str("+let new_$i = call($i);\n") }
+    let t = seen("a.rs", std.text.from_utf8_lossy(body.view_of()))
+    assert t.contains("let [old_100] = call(100);\n") && t.contains("let [new_0] = call(0);\n")
+}

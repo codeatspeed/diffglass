@@ -1,0 +1,143 @@
+/// Which removed line became which added one. In every run of changes it looks for the lines that are
+/// most alike, in order, so that they stand side by side and their words are compared with each other.
+/// This runs over the whole diff, so a line is known by a sketch of its words and not by its text.
+namespace diffglass.pair
+
+/// In a run that was looked at, but like no line on the other side.
+pub const ALONE: u32 = diffglass.space.NEAR
+/// Not part of such a run. In one that is too long to look at, lines pair up by their place.
+pub const NONE: u32 = diffglass.space.NONE
+
+/// Runs up to this many row pairs are looked at.
+pub const MOST: u64 = 10_000
+/// Two lines with less in common, out of 100, are different lines.
+priv const ALIKE: u32 = 40
+
+/// The words of a line as bits: each word sets one of 128.
+@derive(Copy)
+priv struct Sketch { lo: u64, hi: u64, n: u32, sum: u64 }
+
+/// For every row, the row it is paired with, `ALONE` or `NONE`. `mates` comes from `space.mates` or is
+/// empty; mates are pairs.
+pub fn pairs(doc: diffglass.parser.DiffDoc, mates: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity<u32>(doc.base)
+    extend(mut out, doc, mates, 0)
+    out
+}
+
+/// Works out the pairs from row `from` on again.
+pub fn extend(mut out: Vec<u32>, doc: diffglass.parser.DiffDoc, mates: [u32], from: u64) {
+    let n = doc.base
+    out.truncate(from)
+    for _i in out.len()..n { out.push(NONE) }
+    let a: Vec<Sketch> = []
+    let b: Vec<Sketch> = []
+    let best: Vec<u32> = []
+    let i = from
+    while i < n {
+        if doc.rows[i].kind != .Removed { i += 1; continue }
+        let left = i
+        while i < n && doc.rows[i].kind == .Removed { i += 1 }
+        let mid = i
+        while i < n && doc.rows[i].kind == .Added { i += 1 }
+        if i == mid { continue }
+        if mates.len() == 0 {
+            stretch(doc, left, mid, mid, i, mut a, mut b, mut best, mut out)
+            continue
+        }
+        for at in left..i { out[at] = if at < mates.len() && mates[at] < ALONE { mates[at] } else { ALONE } }
+        let (l, r) = (left, mid)
+        while l < mid || r < i {
+            let (l_end, r_end) = (l, r)
+            while l_end < mid && out[l_end] >= ALONE { l_end += 1 }
+            while r_end < i && out[r_end] >= ALONE { r_end += 1 }
+            stretch(doc, l, l_end, r, r_end, mut a, mut b, mut best, mut out)
+            l = l_end + 1
+            r = r_end + 1
+        }
+    }
+}
+
+/// Pairs removed rows `l..l_end` with added rows `r..r_end`.
+priv fn stretch(doc: diffglass.parser.DiffDoc, l: u64, l_end: u64, r: u64, r_end: u64, mut a: Vec<Sketch>, mut b: Vec<Sketch>, mut best: Vec<u32>, mut out: Vec<u32>) {
+    if l >= l_end || r >= r_end { return }
+    let (n, m) = (l_end - l, r_end - r)
+    if n * m > MOST { return }
+    // The commonest edit by far. Whether the two are alike is seen when their words are compared.
+    if n == 1 && m == 1 { join(mut out, l, r); return }
+    a.clear()
+    b.clear()
+    for at in l..l_end { a.push(sketch(doc.source_text(at))); out[at] = ALONE }
+    for at in r..r_end { b.push(sketch(doc.source_text(at))); out[at] = ALONE }
+    // The pairs with the most in common altogether, filled from the end so that it reads forward.
+    let w = m + 1
+    best.clear()
+    for _i in 0..(n + 1) * w { best.push(0) }
+    for x in 0..n {
+        let i = n - 1 - x
+        for y in 0..m {
+            let j = m - 1 - y
+            let pass = std.num.max(best[(i + 1) * w + j], best[i * w + j + 1])
+            let like = alike(a[i], b[j])
+            best[i * w + j] = if like > 0 { std.num.max(pass, best[(i + 1) * w + j + 1] + like) } else { pass }
+        }
+    }
+    let (i, j): (u64, u64) = (0, 0)
+    while i < n && j < m {
+        let like = alike(a[i], b[j])
+        if like > 0 && best[i * w + j] == best[(i + 1) * w + j + 1] + like { join(mut out, l + i, r + j); i += 1; j += 1 }
+        else if best[(i + 1) * w + j] >= best[i * w + j + 1] { i += 1 } else { j += 1 }
+    }
+}
+
+priv fn join(mut out: Vec<u32>, a: u64, b: u64) {
+    out[a] = b.to_u32()
+    out[b] = a.to_u32()
+}
+
+/// How much two lines have in common, or 0 when that is little. One close pair counts for more than two
+/// loose ones.
+@inline
+priv fn alike(a: Sketch, b: Sketch) -> u32 {
+    if a.sum == b.sum { return 144 }
+    let all = a.n + b.n
+    if all == 0 { return 0 }
+    let same = 200 * (ones(a.lo & b.lo) + ones(a.hi & b.hi)) / all
+    if same < ALIKE { 0 } else { same * same / 100 + 1 }
+}
+
+/// How many bits are set.
+@inline
+priv fn ones(x: u64) -> u32 {
+    let a = x - ((x >> 1) & 0x5555555555555555)
+    let b = (a & 0x3333333333333333) + ((a >> 2) & 0x3333333333333333)
+    ((((b + (b >> 4)) & 0x0F0F0F0F0F0F0F0F).wrapping_mul(0x0101010101010101)) >> 56).to_u32()
+}
+
+priv const SEED: u64 = 0xCBF29CE484222325
+priv const PRIME: u64 = 0x100000001B3
+
+priv fn sketch(line: str) -> Sketch {
+    let b: [u8] = line
+    let (lo, hi): (u64, u64) = (0, 0)
+    let sum = SEED
+    let word = SEED
+    let open = false
+    for c in b {
+        if c != ' ' && c != '\t' && c != '\r' { sum = (sum ^ c.to_u64()).wrapping_mul(PRIME) }
+        if diffglass.cells.is_word(c) {
+            word = (word ^ c.to_u64()).wrapping_mul(PRIME)
+            open = true
+        } else if open {
+            let bit = 1u64 << ((word >> 20) & 63)
+            if (word >> 40) & 1 == 0 { lo = lo | bit } else { hi = hi | bit }
+            word = SEED
+            open = false
+        }
+    }
+    if open {
+        let bit = 1u64 << ((word >> 20) & 63)
+        if (word >> 40) & 1 == 0 { lo = lo | bit } else { hi = hi | bit }
+    }
+    Sketch { lo, hi, n: ones(lo) + ones(hi), sum }
+}

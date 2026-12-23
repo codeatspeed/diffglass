@@ -1,0 +1,42 @@
+namespace diffglass.pair
+
+priv fn run(body: str) -> Vec<u32> { pairs(diffglass.parser.parse_diff("--- a/x.rs\n+++ b/x.rs\n@@ -1,400 +1,400 @@\n$body"), []) }
+
+test "a line goes with the one it became, not with the one at its place" {
+    // Rows 2 and 3 were removed, 4 to 7 added.
+    let p = run("-let width = left + right;\n-return width;\n+// The gap counts as well.\n+let gap = 4;\n+let width = left + gap + right;\n+return width;\n")
+    assert p[2] == 6 && p[6] == 2 && p[3] == 7 && p[7] == 3
+    assert p[4] == ALONE && p[5] == ALONE && p[0] == NONE
+}
+
+test "lines with nothing in common stay alone, one against one is always a pair" {
+    let p = run("-alpha beta gamma\n-delta\n+one two three\n+four\n")
+    for at in 2..6u64 { assert p[at] == ALONE }
+    let q = run("-alpha\n+beta\n context\n-only gone\n")
+    assert q[2] == 3 && q[3] == 2 && q[4] == NONE && q[5] == NONE
+}
+
+test "pairs keep their order" {
+    let p = run("-call first arg\n-call second arg\n+call second arg now\n+call first arg now\n")
+    // Only one of the two can keep its partner.
+    let n: u64 = 0
+    for at in 2..4u64 { if p[at] < ALONE { n += 1 } }
+    assert n >= 1
+    if n == 2 { assert p[2] < p[3] }
+}
+
+test "a run that is too long is left to pair up by place" {
+    let body = std.bytes.Bytes.new()
+    for i in 0..101u64 { body.push_str("-old $i\n") }
+    for i in 0..101u64 { body.push_str("+new $i\n") }
+    let p = run(std.text.from_utf8_lossy(body.view_of()))
+    assert p.len() == 204
+    for x in p { assert x == NONE }
+}
+
+test "mates are pairs, and the lines between them are paired among themselves" {
+    let doc = diffglass.parser.parse_diff("--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n-if a {\n-let one = 1\n-}\n+if  a {\n+new\n+let one = 2\n+ }\n")
+    let m = diffglass.space.mates(doc)
+    let p = pairs(doc, m)
+    assert p[2] == 5 && p[4] == 8 && p[3] == 7 && p[7] == 3 && p[6] == ALONE
+}

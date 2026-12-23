@@ -678,6 +678,30 @@ test "hidden white space reads as unchanged and n goes past it" {
     assert !s.calm(5)
 }
 
+/// The row on the left of `row`.
+priv fn beside(s: State, row: u64) -> u32 {
+    for l in s.lines.lines { if l.right.to_u64() == row { return l.left } }
+    0
+}
+
+test "a changed line stands next to the one it was, until lines are compared by place" {
+    let s = plain(.Web)
+    s.load("--- a/x.rs\n+++ b/x.rs\n@@ -1,2 +1,5 @@\n-let width = left + right;\n-draw(width, height);\n+let gap = 4;\n+let width = left + gap + right;\n+draw(\n+    width,\n+    height);\n")
+    // Rows 2 and 3 were removed, 4 to 8 added; the first line on screen is the file's heading.
+    assert s.syntax && beside(s, 4) == diffglass.split.NONE && beside(s, 5) == 2
+    assert s.pale(3) && s.pale(7) && s.pale(8) && !s.pale(2) && !s.pale(4)
+    send(mut s, .ToggleSyntax)
+    assert !s.pale(3) && beside(s, 4) == 2 && beside(s, 5) == 3
+    assert s.outbox[s.outbox.len() - 1].text.contains("syntax=false")
+    let t = plain(.Web)
+    t.recall(s.outbox)
+    assert !t.syntax
+    send(mut s, .ToggleSyntax)
+    send(mut s, .ToggleSplit)
+    // One column keeps the order of the diff.
+    assert s.pale(3) && s.lines.lines[2].left == 2 && s.lines.lines[3].left == 3 && s.lines.lines[4].left == 4
+}
+
 test "the theme follows the system until it is switched" {
     let s = plain(.Web)
     assert !s.light()

@@ -1,0 +1,317 @@
+/// Changes as code sees them. The removed and the added lines of one edit are two rows of tokens, and
+/// where a line breaks does not matter: a call spread over five lines differs from the same call on one
+/// by nothing. Marks what one side has and the other has not, and tells lines that were only laid out
+/// anew. Like highlighting, this is done for the rows about to be drawn.
+///
+/// It works on tokens and not on a syntax tree, because a diff shows fragments that need not parse.
+namespace diffglass.tokens
+
+/// Rows of one edit that are compared together. In a longer one, each line is compared with its pair.
+pub const REACH: u64 = 256
+/// Token pairs that are compared at once.
+priv const MOST: u64 = 100_000
+/// Rows above an edit that tell whether it starts inside a comment or a string.
+priv const WARM: u64 = 32
+
+@derive(Copy)
+priv struct Token { row: u32, start: u32, end: u32, hash: u64, word: bool }
+
+/// Buffers that keep their memory, and the answer for the last edit.
+pub struct Scratch {
+    priv a: Vec<Token> = []
+    priv b: Vec<Token> = []
+    /// For every token, the one it is the same as, or `NONE`.
+    priv a_to: Vec<u32> = []
+    priv b_to: Vec<u32> = []
+    priv table: Vec<u32> = []
+    /// The rows `first..last` have an answer; row `first + i` owns `marks[from[i]..from[i + 1]]`.
+    priv first: u64 = 0
+    priv last: u64 = 0
+    priv marks: Vec<diffglass.words.Mark> = []
+    priv from: Vec<u32> = []
+    priv full: Vec<bool> = []
+    priv pale: Vec<bool> = []
+}
+
+priv const NONE: u32 = 4294967295u32
+
+pub fn Scratch.new() -> Scratch { Scratch {} }
+
+/// Forgets the last edit; call it when the document or its pairs change.
+pub fn Scratch.reset(mut s: Scratch) { s.first = 0; s.last = 0 }
+
+/// Appends the changed parts of `row` and returns whether the row was only laid out anew. `pairs` comes
+/// from `pair.pairs`.
+pub fn compare(doc: diffglass.parser.DiffDoc, pairs: [u32], row: u64, mut s: Scratch, mut out: Vec<diffglass.words.Mark>) -> bool {
+    let kind = doc.rows[row].kind
+    if (kind != .Removed && kind != .Added) || row >= pairs.len() { return false }
+    if row < s.first || row >= s.last {
+        s.first = 0
+        s.last = 0
+        let (left, mid, end) = edit(doc, row)
+        if left == mid || mid == end { return false }
+        let whole = end - left <= REACH && pairs[left] != diffglass.pair.NONE
+        if !whole || !solve(mut s, doc, pairs, left, mid, mid, end) {
+            // Too long to look at as a whole.
+            let other = if pairs[row] == diffglass.pair.NONE { diffglass.words.partner(doc, row) } else if pairs[row] < diffglass.pair.ALONE { Option<u64>.Some(pairs[row].to_u64()) } else { Option<u64>.None }
+            let .Some(at) = other else { return false }
+            let (l, r) = if kind == .Removed { (row, at) } else { (at, row) }
+            if !solve(mut s, doc, pairs, l, l + 1, r, r + 1) { return false }
+            // The answer is about these two rows, which need not be next to each other.
+            let i = if kind == .Removed { 0u64 } else { 1u64 }
+            for k in s.from[i]..s.from[i + 1] { out.push(s.marks[k.to_u64()]) }
+            return s.pale[i]
+        }
+        s.first = left
+        s.last = end
+    }
+    let i = row - s.first
+    for k in s.from[i]..s.from[i + 1] { out.push(s.marks[k.to_u64()]) }
+    s.pale[i]
+}
+
+/// The edit around `row`: removed rows from the first number, added ones from the second to the third.
+/// Looks no further than what `REACH` allows.
+priv fn edit(doc: diffglass.parser.DiffDoc, row: u64) -> (u64, u64, u64) {
+    let left = row
+    let least = row.saturating_sub(REACH + 1)
+    while left > least && doc.rows[left].kind == .Added && (doc.rows[left - 1].kind == .Added || doc.rows[left - 1].kind == .Removed) { left -= 1 }
+    while left > least && doc.rows[left].kind == .Removed && doc.rows[left - 1].kind == .Removed { left -= 1 }
+    let most = std.num.min(doc.rows.len(), row + REACH + 1)
+    let mid = left
+    while mid < most && doc.rows[mid].kind == .Removed { mid += 1 }
+    let end = mid
+    while end < most && doc.rows[end].kind == .Added { end += 1 }
+    (left, mid, end)
+}
+
+/// Compares removed rows `l..l_end` with added rows `r..r_end`, and returns whether that was not too much.
+priv fn solve(mut s: Scratch, doc: diffglass.parser.DiffDoc, pairs: [u32], l: u64, l_end: u64, r: u64, r_end: u64) -> bool {
+    if doc.dressed.len() > 0 && diffglass.rich.is_on(doc, doc.rows[l].file_idx.to_u64()) { return plain(mut s, doc, l, l_end, r, r_end) }
+    for row in l..l_end { if doc.rows[row].len.to_u64() > diffglass.words.MAX_BYTES { return false } }
+    for row in r..r_end { if doc.rows[row].len.to_u64() > diffglass.words.MAX_BYTES { return false } }
+    s.a.clear()
+    s.b.clear()
+    read(doc, l, l_end, .Removed, mut s.a)
+    read(doc, r, r_end, .Added, mut s.b)
+    let (n, m) = (s.a.len(), s.b.len())
+    s.a_to.clear()
+    s.b_to.clear()
+    for _i in 0..n { s.a_to.push(NONE) }
+    for _i in 0..m { s.b_to.push(NONE) }
+    let head: u64 = 0
+    while head < n && head < m && same(s.a[head], s.b[head]) && faces(pairs, s.a[head], s.b[head]) { s.a_to[head] = head.to_u32(); s.b_to[head] = head.to_u32(); head += 1 }
+    let tail: u64 = 0
+    while tail < n - head && tail < m - head && same(s.a[n - 1 - tail], s.b[m - 1 - tail]) && faces(pairs, s.a[n - 1 - tail], s.b[m - 1 - tail]) {
+        tail += 1
+        s.a_to[n - tail] = (m - tail).to_u32()
+        s.b_to[m - tail] = (n - tail).to_u32()
+    }
+    let (w, h) = (n - head - tail, m - head - tail)
+    if w * h > MOST { return false }
+    // The matches worth the most altogether, filled from the end so that it reads forward.
+    let row = h + 1
+    s.table.clear()
+    for _i in 0..(w + 1) * row { s.table.push(0u32) }
+    for x in 0..w {
+        let i = w - 1 - x
+        for y in 0..h {
+            let j = h - 1 - y
+            let pass = std.num.max(s.table[(i + 1) * row + j], s.table[i * row + j + 1])
+            let worth = s.worth(pairs, head + i, head + j)
+            s.table[i * row + j] = if worth > 0 { std.num.max(pass, s.table[(i + 1) * row + j + 1] + worth) } else { pass }
+        }
+    }
+    let (i, j): (u64, u64) = (0, 0)
+    while i < w && j < h {
+        let worth = s.worth(pairs, head + i, head + j)
+        if worth > 0 && s.table[i * row + j] == s.table[(i + 1) * row + j + 1] + worth {
+            s.a_to[head + i] = (head + j).to_u32()
+            s.b_to[head + j] = (head + i).to_u32()
+            i += 1
+            j += 1
+        } else if s.table[(i + 1) * row + j] >= s.table[i * row + j + 1] { i += 1 } else { j += 1 }
+    }
+    s.answer(doc, pairs, l, l_end, r, r_end)
+    true
+}
+
+priv fn same(x: Token, y: Token) -> bool { x.hash == y.hash }
+priv fn faces(pairs: [u32], x: Token, y: Token) -> bool { pairs[x.row.to_u64()] == y.row || pairs[x.row.to_u64()] == diffglass.pair.NONE }
+
+/// What it is worth to call removed token `i` and added token `j` the same one; 0 when they are not.
+@inline
+priv fn Scratch.worth(s: Scratch, pairs: [u32], i: u64, j: u64) -> u32 {
+    let (x, y) = (s.a[i], s.b[j])
+    if x.hash != y.hash { return 0 }
+    let near: u32 = 0
+    if i > 0 && j > 0 && s.a[i - 1].hash == s.b[j - 1].hash { near += 3 }
+    if i + 1 < s.a.len() && j + 1 < s.b.len() && s.a[i + 1].hash == s.b[j + 1].hash { near += 3 }
+    let paired = faces(pairs, x, y)
+    // Commas and brackets are everywhere. One that stands alone in another line is not the same one.
+    if !x.word && !paired && near == 0 { return 0 }
+    (if x.word { 8 + 2 * std.num.min(x.end - x.start, 8u32) } else { 2u32 }) + near + (if paired { 12u32 } else { 0u32 })
+}
+
+/// Turns matches into marks and pale rows.
+priv fn Scratch.answer(mut s: Scratch, doc: diffglass.parser.DiffDoc, pairs: [u32], l: u64, l_end: u64, r: u64, r_end: u64) {
+    s.marks.clear()
+    s.from.clear()
+    s.full.clear()
+    s.pale.clear()
+    let n = l_end - l
+    let strict = indents(doc.files[doc.rows[l].file_idx.to_u64()].path)
+    for side in 0..2u64 {
+        let at: u64 = 0
+        let (first, last) = if side == 0 { (l, l_end) } else { (r, r_end) }
+        for row in first..last {
+            let from = s.marks.len()
+            s.from.push(from.to_u32())
+            let (ink, shared): (u64, u64) = (0, 0)
+            let text: [u8] = doc.row_text(row)
+            // Where indentation means something, a change of it is one.
+            let other = if pairs[row] < diffglass.pair.ALONE { pairs[row].to_u64() } else { row }
+            let moved = strict && (other == row || !as_deep(text, doc.row_text(other)))
+            if moved && other != row && indent(text) > 0 { mark(mut s.marks, from, text, 0, indent(text).to_u32()) }
+            let count = if side == 0 { s.a.len() } else { s.b.len() }
+            while at < count {
+                let t = if side == 0 { s.a[at] } else { s.b[at] }
+                if t.row.to_u64() != row { break }
+                let size = (t.end - t.start).to_u64()
+                ink += size
+                if (if side == 0 { s.a_to[at] } else { s.b_to[at] }) != NONE { shared += size } else { mark(mut s.marks, from, text, t.start, t.end) }
+                at += 1
+            }
+            s.full.push(ink == shared)
+            // Lines that share under a third of their ink are different lines, not an edit.
+            if shared * 3 < ink { s.marks.truncate(from) }
+            if moved { s.full[s.full.len() - 1] = false }
+        }
+    }
+    s.from.push(s.marks.len().to_u32())
+    // Next to a line that did change, one without marks still shows where the change is.
+    for side in 0..2u64 {
+        let (first, last) = if side == 0 { (l, l_end) } else { (r, r_end) }
+        for row in first..last {
+            let other = pairs[row].to_u64()
+            let next = if side == 0 && other >= r && other < r_end { other - r + n } else if side == 1 && other >= l && other < l_end { other - l } else { s.pale.len() }
+            s.pale.push(s.full[s.pale.len()] && s.full[next])
+        }
+    }
+}
+
+/// Adds a mark, joined to the one before it when there are only blanks between them.
+priv fn mark(mut out: Vec<diffglass.words.Mark>, from: u64, text: [u8], start: u32, end: u32) {
+    let n = out.len()
+    if n > from {
+        let gap = true
+        for k in out[n - 1].end..start { if !blank(text[k.to_u64()]) { gap = false } }
+        if gap { out[n - 1].end = end; return }
+    }
+    out.push(diffglass.words.Mark { start, end })
+}
+
+/// Text in place of code: a preview's lines are compared word by word, each with the one at its place.
+priv fn plain(mut s: Scratch, doc: diffglass.parser.DiffDoc, l: u64, l_end: u64, r: u64, r_end: u64) -> bool {
+    s.marks.clear()
+    s.from.clear()
+    s.pale.clear()
+    let words = diffglass.words.Scratch.new()
+    for side in 0..2u64 {
+        let (first, last) = if side == 0 { (l, l_end) } else { (r, r_end) }
+        for row in first..last {
+            s.from.push(s.marks.len().to_u32())
+            s.pale.push(false)
+            if diffglass.words.partner(doc, row) is .Some(at) { diffglass.words.compare(doc.row_text(row), doc.row_text(at), mut words, mut s.marks) }
+        }
+    }
+    s.from.push(s.marks.len().to_u32())
+    true
+}
+
+/// Languages in which the blanks before a line are part of the code.
+pub fn indents(path: str) -> bool {
+    let name = path[(if std.bytes.rfind_byte(path, '/') is .Some(at) { at + 1 } else { 0u64 })..path.len()]
+    let ext = match std.bytes.rfind_byte(name, '.') { .Some(dot) => name[dot + 1..name.len()], .None => name }
+    match ext {
+        "py" | "pyi" | "pyx" | "yaml" | "yml" | "mk" | "Makefile" | "makefile" | "GNUmakefile" | "hs" | "nim" | "coffee" | "pug" | "haml" | "slim" | "sass" | "styl" | "fs" | "fsx" | "elm" | "gd" | "scala" | "md" | "markdown" | "rst" | "txt" | "patch" | "diff" => true
+        _ => false
+    }
+}
+
+@inline
+priv fn blank(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' }
+
+/// Whether two lines start with the same blanks.
+priv fn as_deep(a: [u8], b: [u8]) -> bool {
+    let n = indent(a)
+    if n != indent(b) { return false }
+    for i in 0..n { if a[i] != b[i] { return false } }
+    true
+}
+
+priv fn indent(b: [u8]) -> u64 {
+    let n: u64 = 0
+    while n < b.len() && blank(b[n]) { n += 1 }
+    n
+}
+
+// ── Tokens ────────────────────────────────────────────────────────────────────────────────────
+
+/// The tokens of rows `first..last`, all of one side.
+priv fn read(doc: diffglass.parser.DiffDoc, first: u64, last: u64, side: diffglass.parser.RowKind, mut out: Vec<Token>) {
+    let lexer = diffglass.lex.start(doc.files[doc.rows[first].file_idx.to_u64()].path)
+    let warm = first
+    while warm > 0 && first - warm < WARM {
+        let kind = doc.rows[warm - 1].kind
+        if kind != .Context && kind != .Added && kind != .Removed { break }
+        warm -= 1
+    }
+    for row in warm..last {
+        let kind = doc.rows[row].kind
+        if kind != .Context && kind != side { continue }
+        let text: view str = doc.row_text(row)
+        let b: [u8] = text
+        let stop = std.num.min(b.len(), diffglass.words.MAX_BYTES)
+        if stop < b.len() { continue }
+        let at: u64 = 0
+        while at < stop {
+            let run = diffglass.lex.next(mut lexer, text, at)
+            if run.end <= at { break }
+            if row >= first && run.tone != .Space { cut(b, row, at, std.num.min(run.end, stop), run.tone, mut out) }
+            at = run.end
+        }
+    }
+}
+
+/// Splits one run of a color into tokens: numbers whole, everything else into words and signs.
+priv fn cut(b: [u8], row: u64, from: u64, to: u64, tone: syntax.Tone, mut out: Vec<Token>) {
+    // The same letters are another thing in a string, and yet another in a comment.
+    let seed: u64 = if tone == .StringLit { 0x9E3779B97F4A7C15 } else if tone == .Comment { 0xC2B2AE3D27D4EB4F } else { 0xCBF29CE484222325 }
+    let at = from
+    while at < to {
+        let start = at
+        let word = false
+        if blank(b[at]) {
+            while at < to && blank(b[at]) { at += 1 }
+            // Blanks in a string are part of it.
+            if tone != .StringLit { continue }
+        } else if diffglass.cells.is_word(b[at]) || (tone == .Number && from == at) {
+            word = true
+            while at < to && (diffglass.cells.is_word(b[at]) || (tone == .Number && !blank(b[at]))) { at += 1 }
+        } else {
+            at += 1
+            if at < to && sign(b[start], b[at]) { at += 1 }
+        }
+        let hash = seed
+        for k in start..at { hash = (hash ^ b[k].to_u64()).wrapping_mul(0x100000001B3) }
+        out.push(Token { row: row.to_u32(), start: start.to_u32(), end: at.to_u32(), hash, word })
+    }
+}
+
+/// Whether two signs make one operator.
+priv fn sign(a: u8, b: u8) -> bool {
+    if b == '=' { return a == '=' || a == '!' || a == '<' || a == '>' || a == '+' || a == '-' || a == '*' || a == '/' || a == '%' || a == '&' || a == '|' || a == '^' || a == ':' }
+    if b == '>' { return a == '-' || a == '=' }
+    a == b && (a == '&' || a == '|' || a == ':' || a == '+' || a == '-' || a == '/' || a == '*' || a == '?' || a == '.')
+}

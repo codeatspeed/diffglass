@@ -21,12 +21,15 @@ priv struct Block {
     /// Changed words, laid out like `spans`.
     marks: Vec<diffglass.words.Mark> = []
     marks_from: [u32; 33] = [0u32; 33]
+    /// Bit `i` is set when row `i` was only laid out anew.
+    pale: u32 = 0
 }
 
 pub struct Cache {
     priv slots: Vec<Block> = []
     priv clock: u64 = 0
     priv scratch: diffglass.words.Scratch = diffglass.words.Scratch.new()
+    priv edits: diffglass.tokens.Scratch = diffglass.tokens.Scratch.new()
     /// Rows tokenized since `new`, for tests and the "never the whole diff" promise.
     pub lexed_rows: u64 = 0
 }
@@ -41,15 +44,18 @@ pub fn Cache.new() -> Cache {
 pub fn Cache.reset(mut c: Cache) {
     for slot in mut c.slots { slot.id = EMPTY; slot.used = 0 }
     c.lexed_rows = 0
+    c.edits.reset()
 }
 
 /// Forgets the rows from `row` on, which may read differently now.
 pub fn Cache.forget(mut c: Cache, row: u64) {
+    c.edits.reset()
     for slot in mut c.slots { if slot.id != EMPTY && slot.id >= row / BLOCK { slot.id = EMPTY; slot.used = 0 } }
 }
 
-/// Makes rows `first..last` available to `spans`. At most `SLOTS` blocks are kept.
-pub fn Cache.ensure(mut c: Cache, doc: diffglass.parser.DiffDoc, first: u64, last: u64) {
+/// Makes rows `first..last` available to `spans`. At most `SLOTS` blocks are kept. `pairs` comes from
+/// `pair.pairs`; without them the k-th removed line is compared with the k-th added one.
+pub fn Cache.ensure(mut c: Cache, doc: diffglass.parser.DiffDoc, pairs: [u32], first: u64, last: u64) {
     let end = std.num.min(last, doc.rows.len())
     if first >= end { return }
     for id in first / BLOCK..=(end - 1) / BLOCK {
@@ -57,7 +63,7 @@ pub fn Cache.ensure(mut c: Cache, doc: diffglass.parser.DiffDoc, first: u64, las
         let slot = find(c, id) ?? oldest(c)
         if c.slots[slot].id != id {
             c.lexed_rows += fill(mut c.slots[slot], doc, id)
-            compare(mut c.slots[slot], mut c.scratch, doc, id)
+            compare(mut c.slots[slot], mut c.scratch, mut c.edits, doc, pairs, id)
         }
         c.slots[slot].used = c.clock
     }
@@ -93,13 +99,21 @@ pub fn Cache.marks(c: Cache, row: u64) -> [diffglass.words.Mark] {
     }
 }
 
-priv fn compare(mut b: Block, mut scratch: diffglass.words.Scratch, doc: diffglass.parser.DiffDoc, id: u64) {
+/// Whether nothing but the layout of `row` changed: its line breaks and its blanks.
+pub fn Cache.pale(c: Cache, row: u64) -> bool {
+    match find(c, row / BLOCK) { .Some(slot) => (c.slots[slot].pale >> (row % BLOCK).to_u32()) & 1 == 1, .None => false }
+}
+
+priv fn compare(mut b: Block, mut scratch: diffglass.words.Scratch, mut edits: diffglass.tokens.Scratch, doc: diffglass.parser.DiffDoc, pairs: [u32], id: u64) {
     b.marks.clear()
+    b.pale = 0
     for i in 0..BLOCK {
         b.marks_from[i] = b.marks.len().to_u32()
         let row = id * BLOCK + i
         if row >= doc.rows.len() { continue }
-        if diffglass.words.partner(doc, row) is .Some(at) {
+        if pairs.len() > 0 {
+            if diffglass.tokens.compare(doc, pairs, row, mut edits, mut b.marks) { b.pale = b.pale | (1u32 << i.to_u32()) }
+        } else if diffglass.words.partner(doc, row) is .Some(at) {
             diffglass.words.compare(doc.row_text(row), doc.row_text(at), mut scratch, mut b.marks)
         }
     }

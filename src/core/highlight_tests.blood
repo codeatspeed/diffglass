@@ -4,7 +4,7 @@ test "changed words come with the visible rows" {
     let doc = diffglass.parser.parse_diff("--- a/x.rs\n+++ b/x.rs\n@@ -1,2 +1,2 @@\n-let alpha = 1;\n+let beta = 1;\n same\n")
     let c = Cache.new()
     assert c.marks(2).len() == 0
-    c.ensure(doc, 0, 5)
+    c.ensure(doc, [], 0, 5)
     assert c.marks(2).len() == 1 && c.marks(2)[0].start == 4 && c.marks(2)[0].end == 9
     assert c.marks(3).len() == 1 && c.marks(3)[0].end == 8
     assert c.marks(4).len() == 0
@@ -18,12 +18,12 @@ priv fn tone_at(c: Cache, row: u64, at: u64) -> syntax.Tone {
 test "only the viewport is tokenized, and only once" {
     let doc = diffglass.parser.parse_diff(diffglass.stress.synth_diff(50_000, 200))
     let c = Cache.new()
-    c.ensure(doc, 25_000, 25_070)
+    c.ensure(doc, [], 25_000, 25_070)
     assert c.lexed_rows > 0 && c.lexed_rows <= 70 + 3 * BLOCK
     let once = c.lexed_rows
-    c.ensure(doc, 25_000, 25_070)
+    c.ensure(doc, [], 25_000, 25_070)
     assert c.lexed_rows == once
-    c.ensure(doc, 25_004, 25_074)
+    c.ensure(doc, [], 25_004, 25_074)
     assert c.lexed_rows <= once + 2 * BLOCK
     assert c.spans(0).len() == 0
 }
@@ -31,7 +31,7 @@ test "only the viewport is tokenized, and only once" {
 test "tokens are colored per language and spans cover the line" {
     let doc = diffglass.parser.parse_diff("--- a/m.rs\n+++ b/m.rs\n@@ -1,2 +1,2 @@\n fn main() { let x = 42; } // hi\n-old\n+\"s\"\n--- a/x.unknown\n+++ b/x.unknown\n@@ -1 +1 @@\n-fn\n+fn\n")
     let c = Cache.new()
-    c.ensure(doc, 0, doc.rows.len())
+    c.ensure(doc, [], 0, doc.rows.len())
     assert tone_at(c, 2, 0) == .Keyword
     assert tone_at(c, 2, 3) == .Function
     assert tone_at(c, 2, 20) == .Number
@@ -47,7 +47,7 @@ test "tokens are colored per language and spans cover the line" {
 test "a comment opened on the removed side does not leak into added lines" {
     let doc = diffglass.parser.parse_diff("--- a/m.c\n+++ b/m.c\n@@ -1,3 +1,2 @@\n-/* old\n-still old */\n+int x;\n int y;\n")
     let c = Cache.new()
-    c.ensure(doc, 0, 6)
+    c.ensure(doc, [], 0, 6)
     assert tone_at(c, 2, 0) == .Comment && tone_at(c, 3, 0) == .Comment
     assert tone_at(c, 4, 0) != .Comment && tone_at(c, 5, 0) != .Comment
 }
@@ -58,7 +58,7 @@ test "the lexer warms up across a block edge" {
     for i in 0..60u64 { out.push_str(if i == 20 { "+/* open\n" } else { "+word\n" }) }
     let doc = diffglass.parser.parse_diff(out.to_str()?)
     let c = Cache.new()
-    c.ensure(doc, 32, 40)
+    c.ensure(doc, [], 32, 40)
     assert tone_at(c, 33, 0) == .Comment
     assert tone_at(c, 5, 0) == .Plain
 }
@@ -69,7 +69,7 @@ test "very long and non-ASCII lines stay on character boundaries" {
     for _i in 0..3000u64 { out.push_str("é") }
     let doc = diffglass.parser.parse_diff(out.to_str()?)
     let c = Cache.new()
-    c.ensure(doc, 0, 3)
+    c.ensure(doc, [], 0, 3)
     let s = c.spans(2)
     assert s.len() > 0
     assert s[s.len() - 1].end <= MAX_LEX_BYTES
@@ -79,9 +79,9 @@ test "very long and non-ASCII lines stay on character boundaries" {
 test "warm scrolling allocates nothing" {
     let doc = diffglass.parser.parse_diff(diffglass.stress.synth_diff(20_000, 80))
     let c = Cache.new()
-    for i in 0..400u64 { c.ensure(doc, i * 40, i * 40 + 70) }
+    for i in 0..400u64 { c.ensure(doc, [], i * 40, i * 40 + 70) }
     let before = std.perf.heap_allocs()
-    for i in 0..100u64 { c.ensure(doc, i * 40, i * 40 + 70) }
+    for i in 0..100u64 { c.ensure(doc, [], i * 40, i * 40 + 70) }
     assert std.perf.heap_allocs() == before
 }
 
@@ -92,8 +92,8 @@ test "two far-apart ranges stay cached together" {
     for gap in 1..80u64 {
         let far = 4000 + gap * BLOCK
         for i in 0..60u64 {
-            c.ensure(doc, 4000 + i, 4001 + i)
-            c.ensure(doc, far + i, far + 1 + i)
+            c.ensure(doc, [], 4000 + i, 4001 + i)
+            c.ensure(doc, [], far + i, far + 1 + i)
         }
         for i in 0..60u64 {
             for row in [4000 + i, far + i] {
