@@ -32,7 +32,7 @@ pub const NAME_X: f32 = 58.0
 pub const MENU_W: f32 = 264.0
 pub const MENU_ROW_H: f32 = 34.0
 pub const HELP_W: f32 = 640.0
-pub const HELP_H: f32 = 418.0
+pub const HELP_H: f32 = 444.0
 pub const REVIEW_W: f32 = 520.0
 pub const REVIEW_H: f32 = 214.0
 pub const PALETTE_LIMIT: u64 = 10
@@ -93,6 +93,10 @@ pub enum Msg {
     ToggleMenu
     /// The comments of the pull request show, or not.
     ToggleRemarks
+    /// Moved code is marked, or reads as removed and added.
+    ToggleMoved
+    /// Goes to the other end of the moved code stepped to, or else to the next that moved.
+    OtherEnd
     /// The next comment, or the previous one.
     NextRemark
     PrevRemark
@@ -299,6 +303,9 @@ pub struct State {
     /// The search bar is open.
     pub finding: bool = false
     pub find: diffglass.find.Find = diffglass.find.Find.new()
+    /// Code that moved. In a large diff it is known some frames after the diff is there.
+    pub moves: diffglass.moved.Moves = diffglass.moved.Moves.new()
+    pub show_moved: bool = true
     /// The current match, an index into `find.matches`.
     pub find_at: Option<u64> = .None
     /// The row a new query looks for its first match from.
@@ -403,7 +410,7 @@ pub fn State.window(s: State) -> (u64, u64) {
 
 /// Whether a spring, a search or an edge drag is running, so the host must keep sending `Frame`.
 pub fn State.moving(s: State) -> bool {
-    motion.moving(s.glide) || motion.moving(s.marker) || s.find.running() || s.pull != 0.0
+    motion.moving(s.glide) || motion.moving(s.marker) || s.find.running() || s.moves.running() || s.pull != 0.0
 }
 
 /// The row a pane shows on a line, or `split.NONE`.
@@ -448,7 +455,7 @@ pub fn State.thumb(s: State) -> (f32, f32) {
 }
 
 /// The height of the totals. A low window keeps the room for files.
-pub fn State.stats_h(s: State) -> f32 { if s.stats_open && s.view_h() >= 2.5 * STATS_H { STATS_H + (if s.on_github { STAT_H } else { 0.0 }) } else { STATS_TITLE_H } }
+pub fn State.stats_h(s: State) -> f32 { if s.stats_open && s.view_h() >= 2.5 * STATS_H { STATS_H + (if s.on_github { STAT_H } else { 0.0 }) + (if s.moves.lines > 0 { STAT_H } else { 0.0 }) } else { STATS_TITLE_H } }
 pub fn State.filter_h(s: State) -> f32 { if s.filter.open { FILTER_H } else { 0.0 } }
 /// The height of the file tree.
 pub fn State.side_h(s: State) -> f32 { std.num.max(s.view_h() - SIDE_HEAD_H - s.stats_h() - s.filter_h(), 0.0) }
@@ -511,6 +518,9 @@ pub fn State.load(mut s: State, move text: str) {
     }
     s.max_line = max_line.to_u64()
     fit_number(mut s, max_no)
+    s.moves.start(s.doc, s.closed)
+    // One of ordinary size takes no time worth a second frame.
+    if s.doc.base <= diffglass.moved.STEP { while s.moves.running() { s.moves.step(s.doc) } }
     s.mates = if s.no_space { diffglass.space.mates(s.doc) } else { [] }
     s.lines = diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.mates)
     s.cols = s.layout().cols
@@ -737,6 +747,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ToggleMenu => { s.menu = !s.menu; cmds.focus(ui.Id.none()) }
         .ToggleRemarks => { s.show_remarks = !s.show_remarks; stand_notes(mut s); cmds.focus(ui.Id.none()) }
+        .ToggleMoved => { s.show_moved = !s.show_moved; save_settings(mut s); cmds.focus(ui.Id.none()) }
+        .OtherEnd => other_end(mut s)
         .NextRemark => step_remark(mut s, true)
         .PrevRemark => step_remark(mut s, false)
         .ReviewOpen => {
@@ -894,7 +906,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FindPrev => find_step(mut s, false)
         .NextChange => step_change(mut s, true)
         .PrevChange => step_change(mut s, false)
-        .SelectDown { side, col, y, end, clicks, extend } => { if y < s.stuck_h() { press_header(mut s, side, y, end) } else if thread_at(s, side, y) is .Some(at) { open_answer(mut s, at, mut cmds) } else if note_at(s, side, y) is .Some(at) { open_note(mut s, at, mut cmds) } else if press_gap(mut s, side, y, extend) { () } else if extend || !press_header(mut s, side, y, end) { select_down(mut s, side, col, y, clicks, extend) } }
+        .SelectDown { side, col, y, end, clicks, extend } => { if y < s.stuck_h() { press_header(mut s, side, y, end) } else if thread_at(s, side, y) is .Some(at) { open_answer(mut s, at, mut cmds) } else if on_label(s, side, y, end) is .Some(row) { cross(mut s, row) } else if note_at(s, side, y) is .Some(at) { open_note(mut s, at, mut cmds) } else if press_gap(mut s, side, y, extend) { () } else if extend || !press_header(mut s, side, y, end) { select_down(mut s, side, col, y, clicks, extend) } }
         .SelectMove { col, y } => { if s.selecting { select_to(mut s, col, y) } }
         .SelectUp => { s.selecting = false; s.pull = 0.0 }
         .SelectNone => s.clear_selection()
@@ -1145,7 +1157,7 @@ pub const TOOL_W: f32 = 32.0
 pub fn title_x(os: Os) -> f32 { match os { .Mac => 84.0, .Web => 16.0 } }
 
 /// Choices the menu offers, and what else it holds.
-pub fn State.menu_h(s: State) -> f32 { (6.0 + (if s.reloadable { 1.0f32 } else { 0.0f32 }) + (if s.on_github { 2.0f32 } else { 0.0f32 })) * MENU_ROW_H + 21.0 }
+pub fn State.menu_h(s: State) -> f32 { (7.0 + (if s.reloadable { 1.0f32 } else { 0.0f32 }) + (if s.on_github { 2.0f32 } else { 0.0f32 })) * MENU_ROW_H + 21.0 }
 
 /// The box of a panel that lies over the diff, for a host that draws icons on top of everything.
 pub fn State.covered(s: State) -> (f32, f32, f32, f32) {
@@ -1342,6 +1354,77 @@ priv fn step_change(mut s: State, forward: bool) {
     while end < n && is_change(s, end) { end += 1 }
     reveal(mut s, at, 0)
     s.change = Rows { from: at, to: end }
+}
+
+// ── Moved code ────────────────────────────────────────────────────────────────────────────────
+
+/// Rows of a block that are looked through for one with room for the label.
+priv const LABEL_ROWS: u64 = 8
+
+/// The move `row` is part of, when moves are to show.
+pub fn State.move_of(s: State, row: u64) -> Option<diffglass.moved.Move> {
+    if !s.show_moved || row >= s.doc.base { return .None }
+    s.moves.of(row)
+}
+
+/// Where the code on this line came from or went to, and the width that takes. Only one of the first
+/// lines of a block says it, the first with room beside its code.
+pub fn State.move_label(s: State, side: Side, line: u64) -> Option<(str, f32)> {
+    let row = s.pane_row(side, line)
+    if row == diffglass.split.NONE { return .None }
+    let .Some(m) = s.move_of(row.to_u64()) else { return .None }
+    let came = s.doc.rows[row.to_u64()].kind == .Added
+    let first = if came { m.to } else { m.from }
+    if (row - first).to_u64() >= LABEL_ROWS { return .None }
+    let there = s.doc.rows[(if came { m.from } else { m.to }).to_u64()]
+    let no = if came { there.old_no } else { there.new_no }
+    let path: view str = s.doc.files[there.file_idx.to_u64()].path
+    let name = match std.bytes.rfind_byte(path, '/') { .Some(at) => path[at + 1..path.len()], .None => path[0..path.len()] }
+    let place = if there.file_idx == s.doc.rows[row.to_u64()].file_idx { "line $no" } else { "$name:$no" }
+    let label = "${if came { "from" } else { "to" }} $place"
+    let cell = cell_or_guess(s)
+    let wide = std.text.str_width(label).to_f32() * cell * 11.0 / 13.0 + 16.0
+    let room = s.picture_w() / (if s.split { 2.0 } else { 1.0 }) - s.gutter_w() - wide - 30.0
+    let c = diffglass.cells.Cells {}
+    for at in first..=row {
+        let text: view str = s.doc.row_text(at.to_u64())
+        c = diffglass.cells.Cells {}
+        if c.seek(text, text.len()).to_f32() * cell <= room { return if at == row { .Some((label, wide)) } else { .None } }
+    }
+    .None
+}
+
+/// The row whose label is under a press, `end` points from the right edge.
+priv fn on_label(s: State, side: Side, y: f32, end: f32) -> Option<u64> {
+    let line = (std.num.max(y.to_f64() + s.scroll_y(), 0.0) / ROW_H).to_u64()
+    if line >= s.line_count() { return .None }
+    let .Some((_, wide)) = s.move_label(side, line) else { return .None }
+    if end > wide + 12.0 { return .None }
+    .Some(s.pane_row(side, line).to_u64())
+}
+
+/// Shows the row that `row` moved to or came from, and marks its block as the change stepped to.
+priv fn cross(mut s: State, row: u64) {
+    let .Some(m) = s.move_of(row) else { return }
+    let came = s.doc.rows[row].kind == .Added
+    let (here, there) = if came { (m.to.to_u64(), m.from.to_u64()) } else { (m.from.to_u64(), m.to.to_u64()) }
+    let f = s.doc.rows[there].file_idx.to_u64()
+    if s.closed[f] { set_closed(mut s, f, false) }
+    reveal(mut s, there + (row - here), 0)
+    s.change = Rows { from: there, to: there + m.n.to_u64() }
+}
+
+priv fn other_end(mut s: State) {
+    if s.change.to > s.change.from && !(s.move_of(s.change.from) is .None) { cross(mut s, s.change.from); return }
+    if !s.show_moved { return }
+    // From the top of the page on, then around.
+    let from = if s.change.to > s.change.from { s.change.to } else { top_row(s) }
+    let at = s.moves.at_or_after(from) ?? s.moves.at_or_after(0) ?? return
+    let .Some(m) = s.move_of(at) else { return }
+    let f = s.doc.rows[at].file_idx.to_u64()
+    if s.closed[f] { set_closed(mut s, f, false) }
+    reveal(mut s, at, 0)
+    s.change = Rows { from: at, to: at + m.n.to_u64() }
 }
 
 // ── Selection ─────────────────────────────────────────────────────────────────────────────────
@@ -1875,7 +1958,7 @@ priv fn save_settings(mut s: State) {
     let theme = match s.theme { .None => "system", .Some(light) => if light { "light" } else { "dark" } }
     s.outbox.push(diffglass.saved.Entry {
         name: diffglass.saved.SETTINGS.clone()
-        text: "split=${s.split}\nwrap=${s.wrap}\nno_space=${s.no_space}\ntheme=$theme\n"
+        text: "split=${s.split}\nwrap=${s.wrap}\nno_space=${s.no_space}\nmoved=${s.show_moved}\ntheme=$theme\n"
     })
 }
 
@@ -1909,6 +1992,7 @@ pub fn State.recall(mut s: State, entries: [diffglass.saved.Entry]) {
             if e.text.contains("split=false") { s.split = false }
             if e.text.contains("wrap=false") { s.wrap = false }
             if e.text.contains("no_space=true") { s.no_space = true }
+            if e.text.contains("moved=false") { s.show_moved = false }
             s.theme = if e.text.contains("theme=light") { .Some(true) } else if e.text.contains("theme=dark") { .Some(false) } else { .None }
             continue
         }
@@ -2038,6 +2122,7 @@ priv fn frame(mut s: State, now_ns: u64) {
     let a = motion.advance(mut s.glide, if s.notched { NOTCH } else { SPRING }, secs, 0.25)
     let b = motion.advance(mut s.marker, SPRING, secs, 0.25)
     search_on(mut s)
+    s.moves.step(s.doc)
     if s.pull != 0.0 {
         // Further out scrolls faster: ten times the distance per second, up to 6,000 points.
         let y = if s.pull < 0.0 { 0.0 } else { s.view_h() }

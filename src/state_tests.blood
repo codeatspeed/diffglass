@@ -1157,3 +1157,61 @@ test "a review takes the notes along and clears them once it arrived" {
     send(mut t, .ReviewOpen)
     assert !t.review.open && !t.remarks_wanted
 }
+
+priv fn shuffled() -> State {
+    let s = plain(.Web)
+    s.wrap = false
+    s.load("--- a/src/x.rs\n+++ b/src/x.rs\n@@ -1,5 +1,2 @@\n top\n-fn moved_one() {\n-    let total = compute()\n-}\n bottom\n--- a/src/y.rs\n+++ b/src/y.rs\n@@ -40 +40,4 @@\n start\n+  fn moved_one() {\n+      let total = compute()\n+  }\n")
+    s
+}
+
+test "moved code says where it went, and a press on that goes there" {
+    let s = shuffled()
+    assert s.moves.lines == 3 && !s.moving()
+    let gone = line_of(s, .Old, "fn moved_one() {") ?? 0
+    let came = line_of(s, .New, "  fn moved_one() {") ?? 0
+    let .Some((to, wide)) = s.move_label(.Old, gone) else { assert false; return }
+    let .Some((from, _)) = s.move_label(.New, came) else { assert false; return }
+    assert to == "to y.rs:41" && from == "from x.rs:2"
+    // Only its first line says it, and only on its own side.
+    assert s.move_label(.Old, gone + 1) is .None && s.move_label(.New, gone) is .None
+    let y = (gone.to_f64() * ROW_H).to_f32() + 5.0
+    send(mut s, .SelectDown { side: .Old, col: 3.0, y, end: wide + 40.0, clicks: 1, extend: false })
+    send(mut s, .SelectUp)
+    assert s.change.to == 0
+    send(mut s, .ToggleFile)
+    send(mut s, .ToggleFile)
+    s.closed[1] = true
+    lay_out(mut s)
+    send(mut s, .SelectDown { side: .Old, col: 60.0, y, end: 20.0, clicks: 1, extend: false })
+    assert !s.closed[1] && s.doc.row_text(s.change.from) == "  fn moved_one() {" && s.change.to == s.change.from + 3
+}
+
+test "the label takes the first line that leaves it room" {
+    let s = shuffled()
+    let gone = line_of(s, .Old, "fn moved_one() {") ?? 0
+    send(mut s, .Resize { w: SIDE_W + 560.0, h: s.vh })
+    assert s.move_label(.Old, gone) is .None && s.move_label(.Old, gone + 1) is .None && s.move_label(.Old, gone + 2) is .Some(_)
+}
+
+test "o steps to moved code and across, and the mark can be put away" {
+    let s = shuffled()
+    send(mut s, .OtherEnd)
+    let first = s.change.from
+    assert s.doc.rows[first].kind == .Removed && s.doc.row_text(first) == "fn moved_one() {"
+    send(mut s, .OtherEnd)
+    assert s.doc.rows[s.change.from].kind == .Added
+    send(mut s, .OtherEnd)
+    assert s.change.from == first
+    send(mut s, .ToggleMoved)
+    assert s.move_of(first) is .None && s.outbox[s.outbox.len() - 1].text.contains("moved=false")
+    let t = plain(.Web)
+    t.recall(s.outbox)
+    assert !t.show_moved
+}
+
+test "a large diff finds its moves over some frames, and then rests" {
+    let s = loaded(80000, 40)
+    assert s.moving() && s.moves.lines == 0
+    assert settle(mut s) > 2 && s.moves.lines > 0 && !s.moving()
+}

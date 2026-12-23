@@ -1,0 +1,232 @@
+/// Code that moved: blocks of removed rows that were added again somewhere else, in the same file or
+/// another one. Blanks do not count, so a block that was indented on the way is found too. `step`
+/// looks at a bounded number of rows, so a large diff is on screen before its moves are known.
+namespace diffglass.moved
+
+/// Rows `from..from + n` were removed and came back as `to..to + n`.
+@derive(Copy, Eq, Show)
+pub struct Move { pub from: u32, pub to: u32, pub n: u32 }
+
+/// Rows one `step` looks at.
+pub const STEP: u64 = 32768
+/// Fewer lines with something on them, or fewer letters and digits, are too common to mean a move.
+pub const LINES: u64 = 3
+pub const LETTERS: u64 = 20
+
+/// A line with fewer letters does not start a block; it can only be part of one.
+priv const SEED: u64 = 4
+/// Equal removed lines that are tried for an added one, and entries passed on the way to them.
+priv const TRIES: u64 = 8
+priv const REACH: u64 = 32
+priv const NONE: u32 = 4294967295u32
+priv const EMPTY: u64 = 0xCBF29CE484222325
+
+pub struct Moves {
+    /// In the order of `to`.
+    pub all: Vec<Move> = []
+    /// Lines that moved.
+    pub lines: u64 = 0
+    /// `from` and the place in `all`, in one number each, in the order of `from`.
+    priv back: Vec<u64> = []
+    priv rows: u64 = 0
+    priv next: u64 = 0
+    priv matching: bool = false
+    /// Files that are not looked at.
+    priv skip: Vec<bool> = []
+    /// For every row the sum of its text; 0 when it did not change or is part of a move already.
+    priv sums: Vec<u64> = []
+    /// Removed rows by their sums: the last one of every slot, and for a row the one before it.
+    priv slots: Vec<u32> = []
+    priv before: Vec<u32> = []
+    /// The run of changes the last added row was in.
+    priv run_from: u64 = 0
+    priv run_to: u64 = 0
+}
+
+pub fn Moves.new() -> Moves { Moves {} }
+
+/// Starts over with the rows of `doc`, without the files marked in `skip`.
+pub fn Moves.start(mut m: Moves, doc: diffglass.parser.DiffDoc, skip: [bool]) {
+    m = Moves {}
+    // A move takes something from both sides.
+    if doc.added < LINES || doc.removed < LINES { return }
+    m.rows = doc.base
+    m.skip.reserve(skip.len())
+    for x in skip { m.skip.push(x) }
+    let size: u64 = 64
+    while size < doc.removed * 2 { size *= 2 }
+    m.slots.reserve(size)
+    for _i in 0..size { m.slots.push(NONE) }
+    m.sums.reserve(doc.base)
+    m.before.reserve(doc.base)
+}
+
+pub fn Moves.running(m: Moves) -> bool { m.next < m.rows }
+
+pub fn Moves.step(mut m: Moves, doc: diffglass.parser.DiffDoc) {
+    if !m.running() { return }
+    let budget = STEP
+    if !m.matching {
+        let end = std.num.min(m.next + budget, m.rows)
+        while m.next < end { m.take(doc, m.next); m.next += 1 }
+        if m.next < m.rows { return }
+        m.matching = true
+        m.next = 0
+        return
+    }
+    while m.next < m.rows && budget > 0 {
+        budget -= 1
+        let i = m.next
+        m.next += 1
+        if m.sums[i] == 0 || doc.rows[i].kind != .Added { continue }
+        let tried = m.find(doc, i)
+        budget = if tried > budget { 0 } else { budget - tried }
+    }
+    if m.next < m.rows { return }
+    for k in 0..m.all.len() { m.back.push(m.all[k].from.to_u64() << 32 | k) }
+    m.back.sort()
+    m.sums = []
+    m.slots = []
+    m.before = []
+}
+
+priv fn slot(sum: u64, size: u64) -> u64 { (sum ^ (sum >> 32)) & (size - 1) }
+
+/// Sums up a row, and keeps a removed one where an added one will look for it.
+priv fn Moves.take(mut m: Moves, doc: diffglass.parser.DiffDoc, i: u64) {
+    let r = doc.rows[i]
+    if (r.kind != .Added && r.kind != .Removed) || (r.file_idx.to_u64() < m.skip.len() && m.skip[r.file_idx.to_u64()]) {
+        m.sums.push(0)
+        m.before.push(NONE)
+        return
+    }
+    let line: view str = doc.source_text(i)
+    let b: [u8] = line
+    let h = EMPTY
+    let letters: u64 = 0
+    for c in b {
+        if c == ' ' || c == '\t' || c == '\r' { continue }
+        h = (h ^ c.to_u64()).wrapping_mul(0x100000001B3)
+        if diffglass.cells.is_word(c) { letters += 1 }
+    }
+    m.sums.push(if h == 0 { 1 } else { h })
+    if r.kind == .Removed && letters >= SEED {
+        let at = slot(h, m.slots.len())
+        m.before.push(m.slots[at])
+        m.slots[at] = i.to_u32()
+    } else { m.before.push(NONE) }
+}
+
+/// Looks for the longest removed block that added row `i` is part of. Returns how many rows it compared.
+priv fn Moves.find(mut m: Moves, doc: diffglass.parser.DiffDoc, i: u64) -> u64 {
+    let sum = m.sums[i]
+    let at = m.slots[slot(sum, m.slots.len())]
+    if at == NONE { return 0 }
+    if i >= m.run_to {
+        let (a, b) = (i, i + 1)
+        while a > 0 && changed(doc, a - 1) { a -= 1 }
+        while b < m.rows && changed(doc, b) { b += 1 }
+        m.run_from = a
+        m.run_to = b
+    }
+    let best = Move { from: 0, to: 0, n: 0 }
+    let (tries, compared): (u64, u64) = (0, 0)
+    for _k in 0..REACH {
+        if at == NONE || tries == TRIES { break }
+        let j = at.to_u64()
+        at = m.before[j]
+        // What only changed in place, as when it was indented, did not move.
+        if m.sums[j] != sum || (j >= m.run_from && j < m.run_to) { continue }
+        tries += 1
+        let (up, down): (u64, u64) = (0, 1)
+        while up < i && up < j && m.pair(doc, i - up - 1, j - up - 1) { up += 1 }
+        while i + down < m.rows && j + down < m.rows && m.pair(doc, i + down, j + down) { down += 1 }
+        compared += up + down
+        if up + down > best.n.to_u64() { best = Move { from: (j - up).to_u32(), to: (i - up).to_u32(), n: (up + down).to_u32() } }
+    }
+    // Blank lines at the ends say nothing, and what the first lines close did not come along.
+    while best.n > 0 && closes(doc.source_text(best.to.to_u64())) { best.to += 1; best.from += 1; best.n -= 1 }
+    while best.n > 0 && m.sums[(best.to + best.n - 1).to_u64()] == EMPTY { best.n -= 1 }
+    if !m.counts(doc, best) { return compared }
+    for k in 0..best.n.to_u64() {
+        m.sums[best.from.to_u64() + k] = 0
+        m.sums[best.to.to_u64() + k] = 0
+    }
+    m.lines += best.n.to_u64()
+    m.all.push(best)
+    compared
+}
+
+priv fn changed(doc: diffglass.parser.DiffDoc, i: u64) -> bool { doc.rows[i].kind == .Added || doc.rows[i].kind == .Removed }
+
+priv fn Moves.pair(m: Moves, doc: diffglass.parser.DiffDoc, i: u64, j: u64) -> bool {
+    m.sums[i] != 0 && m.sums[i] == m.sums[j] && doc.rows[i].kind == .Added && doc.rows[j].kind == .Removed
+}
+
+/// Whether a line is blank, or starts with a bracket that closes something above it.
+priv fn closes(line: view str) -> bool {
+    let b: [u8] = line
+    for c in b { if c != ' ' && c != '\t' && c != '\r' { return c == '}' || c == ')' || c == ']' } }
+    true
+}
+
+/// Whether a block is long enough to be more than a coincidence.
+priv fn Moves.counts(m: Moves, doc: diffglass.parser.DiffDoc, x: Move) -> bool {
+    let (lines, letters): (u64, u64) = (0, 0)
+    for k in 0..x.n.to_u64() {
+        let i = x.to.to_u64() + k
+        if m.sums[i] == EMPTY { continue }
+        lines += 1
+        if letters < LETTERS {
+            let line: view str = doc.source_text(i)
+            let b: [u8] = line
+            for c in b { if diffglass.cells.is_word(c) { letters += 1 } }
+        }
+        if lines >= LINES && letters >= LETTERS { return true }
+    }
+    false
+}
+
+/// The move that `row` is part of, once all are known.
+pub fn Moves.of(m: Moves, row: u64) -> Option<Move> {
+    if m.back.len() == 0 { return .None }
+    let (low, high) = (0u64, m.all.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if m.all[mid].to.to_u64() <= row { low = mid + 1 } else { high = mid }
+    }
+    if low > 0 && row < (m.all[low - 1].to + m.all[low - 1].n).to_u64() { return .Some(m.all[low - 1]) }
+    low = 0
+    high = m.back.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if m.back[mid] >> 32 <= row { low = mid + 1 } else { high = mid }
+    }
+    if low == 0 { return .None }
+    let x = m.all[m.back[low - 1] & 4294967295]
+    if row < (x.from + x.n).to_u64() { .Some(x) } else { .None }
+}
+
+/// The first row of the first block, removed or added, that starts at `row` or later.
+pub fn Moves.at_or_after(m: Moves, row: u64) -> Option<u64> {
+    if m.back.len() == 0 { return .None }
+    let best: Option<u64> = .None
+    let (low, high) = (0u64, m.all.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if m.all[mid].to.to_u64() < row { low = mid + 1 } else { high = mid }
+    }
+    if low < m.all.len() { best = .Some(m.all[low].to.to_u64()) }
+    low = 0
+    high = m.back.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if m.back[mid] >> 32 < row { low = mid + 1 } else { high = mid }
+    }
+    if low < m.back.len() {
+        let from = m.back[low] >> 32
+        if best is .Some(to) && to < from { return best }
+        return .Some(from)
+    }
+    best
+}

@@ -43,6 +43,7 @@ Links open whatever your [`gh`](https://cli.github.com) can read, or anything pu
 | `M` | write a note on the selected lines, or on the change `N` went to |
 | `Y` | copy all notes as one prompt for a coding agent |
 | `.` `,` | next and previous comment of a pull request |
+| `O` | go to the next code that moved, then to where it came from or went to |
 | `R` | read the diff again; your place, viewed files and notes stay |
 | `Cmd+C` | copy the selection, without the diff markers |
 | `?` | list the keys |
@@ -57,6 +58,9 @@ moves the diff directly.
 
 The heading of the file you are in stays at the top. Click a file's heading to close or open it, or its "Viewed" box when you are done with it. Lock files,
 minified code and other generated files start closed; a search opens them when it finds something inside.
+
+Code that moved, within a file or to another one, has a color of its own and says where it came from or went to; click that to go
+there. It has to be three lines or more, and may be indented differently. The settings turn this off.
 
 Click "84 unmodified lines" between two changes to open some of them, or `Shift`-click to open them all. They come from
 the same places as images do (below), and only when they fit the diff. Search looks through the diff itself, not through opened lines.

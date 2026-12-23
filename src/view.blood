@@ -24,6 +24,8 @@ struct Skin {
     word: f32
     /// The big button: under the pointer, and its text.
     blue_up: u32, on_blue: u32
+    /// Code that moved.
+    shift: u32
     keyword: u32, string: u32, comment: u32, number: u32, ty: u32, function: u32, property: u32, punctuation: u32
 }
 
@@ -31,7 +33,7 @@ priv const DARK: Skin = Skin {
     bg: 0x161616, panel: 0x111111, raised: 0x242424, line: 0x292929, bar: 0x262626, edge: 0x3A3A3A, thumb: 0x484848
     text: 0xE6E6E6, muted: 0x9A9A9A, faint: 0x7A7A7A, folder: 0xDADADA, name: 0xB4B4B4, path: 0xC4C4C4, hunk: 0x9A9A9A
     green: 0x5FC98D, red: 0xF07472, blue: 0x6CA8FF, amber: 0xE3B341, plus: 0x4FB97C, minus: 0xE5534F, hit: 0xE3B341, wash: 0.18, wash_no: 0.12, word: 0.28
-    blue_up: 0x8ABAFF, on_blue: 0x0B1220
+    blue_up: 0x8ABAFF, on_blue: 0x0B1220, shift: 0xA79BFF
     keyword: 0xC99BF5, string: 0x9FD08B, comment: 0x878D97, number: 0xF0A978, ty: 0x74CDE0, function: 0x82B1FF, property: 0xA9C7E8, punctuation: 0x9AA5B8
 }
 
@@ -39,7 +41,7 @@ priv const LIGHT: Skin = Skin {
     bg: 0xFFFFFF, panel: 0xF8F8F8, raised: 0xFFFFFF, line: 0xE6E6E6, bar: 0xF1F1F1, edge: 0xD2D2D2, thumb: 0xBEBEBE
     text: 0x1B1B1B, muted: 0x636363, faint: 0x7A7A7A, folder: 0x262626, name: 0x484848, path: 0x3C3C3C, hunk: 0x636363
     green: 0x1A7F45, red: 0xC4323A, blue: 0x2563D9, amber: 0x9A6700, plus: 0x2EA065, minus: 0xE5484D, hit: 0xF2C200, wash: 0.14, wash_no: 0.10, word: 0.28
-    blue_up: 0x1D52BA, on_blue: 0xFFFFFF
+    blue_up: 0x1D52BA, on_blue: 0xFFFFFF, shift: 0x6A55D9
     keyword: 0x8A3FC7, string: 0x2C7A3F, comment: 0x6A7382, number: 0xAD4E0B, ty: 0x0B7285, function: 0x1F5FCC, property: 0x2F5683, punctuation: 0x57606A
 }
 
@@ -154,6 +156,7 @@ priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.key(.Char { ch: 'r' }, none, .Reload)
     v.key(.Char { ch: 'm' }, none, .NoteOpen)
     v.key(.Char { ch: 'y' }, none, .NotesCopy)
+    v.key(.Char { ch: 'o' }, none, .OtherEnd)
     v.key(.Char { ch: 'f' }, none, .FilterOpen)
     v.key(.Char { ch: 'v' }, none, .ToggleViewed)
     v.key(.Char { ch: 'c' }, none, .ToggleFile)
@@ -358,8 +361,15 @@ priv fn stats(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
                 text(mut v, name, 40.0, y, 100.0, 26.0, k.muted, sans(12.0, ui.FACE_REGULAR))
                 text(mut v, value, w - 138.0, y, 120.0, 26.0, color, mono_right(11.5))
             }
+            let next = title + lines.len().to_f32() * diffglass.state.STAT_H
+            if s.moves.lines > 0 {
+                rect(mut v, 40.0, next, w - 58.0, 1.0, ink(k.line), 0.0)
+                text(mut v, "Moved lines", 40.0, next, 100.0, 26.0, k.muted, sans(12.0, ui.FACE_REGULAR))
+                text(mut v, count(s.moves.lines), w - 138.0, next, 120.0, 26.0, k.shift, mono_right(11.5))
+                next += diffglass.state.STAT_H
+            }
             if s.on_github {
-                let y = title + lines.len().to_f32() * diffglass.state.STAT_H
+                let y = next
                 let value = match s.remarks_load { .Failed => "not available", .Ready => "${count(s.remarks_count())}${if s.outdated > 0 { ", ${count(s.outdated)} outdated" } else { "" }}", _ => "…" }
                 rect(mut v, 40.0, y, w - 58.0, 1.0, ink(k.line), 0.0)
                 text(mut v, "Comments", 40.0, y, 100.0, 26.0, k.muted, sans(12.0, ui.FACE_REGULAR))
@@ -475,6 +485,7 @@ priv fn menu(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             menu_line(k, mut v, "side_by_side", "Side by side", "S", .Some(s.split), btn, .ToggleSplit)
             menu_line(k, mut v, "wrap", "Wrap long lines", "W", .Some(s.wrap), btn, .ToggleWrap)
             menu_line(k, mut v, "space", "Hide white space changes", "I", .Some(s.no_space), btn, .ToggleSpace)
+            menu_line(k, mut v, "moved", "Mark moved code", "", .Some(s.show_moved), btn, .ToggleMoved)
             menu_line(k, mut v, "light", "Light theme", "T", .Some(s.light()), btn, .ToggleTheme)
             if s.on_github { menu_line(k, mut v, "remarks", "Comments", "", .Some(s.show_remarks), btn, .ToggleRemarks) }
             v.stack("rule", ui.Box { w: .Fill, h: .Fixed { pt: 9.0 } }) { mut v => rect(mut v, 10.0, 4.0, w - 32.0, 1.0, ink(k.edge), 0.0) }
@@ -508,13 +519,13 @@ priv fn menu_line(k: Skin, mut v: ui.View<diffglass.state.Msg>, key: str, label:
     }
 }
 
-priv const KEYS: [(str, str); 26] = [
+priv const KEYS: [(str, str); 27] = [
     ("J  K", "Next, previous file"), ("N  P", "Next, previous change"), (".  ,", "Next, previous comment"), ("Space  ⇧Space", "Page down, up")
        ("G  ⇧G", "Top, bottom"), ("⌘K", "Go to file"), ("/  ⌘F", "Find in the diff")
     ("F", "Filter files"), ("V", "Mark as viewed"), ("C  ⇧C", "Close file, all files")
     ("E", "Show the whole file"), ("D", "Preview Markdown and tables"), ("R", "Reload")
     ("S", "Side by side"), ("W", "Wrap long lines"), ("I", "Hide white space changes")
-    ("T", "Light or dark"), ("M", "Note on the selection"), ("Enter", "Save the note")
+    ("T", "Light or dark"), ("O", "Other end of moved code"), ("M", "Note on the selection"), ("Enter", "Save the note")
     ("Y", "Copy notes as a prompt"), ("⌘A", "Select all"), ("⌘C", "Copy")
     ("⇧Click", "Open all lines of a gap"), ("⇧Enter", "Previous match"), ("Esc", "Close, deselect"), ("?", "This list")
 ]
@@ -535,7 +546,7 @@ priv fn help(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             v.key(.Char { ch: '?' }, ui.Mods {}, .HelpClose)
             v.key(.Char { ch: '?' }, ui.Mods { shift: true }, .HelpClose)
             text(mut v, "Keyboard shortcuts", 24.0, 14.0, w - 48.0, 28.0, k.text, sans(14.0, ui.FACE_SEMIBOLD))
-            let half = KEYS.len() / 2
+            let half = (KEYS.len() + 1) / 2
             let column = (w - 72.0) / 2.0
             for i in 0..KEYS.len() {
                 let (key, what) = KEYS[i]
@@ -859,7 +870,7 @@ priv fn gutter_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>
     let k = skin(s.light())
     let r = s.doc.rows[row]
     let kind = kind_of(s, row)
-    rect(mut v, 0.0, y, w, ROW, row_fill(k, kind, true), 0.0)
+    rect(mut v, 0.0, y, w, ROW, if kind != .Context && s.move_of(row) is .Some(_) { ink(over(k.bg, k.shift, k.wash_no)) } else { row_fill(k, kind, true) }, 0.0)
     // Solid for added, striped for removed: not only a color tells them apart.
     if kind == .Added { rect(mut v, 0.0, y, 4.0, ROW, ink(k.green), 0.0) }
     if kind == .Removed { for j in 0..5u64 { rect(mut v, 0.0, y + 1.0 + j.to_f32() * 4.0, 4.0, 2.0, ink(k.red), 0.0) } }
@@ -879,7 +890,8 @@ priv fn gutter_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>
 priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, at_line: u64, i: u64, side: diffglass.state.Side, y: f32, w: f32, g: Grid) {
     let k = skin(s.light())
     let r = s.doc.rows[i]
-    let fill = row_fill(k, kind_of(s, i), false)
+    let moved = !s.calm(i) && s.move_of(i) is .Some(_)
+    let fill = if moved { ink(over(k.bg, k.shift, k.wash)) } else { row_fill(k, kind_of(s, i), false) }
     if fill.a > 0.0 { rect(mut v, 0.0, y, w, ROW, fill, 0.0) }
     match r.kind {
         .FileHeader | .HunkHeader | .Preview => ()
@@ -894,7 +906,7 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
             let x0 = 6.0 - s.scroll_x
             let marks = s.cache.marks(i)
             let rich = diffglass.rich.is_on(s.doc, r.file_idx.to_u64())
-            if marks.len() > 0 && s.marked(i) {
+            if marks.len() > 0 && s.marked(i) && !moved {
                 let color = if r.kind == .Added { k.plus } else { k.minus }
                 let tint = ink(over(over(k.bg, color, k.wash), color, k.word))
                 let run = diffglass.cells.Cells {}
@@ -912,6 +924,11 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
                 band(mut hit, mut v, line, begin, at, at + s.find.query.len(), x0, y, g.cell, w, ui.Color.from_rgb(k.hit, if now { 0.75 } else { 0.32 }))
             }
             code_line(k, mut v, line, begin, s.cache.spans(i), rich, y, x0, g.cell, w, g.font)
+            if moved && s.move_label(side, at_line) is .Some(tag) {
+                let (label, wide) = tag
+                rect(mut v, w - wide - 8.0, y + 2.0, wide, ROW - 4.0, ink(over(k.bg, k.shift, k.wash + 0.16)), 5.0)
+                text(mut v, label, w - wide, y, wide - 8.0, ROW, k.shift, mono(11.0))
+            }
         }
     }
 }
