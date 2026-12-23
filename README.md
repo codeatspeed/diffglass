@@ -44,16 +44,17 @@ Links open whatever your [`gh`](https://cli.github.com) can read, or anything pu
 | `Y` | copy all notes as one prompt for a coding agent |
 | `R` | read the diff again; your place, viewed files and notes stay |
 | `Cmd+C` | copy the selection, without the diff markers |
+| `?` | list the keys |
 
 Drag over code to select it, or over the line numbers to select whole lines.
 
-The sidebar shows the changed files as a folder tree, in the order of the diff, with the lines added
-and removed in each. Click a folder to fold it. The totals are at the bottom.
+The sidebar shows the changed files as a folder tree, in the order of the diff. Click a folder to fold it. The totals are
+at the bottom. The buttons at the top right search the diff, switch the layout, close or open all files, and open the settings.
 
 A notched mouse wheel glides from step to step, unless the system asked for reduced motion when it opened. A trackpad
 moves the diff directly.
 
-Click a file's heading to close or open it, or its "Viewed" box when you are done with it. Lock files,
+The heading of the file you are in stays at the top. Click a file's heading to close or open it, or its "Viewed" box when you are done with it. Lock files,
 minified code and other generated files start closed; a search opens them when it finds something inside.
 
 Click "84 unmodified lines" between two changes to open some of them, or `Shift`-click to open them all. They come from

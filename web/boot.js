@@ -9,7 +9,7 @@ import { openToken } from './token.js'
 import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
-const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128, TO_COPY = 256, RELOAD = 512, ASKING = 1024
+const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128, TO_COPY = 256, RELOAD = 512, ASKING = 1024, HELP_OPEN = 2048
 // The key codes AppKit sends, which `pkg/ui` uses on every host.
 const CODES = {
   Enter: 13, Escape: 27, ' ': 32,
@@ -18,7 +18,7 @@ const CODES = {
 const HAS_DOC_KEYS = new Set(['f', 'a'])
 const PALETTE_KEYS = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown'])
 const FIND_KEYS = new Set([...PALETTE_KEYS, 'PageUp', 'PageDown'])
-const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 'd', 'e', 't', 'f', 'm', 'y', 'r', 'n', 'p', '/', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 'd', 'e', 't', 'f', 'm', 'y', 'r', 'n', 'p', '/', '?', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')
@@ -42,6 +42,7 @@ WebAssembly.instantiate = async (bytes, imports) => {
     open_surface(w, h, reduced) {
       handle = wasm.open_surface(w, h, reduced)
       wasm.diffglass_set_cell(handle, cellWidth())
+      measureLetters()
       wasm.diffglass_system_light(handle, lightPages.matches ? 1 : 0)
       send('diffglass_recall', store.read('settings'))
       idle(warm)
@@ -52,6 +53,7 @@ WebAssembly.instantiate = async (bytes, imports) => {
       started()
       const status = wasm.diffglass_status(handle)
       document.documentElement.classList.toggle('light', !!(status & LIGHT))
+      document.documentElement.classList.toggle('dialog', !!(status & (PALETTE_OPEN | HELP_OPEN)))
       if (status & TO_SAVE) store.save(take(wasm.diffglass_saves(handle)))
       if (status & RELOAD) {
         wasm.diffglass_reloadable(handle, 1)
@@ -92,6 +94,16 @@ function cellWidth() {
   const ink = document.createElement('canvas').getContext('2d')
   ink.font = '400 13px ui-monospace,SFMono-Regular,Menlo,monospace'
   return ink.measureText('0'.repeat(100)).width / 100
+}
+
+// The width of every letter of a file's folder, whose end the name follows.
+function measureLetters() {
+  const ink = document.createElement('canvas').getContext('2d'), at = wasm.blood_alloc(95 * 4, 16) >>> 0
+  if (!at) return
+  ink.font = '400 13px system-ui,sans-serif'
+  new Float32Array(wasm.memory.buffer, at, 95).set(Array.from({ length: 95 }, (_, i) => ink.measureText(String.fromCharCode(32 + i).repeat(20)).width / 20))
+  wasm.diffglass_set_letters(handle, at, 95)
+  wasm.blood_free(at, 95 * 4)
 }
 
 // Hands the app a text, and reads the one it left for the page.
@@ -152,6 +164,11 @@ function parse(files = null) {
   repaint()
 }
 
+function title(name) {
+  send('diffglass_title', name)
+  document.title = `${name} – Diffglass`
+}
+
 // Whatever was asked for last wins; a slow download must not replace a newer file.
 let request = 0, again = null, reach = null
 function loadStress() {
@@ -160,6 +177,7 @@ function loadStress() {
   try {
     wasm.diffglass_stage_stress(handle)
     repeat(null)
+    title('Stress test')
     parse()
   } catch (err) {
     fail(err)
@@ -195,6 +213,7 @@ async function load(name, read, files = null, newer = false) {
       return
     }
     repeat(() => load(name, read, files, true))
+    title(name)
     parse(files)
   } catch (err) {
     if (mine === request) fail(err)

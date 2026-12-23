@@ -31,9 +31,9 @@ test "text is centered in boxes of any height" {
     assert one_line(0.0, 0.0, 80.0, diffglass.state.TOP_H, 0xFFFFFF, ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).trim_cap
 }
 
-test "the sidebar title clears the macOS window buttons" {
-    assert side_title_x(.Mac) >= 78.0
-    assert side_title_x(.Web) == 16.0
+test "the title clears the macOS window buttons" {
+    assert diffglass.state.title_x(.Mac) >= 78.0
+    assert diffglass.state.title_x(.Web) == 16.0
 }
 
 test "a heading that is too wide ends in an ellipsis" {

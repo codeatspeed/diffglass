@@ -38,7 +38,7 @@ export function showIcons(canvas, repaint) {
       ink.setTransform(dpr, 0, 0, dpr, 0, 0)
       for (const [x, y] of drawn) ink.clearRect(x - 1, y - 1, SIZE + 2, SIZE + 2)
       drawn = []
-      for (let area = 0, i = 8; i < n; area++) {
+      for (let area = 0, i = 12; i < n; area++) {
         ink.save()
         ink.beginPath()
         ink.rect(...v.subarray(area * 4, area * 4 + 4))

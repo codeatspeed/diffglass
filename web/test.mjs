@@ -157,12 +157,12 @@ test('the two sides start next to each other, and s makes them one column', () =
   const p = open()
   p.load(TWO)
   const split = p.step()
-  for (const s of ['alpha', 'beta', 'Unified']) assert.ok(split.text.includes(s), s)
+  for (const s of ['alpha', 'beta', 'Show one column']) assert.ok(split.text.includes(s), s)
   const right = p.runs(split.runs).filter(r => r.x > 288 + (1200 - 288) / 2)
   assert.ok(right.length > 4, `${right.length} runs on the right`)
   p.key('s')
   const one = p.step().text
-  assert.ok(one.includes('Split') && one !== split.text)
+  assert.ok(one.includes('Show side by side') && one !== split.text)
   p.key('s')
   assert.equal(p.step().text, split.text)
 })
@@ -294,7 +294,7 @@ test('a changed image is asked for once, unpacked from the patch, and placed', (
   assert.deepEqual(images.map(b => [b[0], b[3], b[4]]), [[7, 100, 50], [8, 200, 50]])
   for (const [, x, y, bw, bh] of images) assert.ok(x >= 0 && y >= 0 && x + bw <= area[2] && y + bh <= area[3])
   // The Swipe button, then another diff frees both.
-  const h = 20 + 320 - 38 + 20
+  const h = 320 - 38 + 20
   p.step(EV.move, (area[0] + area[2] / 2) * 16, (area[1] + h) * 16)
   p.step(EV.down, (area[0] + area[2] / 2) * 16, (area[1] + h) * 16)
   p.step(EV.up, (area[0] + area[2] / 2) * 16, (area[1] + h) * 16)
@@ -362,13 +362,22 @@ test('icons say what they are and where they go', () => {
   const at = w.blood_alloc(400, 16)
   const n = w.diffglass_icons(p.h, at, 100)
   const v = [...new Float32Array(w.memory.buffer, at, n)]
+  const areas = []
+  for (let i = 12; i < n; i += 1 + 3 * v[i]) areas.push(Array.from({ length: v[i] }, (_, k) => v.slice(i + 1 + 3 * k, i + 4 + 3 * k)))
+  const [tree, heads, bar] = areas
+  // A folder and two files in the tree; an arrow and a file icon over each of the two in the diff.
+  assert.equal(tree.length, 3)
+  assert.equal(heads.length, 4)
+  assert.ok(bar.length > 5)
+  assert.ok(tree.every(([, x]) => x < 288) && heads.every(([, x]) => x > 288))
+  assert.ok(tree.some(([icon]) => icon === heads[1][0]))
+  // An open menu leaves out the icons it covers.
+  const count = () => { w.diffglass_icons(p.h, at, 100); return new Float32Array(w.memory.buffer, at, n)[12 + 1 + 9] }
+  p.key('k', 1)
+  p.step()
+  assert.ok(count() < 4)
   w.blood_free(at, 400)
-  // Two files, each in the tree and over the diff.
-  assert.equal(v[8], 2)
-  assert.equal(v[9 + 6], 2)
-  assert.ok(v[10] < 288 && v[9 + 6 + 2] > 288)
-  assert.equal(v[9], v[9 + 6 + 1])
-  const len = w.diffglass_icon(p.h, v[9])
+  const len = w.diffglass_icon(p.h, v[13])
   assert.ok(len > 100)
   assert.equal(w.diffglass_icon(p.h, 9999), 0)
 })
@@ -426,9 +435,9 @@ test('a press on the hunk header asks for the file and opens its lines', () => {
   p.load('diff --git a/was.txt b/now.txt\nrename from was.txt\nrename to now.txt\n--- a/was.txt\n+++ b/now.txt\n@@ -4 +4 @@ in here\n-d\n+D\n')
   assert.match(p.step().text, /3 unmodified lines {3}in here/)
   assert.equal(w.diffglass_ask(p.h), 0)
-  // The second row of the diff, below the bar.
-  p.step(EV.down, 500 * 16, 74 * 16)
-  p.step(EV.up, 500 * 16, 74 * 16)
+  // The bar under the file's header.
+  p.step(EV.down, 500 * 16, 104 * 16)
+  p.step(EV.up, 500 * 16, 104 * 16)
   assert.ok(w.diffglass_status(p.h) & 1024)
   const path = () => {
     const n = w.diffglass_blob_len(p.h), at = w.blood_alloc(n, 16)

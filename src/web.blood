@@ -58,9 +58,9 @@ fn App.parse(mut a: App) -> u32 {
 /// Bit 3: the diff has image previews. Bit 4: something moves, so the next display frame paints.
 /// Bit 5: the theme is light. Bit 6: letters go to the file filter or to a note. Bit 7: there is
 /// something to save. Bit 8: there is text for the clipboard. Bit 9: the diff should be read again.
-/// Bit 10: the contents of a file are wanted.
+/// Bit 10: the contents of a file are wanted. Bit 11: the list of keys is open.
 fn App.status(a: App) -> u32 {
-    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 }) | (if a.s.moving() { 16u32 } else { 0u32 }) | (if a.s.light() { 32u32 } else { 0u32 }) | (if a.s.filter.typing || a.s.draft is .Some(_) { 64u32 } else { 0u32 }) | (if a.s.outbox.len() > 0 { 128u32 } else { 0u32 }) | (if a.s.clip != "" { 256u32 } else { 0u32 }) | (if a.s.reload_wanted { 512u32 } else { 0u32 }) | (if a.s.asks_waiting() { 1024u32 } else { 0u32 })
+    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 }) | (if a.s.moving() { 16u32 } else { 0u32 }) | (if a.s.light() { 32u32 } else { 0u32 }) | (if a.s.filter.typing || a.s.draft is .Some(_) { 64u32 } else { 0u32 }) | (if a.s.outbox.len() > 0 { 128u32 } else { 0u32 }) | (if a.s.clip != "" { 256u32 } else { 0u32 }) | (if a.s.reload_wanted { 512u32 } else { 0u32 }) | (if a.s.asks_waiting() { 1024u32 } else { 0u32 }) | (if a.s.help { 2048u32 } else { 0u32 })
 }
 
 /// Applies a message that did not come from the view.
@@ -303,6 +303,17 @@ pub fn set_cell(h: u64, w: f32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.send(.Cell { w }); true }
 }
 
+/// The advances of the printable ASCII letters in the font of a file header.
+@export("diffglass_set_letters")
+pub fn set_letters(h: u64, widths: [f32]) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
+        a.s.letters.clear()
+        if widths.len() == 95 { for w in widths { a.s.letters.push(w) } }
+        a.surf.win.invalidate()
+        true
+    }
+}
+
 /// Gathers the selected text and returns its length in bytes; `diffglass_copied` reads it.
 @export("diffglass_copy")
 pub fn copy(h: u64) -> u32 {
@@ -322,6 +333,12 @@ pub fn copied(h: u64, mut out: [u8]) -> u32 {
         a.copied = ""
         n.to_u32()
     } ?? 0
+}
+
+/// Names the diff that is staged, for the top bar.
+@export("diffglass_title")
+pub fn title(h: u64, data: [u8]) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.title = std.text.from_utf8_lossy(data); a.surf.win.invalidate(); true }
 }
 
 // Image previews. The page fetches and decodes; these say what to load and where it goes.
@@ -423,9 +440,11 @@ pub fn boxes(h: u64, mut out: [f32]) -> u32 {
         let s = a.s
         if out.len() < 4 { return 0u32 }
         out[0] = diffglass.state.SIDE_W
-        out[1] = diffglass.state.TOP_H
+        // The header that stays at the top covers images, so their area starts below it.
+        let head = s.stuck_h()
+        out[1] = diffglass.state.TOP_H + head
         out[2] = s.picture_w()
-        out[3] = s.view_h()
+        out[3] = std.num.max(s.view_h() - head, 0.0)
         let n: u64 = 0
         let (first, last) = s.window()
         let (from, to) = s.pictures_in(first, last)
@@ -437,7 +456,7 @@ pub fn boxes(h: u64, mut out: [f32]) -> u32 {
                 if k + 9 > out.len() { return n.to_u32() }
                 out[k] = p.side(b.old).image.to_f32()
                 out[k + 1] = b.x
-                out[k + 2] = b.y + s.picture_y(at)
+                out[k + 2] = b.y + s.picture_y(at) - head
                 out[k + 3] = b.w
                 out[k + 4] = b.h
                 out[k + 5] = b.seen_w
@@ -460,29 +479,34 @@ pub fn icon(h: u64, at: u32) -> u32 {
     } ?? 0
 }
 
-/// Writes the file tree's box and the diff's (x, y, w, h each), then for each of them the number of
-/// icons on screen and their icon, x and y in the page. Returns how many numbers it wrote.
+/// Writes the boxes of the file tree, the diff and the page (x, y, w, h each), then for each of them
+/// the number of icons on screen and their icon, x and y in the page. Icons under a panel are left out. Returns how many numbers it wrote.
 @export("diffglass_icons")
 pub fn icons(h: u64, mut out: [f32]) -> u32 {
     std.hot.try_with_box<App, u32>(h) { a =>
         let s = a.s
-        if !s.has_doc() || out.len() < 10 { return 0u32 }
+        if !s.has_doc() || out.len() < 15 { return 0u32 }
         let side = diffglass.state.SIDE_W
         let top = diffglass.state.TOP_H
-        let head: [f32; 8] = [0.0, top + s.filter_h(), side, s.side_h(), side, top, s.picture_w(), s.view_h()]
-        for i in 0..8u64 { out[i] = head[i] }
-        let n: u64 = 8
-        for area in 0..2u64 {
-            let spots = if area == 0 { s.tree_icons() } else { s.header_icons() }
+        let head: [f32; 12] = [0.0, top + diffglass.state.SIDE_HEAD_H + s.filter_h(), side, s.side_h(), side, top, s.picture_w(), s.view_h(), 0.0, 0.0, s.vw, s.vh]
+        for i in 0..12u64 { out[i] = head[i] }
+        let (px, py, pw, ph) = s.covered()
+        let size = diffglass.state.ICON
+        let n: u64 = 12
+        for area in 0..3u64 {
+            let spots = if area == 0 { s.tree_icons() } else if area == 1 { s.header_icons() } else { s.bar_icons() }
             if n + 1 + 3 * spots.len() > out.len() { break }
-            out[n] = spots.len().to_f32()
+            let at = n
             n += 1
             for p in spots {
+                let (x, y) = (head[area * 4] + p.x, head[area * 4 + 1] + p.y)
+                if x + size > px && x < px + pw && y + size > py && y < py + ph { continue }
                 out[n] = p.icon.to_f32()
-                out[n + 1] = head[area * 4] + p.x
-                out[n + 2] = head[area * 4 + 1] + p.y
+                out[n + 1] = x
+                out[n + 2] = y
                 n += 3
             }
+            out[at] = ((n - at - 1) / 3).to_f32()
         }
         n.to_u32()
     } ?? 0
@@ -493,7 +517,7 @@ pub fn icons(h: u64, mut out: [f32]) -> u32 {
 @export("diffglass_wheel")
 pub fn wheel(h: u64, x: f32, y: f32, dx: f32, dy: f32, precise: u32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a =>
-        if a.s.palette.open || !a.s.has_doc() || y < diffglass.state.TOP_H { return false }
+        if a.s.palette.open || a.s.menu || a.s.help || !a.s.has_doc() || y < diffglass.state.TOP_H { return false }
         if x < diffglass.state.SIDE_W { a.send(.SideWheel { dy }) }
         else if precise != 0 || dy == 0.0 { a.send(.Wheel { dx, dy }) }
         else { a.send(.Notch { dy }) }

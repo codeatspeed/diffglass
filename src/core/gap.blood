@@ -55,6 +55,16 @@ pub fn before(doc: diffglass.parser.DiffDoc, row: u64) -> Hidden {
     if n == 0 || n >= old || n >= new { Hidden {} } else { Hidden { n, old: old - n, new: new - n } }
 }
 
+/// Whether the hunk at `row` goes on right where the one before it ended, or starts its file.
+pub fn joins(doc: diffglass.parser.DiffDoc, row: u64) -> bool {
+    let .Some(h) = diffglass.parser.hunk_at(doc, row) else { return false }
+    let (old, new) = starts(h)
+    let up = row - 1
+    while up > 0 && doc.rows[up].kind == .Context && doc.rows[up].new_no == 0 { up -= 1 }
+    let r = doc.rows[up]
+    if r.old_no > 0 { old == r.old_no + 1 } else if r.new_no > 0 { new == r.new_no + 1 } else { old <= 1 && new <= 1 }
+}
+
 /// The first line of a hunk in both files. A side without lines names the one before it.
 priv fn starts(h: diffglass.parser.Hunk) -> (u32, u32) {
     (h.old_no + (if h.old_left == 0 { 1u32 } else { 0u32 }), h.new_no + (if h.new_left == 0 { 1u32 } else { 0u32 }))

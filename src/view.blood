@@ -4,19 +4,12 @@ namespace diffglass.view
 
 priv const CODE_PT: f32 = 13.0
 priv const ROW: f32 = 20.0
-priv const PALETTE_W: f32 = 620.0
-priv const PALETTE_TOP: f32 = 96.0
-priv const FIND_W: f32 = 132.0
-priv const SPLIT_W: f32 = 92.0
-priv const SEARCH_W: f32 = 98.0
-/// The buttons for wrapping and white space, which a narrow window leaves to their keys.
-priv const EXTRA_W: f32 = 174.0
-priv const ROOMY: f32 = 860.0
-
 /// The colors of a theme.
 @derive(Copy)
 struct Skin {
     bg: u32, panel: u32, raised: u32, line: u32
+    /// The bars that stand for unmodified lines.
+    bar: u32
     /// The edge of a floating panel, and a scrollbar thumb or an empty check box.
     edge: u32, thumb: u32
     text: u32, muted: u32, faint: u32
@@ -27,23 +20,25 @@ struct Skin {
     plus: u32, minus: u32, hit: u32
     /// How strongly a changed row and its line number are tinted.
     wash: f32, wash_no: f32
+    /// And how strongly the words that changed in it are tinted on top.
+    word: f32
     /// The big button: under the pointer, and its text.
     blue_up: u32, on_blue: u32
     keyword: u32, string: u32, comment: u32, number: u32, ty: u32, function: u32, property: u32, punctuation: u32
 }
 
 priv const DARK: Skin = Skin {
-    bg: 0x0D0F13, panel: 0x13161C, raised: 0x1B1F27, line: 0x262B35, edge: 0x353C49, thumb: 0x3A414E
-    text: 0xD7DCE5, muted: 0x808999, faint: 0x555D6B, folder: 0xC4CBD8, name: 0xAEB6C4, path: 0xB9C1CF, hunk: 0x7D93B8
-    green: 0x4CC38A, red: 0xF2777A, blue: 0x6CA8FF, amber: 0xE3B341, plus: 0x2EA065, minus: 0xE5484D, hit: 0xE3B341, wash: 0.13, wash_no: 0.24
+    bg: 0x161616, panel: 0x111111, raised: 0x242424, line: 0x292929, bar: 0x262626, edge: 0x3A3A3A, thumb: 0x484848
+    text: 0xE6E6E6, muted: 0x9A9A9A, faint: 0x7A7A7A, folder: 0xDADADA, name: 0xB4B4B4, path: 0xC4C4C4, hunk: 0x9A9A9A
+    green: 0x5FC98D, red: 0xF07472, blue: 0x6CA8FF, amber: 0xE3B341, plus: 0x4FB97C, minus: 0xE5534F, hit: 0xE3B341, wash: 0.18, wash_no: 0.12, word: 0.28
     blue_up: 0x8ABAFF, on_blue: 0x0B1220
-    keyword: 0xC99BF5, string: 0x9FD08B, comment: 0x6F7888, number: 0xF0A978, ty: 0x74CDE0, function: 0x82B1FF, property: 0xA9C7E8, punctuation: 0x9AA5B8
+    keyword: 0xC99BF5, string: 0x9FD08B, comment: 0x878D97, number: 0xF0A978, ty: 0x74CDE0, function: 0x82B1FF, property: 0xA9C7E8, punctuation: 0x9AA5B8
 }
 
 priv const LIGHT: Skin = Skin {
-    bg: 0xFFFFFF, panel: 0xF6F7F9, raised: 0xECEFF3, line: 0xDADEE5, edge: 0xC3C9D3, thumb: 0xB4BBC7
-    text: 0x1F2430, muted: 0x5C6575, faint: 0x7F8897, folder: 0x2D3442, name: 0x414A5A, path: 0x3A4252, hunk: 0x4B6596
-    green: 0x1A7F45, red: 0xC4323A, blue: 0x2563D9, amber: 0x9A6700, plus: 0x2EA065, minus: 0xE5484D, hit: 0xF2C200, wash: 0.22, wash_no: 0.38
+    bg: 0xFFFFFF, panel: 0xF8F8F8, raised: 0xFFFFFF, line: 0xE6E6E6, bar: 0xF1F1F1, edge: 0xD2D2D2, thumb: 0xBEBEBE
+    text: 0x1B1B1B, muted: 0x636363, faint: 0x7A7A7A, folder: 0x262626, name: 0x484848, path: 0x3C3C3C, hunk: 0x636363
+    green: 0x1A7F45, red: 0xC4323A, blue: 0x2563D9, amber: 0x9A6700, plus: 0x2EA065, minus: 0xE5484D, hit: 0xF2C200, wash: 0.14, wash_no: 0.10, word: 0.28
     blue_up: 0x1D52BA, on_blue: 0xFFFFFF
     keyword: 0x8A3FC7, string: 0x2C7A3F, comment: 0x6A7382, number: 0xAD4E0B, ty: 0x0B7285, function: 0x1F5FCC, property: 0x2F5683, punctuation: 0x57606A
 }
@@ -51,6 +46,17 @@ priv const LIGHT: Skin = Skin {
 fn skin(light: bool) -> Skin { if light { LIGHT } else { DARK } }
 
 priv fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+/// `tint` laid over `base`. The hosts blend see-through colors differently, so what lies on a known
+/// color is mixed here and looks the same in both.
+fn over(base: u32, tint: u32, a: f32) -> u32 {
+    let out: u32 = 0
+    for shift in [16u32, 8, 0] {
+        let (x, y) = (((base >> shift) & 255).to_f32(), ((tint >> shift) & 255).to_f32())
+        out |= (x + (y - x) * a + 0.5).to_u32() << shift
+    }
+    out
+}
 
 priv fn Skin.tone(k: Skin, t: syntax.Tone) -> u32 {
     match t {
@@ -75,33 +81,38 @@ pub fn draw(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         keys(s, mut v)
         if s.has_doc() {
-            v.row("app", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                sidebar(s, mut v)
-                v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    top_bar(s, mut v)
-                    diff(s, mut v)
+            v.col("app", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                top_bar(s, mut v)
+                v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    sidebar(s, mut v)
+                    v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v => diff(s, mut v) }
                 }
             }
+            icons(s, mut v, s.bar_icons())
         } else {
             welcome(s, mut v)
         }
         if s.has_doc() && s.draft is .None { notes_bar(s, mut v) }
         if s.draft is .Some(_) { note_editor(s, mut v) }
         if s.finding { find_bar(s, mut v) }
+        if s.menu { menu(s, mut v) }
         if s.palette.open { palette(s, mut v) }
+        if s.help { help(s, mut v) }
         if s.drag_over { drop_veil(s, mut v) }
     }
 }
 
 /// One binding table for both hosts; the browser shell forwards the same key codes AppKit sends.
 priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
-    if s.palette.open { return }
+    // A dialog hears only the keys bound inside it.
+    if s.palette.open || s.menu || s.help { return }
     let none = ui.Mods {}
     if s.draft is .Some(_) {
         v.key(.Escape, none, .NoteCancel)
         v.key(.Enter, none, .NoteSave)
         return
     }
+    let shift = ui.Mods { shift: true }
     let cmd = ui.Mods { cmd: true }
     v.key(.Char { ch: 'f' }, cmd, .FindOpen)
     v.key(.Char { ch: 'c' }, cmd, .Copy)
@@ -127,6 +138,8 @@ priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.key(.Char { ch: 'n' }, none, .NextChange)
     v.key(.Char { ch: 'p' }, none, .PrevChange)
     v.key(.Char { ch: 'a' }, cmd, .SelectAll)
+    v.key(.Char { ch: '?' }, shift, .HelpOpen)
+    v.key(.Char { ch: '?' }, none, .HelpOpen)
     v.key(.Escape, none, if s.filter.open && s.selection is .None { .FilterClose } else { .SelectNone })
     v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .PaletteOpen)
     v.key(.Char { ch: 'j' }, none, .NextFile)
@@ -156,7 +169,6 @@ priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     v.key(.Char { ch: 'g' }, ui.Mods { shift: true }, .Bottom)
 }
 
-/// A dialog hears only the keys bound inside it.
 priv fn palette_keys(mut v: ui.View<diffglass.state.Msg>) {
     let none = ui.Mods {}
     let ctrl = ui.Mods { ctrl: true }
@@ -190,28 +202,22 @@ priv fn mono_right(pt: f32) -> ui.Font { ui.Font.aligned(pt, ui.FACE_MONO, .Righ
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────────────────────
 
-/// The left edge of the sidebar's title. The macOS window has no title bar of its own, so its
-/// close, minimize and zoom buttons sit on the sidebar's first 70 points.
-fn side_title_x(os: diffglass.state.Os) -> f32 {
-    match os { .Mac => 84.0, .Web => 16.0 }
-}
-
 priv fn sidebar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let k = skin(s.light())
     let w = diffglass.state.SIDE_W
     let st = v.style(ui.Style { bg: .Some(ink(k.panel)), clip_children: true, pad: ui.Insets.zero() })
+    let head = diffglass.state.SIDE_HEAD_H
     v.col("side", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: st }) { mut v =>
-        v.row("side_head", ui.Box { w: .Fill, h: .Fixed { pt: diffglass.state.TOP_H } }) { mut v =>
+        v.row("side_head", ui.Box { w: .Fill, h: .Fixed { pt: head } }) { mut v =>
+            rect(mut v, w - 1.0, 0.0, 1.0, head, ink(k.line), 0.0)
             v.stack("side_title", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                text(mut v, "Files", side_title_x(s.os), 0.0, 80.0, diffglass.state.TOP_H, k.text, sans(13.0, ui.FACE_SEMIBOLD))
+                let n = s.doc.files.len()
+                text(mut v, "${count(n)} file${if n == 1 { "" } else { "s" }}", 20.0, 2.0, 140.0, head - 2.0, k.muted, sans(12.0, ui.FACE_MEDIUM))
             }
-            let btn = v.style(ui.Style {
-                bg: .Some(ink(k.panel)), hover_bg: .Some(ink(k.raised)), color: .Some(ink(k.muted)), hover_color: .Some(ink(k.text)), radius: 6.0
-                font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
-            })
-            v.row("side_tools", ui.Box { w: .Fixed { pt: 148.0 }, h: .Fill, gap: 2.0, pad: ui.Insets { right: 8.0, top: 10.0, bottom: 10.0 } }) { mut v =>
-                v.button_box("filter", "Filter  F", .Fixed { pt: 58.0 }, .Fill, btn, if s.filter.open { .FilterClose } else { .FilterOpen })
-                if s.tree.has_folders() { v.button_box("fold", if s.tree.any_open() { "Collapse all" } else { "Expand all" }, .Fill, .Fill, btn, .FoldAll) }
+            let btn = tool(k, mut v, k.panel, false)
+            v.row("side_tools", ui.Box { w: .Fixed { pt: 2.0 * diffglass.state.TOOL_W + 9.0 }, h: .Fill, pad: ui.Insets { right: 9.0, top: 5.0, bottom: 5.0 } }) { mut v =>
+                v.button_box("filter", "Filter files", .Fixed { pt: diffglass.state.TOOL_W }, .Fill, if s.filter.open { tool(k, mut v, k.panel, true) } else { btn }, if s.filter.open { .FilterClose } else { .FilterOpen })
+                if s.tree.has_folders() { v.button_box("fold", if s.tree.any_open() { "Close all folders" } else { "Open all folders" }, .Fixed { pt: diffglass.state.TOOL_W }, .Fill, btn, .FoldAll) }
             }
         }
         if s.filter.open { filter_bar(s, mut v) }
@@ -220,8 +226,7 @@ priv fn sidebar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             let top = diffglass.state.SIDE_PAD - s.side_scroll
             // The sprung indicator: one pill that slides between rows.
             if s.listed(s.active) {
-                rect(mut v, 8.0, top + s.marker.x, w - 16.0, row_h, ui.Color.from_rgb(k.blue, 0.16), 6.0)
-                rect(mut v, 8.0, top + s.marker.x + 5.0, 3.0, row_h - 10.0, ink(k.blue), 1.5)
+                rect(mut v, 8.0, top + s.marker.x, w - 17.0, row_h, ink(over(k.panel, k.text, 0.10)), 6.0)
             }
             if s.tree.shown.len() == 0 { text(mut v, "No matching files", 18.0, diffglass.state.SIDE_PAD, w - 36.0, row_h, k.muted, sans(12.5, ui.FACE_REGULAR)) }
             let (first, last) = s.side_window()
@@ -295,8 +300,6 @@ priv fn tree_line(k: Skin, mut v: ui.View<diffglass.state.Msg>, f: diffglass.par
     let h = diffglass.state.SIDE_ROW_H
     let x = diffglass.state.tree_x(n.depth)
     let name = f.path[n.from.to_u64()..n.to.to_u64()]
-    // Guides tie a file to its folder.
-    for d in 0..std.num.min(n.depth, 8u32) { rect(mut v, 25.0 + d.to_f32() * 14.0, y, 1.0, h, ink(k.line), 0.0) }
     let right = w - 18.0
     let (tag, tint) = badge(k, f.status)
     let name_x = x + 22.0
@@ -308,35 +311,11 @@ priv fn tree_line(k: Skin, mut v: ui.View<diffglass.state.Msg>, f: diffglass.par
         text(mut v, "✓", right - 12.0, y, 14.0, h, k.green, sans(11.5, ui.FACE_MEDIUM))
         right -= 18.0
     }
-    // Counts stand at the right and give way to a long name. An open folder's are inside it.
-    let plus = "+${n.added}"
-    let minus = "-${n.removed}"
-    let need = name.len().to_f32() * 6.6
-    if !(n.dir && n.open) && n.added + n.removed > 0 {
-        let minus_w = if n.removed > 0 { minus.len().to_f32() * 6.4 + 1.0 } else { 0.0 }
-        let plus_w = if n.added > 0 { plus.len().to_f32() * 6.4 + 1.0 } else { 0.0 }
-        let took = minus_w + plus_w + (if minus_w > 0.0 && plus_w > 0.0 { 5.0 } else { 0.0 })
-        if right - took - 8.0 - name_x >= std.num.min(need, 96.0) {
-            if n.removed > 0 { text(mut v, minus, right - minus_w, y, minus_w, h, ui_dim(k, k.red), mono_right(10.5)) }
-            if n.added > 0 { text(mut v, plus, right - took, y, plus_w, h, ui_dim(k, k.green), mono_right(10.5)) }
-            right -= took + 8.0
-        }
-    }
     let room = right - name_x
     let color = match f.status { _ if n.dir => k.folder, _ if viewed => k.muted, .Added => k.green, .Deleted => k.red, _ => if active { k.text } else { k.name } }
-    if n.dir {
-        text(mut v, if n.open { "▾" } else { "▸" }, x, y, 16.0, h, k.muted, ui.Font.aligned(15.0, ui.FACE_REGULAR, .Center))
-    }
     let cells = (std.num.max(room, 0.0) / 6.6).to_u64()
     let font = sans(12.5, if active || n.dir { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
     if name.len() <= cells || cells < 2 { text(mut v, name, name_x, y, room, h, color, font) } else { text(mut v, "${fit_end(name, cells - 1)}…", name_x, y, room + 6.0, h, color, font) }
-}
-
-/// A tint for numbers that should not shout.
-priv fn ui_dim(k: Skin, rgb: u32) -> u32 {
-    let out: u32 = 0
-    for shift in [16u32, 8, 0] { out |= (((rgb >> shift) & 255) * 3 + ((k.panel >> shift) & 255)) / 4 << shift }
-    out
 }
 
 /// Totals of the whole diff under the tree. A click on the title folds them away.
@@ -348,7 +327,6 @@ priv fn stats(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
         let open = s.stats_h() > title
         rect(mut v, 0.0, 0.0, w, 1.0, ink(k.line), 0.0)
         rect(mut v, w - 1.0, 0.0, 1.0, s.stats_h(), ink(k.line), 0.0)
-        text(mut v, if open { "▾" } else { "▸" }, 18.0, 0.0, 16.0, title, k.muted, ui.Font.aligned(15.0, ui.FACE_REGULAR, .Center))
         text(mut v, "Diff stats", 40.0, 0.0, 120.0, title, k.text, sans(12.5, ui.FACE_MEDIUM))
         // How much was added against how much was removed.
         let all = s.doc.added + s.doc.removed
@@ -411,55 +389,136 @@ priv fn fitted(t: str, w: f32, cell: f32) -> str {
 
 // ── Top bar ───────────────────────────────────────────────────────────────────────────────────
 
+/// A button that is an icon: the label is only for those who cannot see it.
+priv fn tool(k: Skin, mut v: ui.View<diffglass.state.Msg>, bg: u32, on: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(ink(if on { over(bg, k.text, 0.12) } else { bg })), hover_bg: .Some(ink(over(bg, k.text, 0.10))), color: .Some(ui.Color.clear())
+        radius: 6.0, font: ui.Font.aligned(1.0, ui.FACE_REGULAR, .Center), pad: ui.Insets.zero(), text_trim: .Cap
+    })
+}
+
 priv fn top_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let k = skin(s.light())
     let h = diffglass.state.TOP_H
-    let w = std.num.max(s.vw - diffglass.state.SIDE_W, 0.0)
-    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ink(k.bg)), clip_children: true }) }) { mut v =>
-        rect(mut v, 0.0, h - 1.0, w, 1.0, ink(k.line), 0.0)
-        v.stack("stats", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            let f = s.doc.files[s.active]
-            let room = w - FIND_W - SPLIT_W - SEARCH_W - (if w >= ROOMY { EXTRA_W } else { 0.0 })
-            let x = room - 8.0
-            // The open file's own counts; the whole diff's are under the file tree.
-            if f.removed_count > 0 {
-                text(mut v, "-${count(f.removed_count.to_u64())}", x - 56.0, 0.0, 56.0, h, k.red, mono_right(12.0))
-                x -= 60.0
-            }
-            if f.added_count > 0 {
-                text(mut v, "+${count(f.added_count.to_u64())}", x - 56.0, 0.0, 56.0, h, k.green, mono_right(12.0))
-                x -= 64.0
-            }
-            // The path keeps its end, which names the file, when it does not fit.
-            let cells = (std.num.max(x - 20.0, 0.0) / 7.9).to_u64()
-            text(mut v, fit_start(f.path, cells), 20.0, 0.0, x - 20.0, h, k.text, mono(12.5))
+    let tools = 4.0 * diffglass.state.TOOL_W + 12.0
+    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ink(k.panel)), clip_children: true }) }) { mut v =>
+        rect(mut v, 0.0, h - 1.0, s.vw, 1.0, ink(k.line), 0.0)
+        v.stack("title", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let x = diffglass.state.title_x(s.os) + 26.0
+            let room = s.vw - tools - x - 12.0
+            text(mut v, fitted(if s.title == "" { "Diffglass" } else { s.title }, room, 7.0), x, 0.0, room, h - 1.0, k.text, sans(13.0, ui.FACE_MEDIUM))
         }
-        let btn = v.style(ui.Style {
-            bg: .Some(ink(k.raised)), hover_bg: .Some(ink(k.line)), color: .Some(ink(k.text))
-            border_w: 1.0, border: .Some(ink(k.line)), radius: 6.0
-            font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
-        })
-        if w >= ROOMY {
-            let on = v.style(ui.Style {
-                bg: .Some(ui.Color.from_rgb(k.blue, 0.20)), hover_bg: .Some(ui.Color.from_rgb(k.blue, 0.28)), color: .Some(ink(k.text))
-                border_w: 1.0, border: .Some(ui.Color.from_rgb(k.blue, 0.5)), radius: 6.0
-                font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
-            })
-            v.row("extra_box", ui.Box { w: .Fixed { pt: EXTRA_W }, h: .Fill, gap: 8.0, pad: ui.Insets { left: 8.0, top: 8.0, bottom: 8.0 } }) { mut v =>
-                v.button_box("wrap", "Wrap  W", .Fixed { pt: 72.0 }, .Fill, if s.wrap { on } else { btn }, .ToggleWrap)
-                v.button_box("space", "No space  I", .Fill, .Fill, if s.no_space { on } else { btn }, .ToggleSpace)
-            }
-        }
-        v.col("split_box", ui.Box { w: .Fixed { pt: SPLIT_W }, h: .Fill, pad: ui.Insets { left: 8.0, top: 8.0, bottom: 8.0 } }) { mut v =>
-            v.button_box("split", if s.split { "Unified  S" } else { "Split  S" }, .Fill, .Fill, btn, .ToggleSplit)
-        }
-        v.col("search_box", ui.Box { w: .Fixed { pt: SEARCH_W }, h: .Fill, pad: ui.Insets { left: 8.0, top: 8.0, bottom: 8.0 } }) { mut v =>
-            v.button_box("search", "Find  ⌘F", .Fill, .Fill, btn, .FindOpen)
-        }
-        v.col("find_box", ui.Box { w: .Fixed { pt: FIND_W }, h: .Fill, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
-            v.button_box("find", if s.os == .Mac { "Jump  ⌘K" } else { "Jump  ⌘K / ^K" }, .Fill, .Fill, btn, .PaletteOpen)
+        let btn = tool(k, mut v, k.panel, false)
+        let wide = ui.Sizing.Fixed { pt: diffglass.state.TOOL_W }
+        v.row("tools", ui.Box { w: .Fixed { pt: tools }, h: .Fill, pad: ui.Insets { right: 12.0, top: 7.0, bottom: 7.0 } }) { mut v =>
+            v.button_box("search", "Find in the diff", wide, .Fill, btn, .FindOpen)
+            v.button_box("split", if s.split { "Show one column" } else { "Show side by side" }, wide, .Fill, btn, .ToggleSplit)
+            v.button_box("close_all", "Close or open all files", wide, .Fill, btn, .ToggleFiles)
+            v.button_box("menu", "Settings", wide, .Fill, if s.menu { tool(k, mut v, k.panel, true) } else { btn }, .ToggleMenu)
         }
     }
+}
+
+/// How the diff shows, as switches, and what has no button of its own.
+priv fn menu(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
+    let k = skin(s.light())
+    let w = diffglass.state.MENU_W
+    let place = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: place, pad: ui.Insets { left: std.num.max(s.vw - w - 12.0, 0.0), top: diffglass.state.TOP_H - 2.0 } }) { mut v =>
+        let panel = v.style(ui.Style {
+            overlay: true, blocks_input: true, bg: .Some(ink(k.raised)), radius: 10.0
+            border_w: 1.0, border: .Some(ink(k.edge)), clip_children: true, pad: ui.Insets.all(6.0)
+            shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: if s.light() { 0.16 } else { 0.45 }
+        })
+        v.col("menu_panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: s.menu_h() }, style: panel }) { mut v =>
+            let btn = v.style(ui.Style {
+                bg: .Some(ink(k.raised)), hover_bg: .Some(ink(over(k.raised, k.text, 0.08))), color: .Some(ink(k.text)), radius: 6.0
+                font: sans(13.0, ui.FACE_REGULAR), pad: ui.Insets { left: 10.0 }, text_trim: .Cap
+            })
+            v.describe_dialog()
+            let none = ui.Mods {}
+            v.key(.Escape, none, .MenuClose)
+            v.key(.Char { ch: 's' }, none, .ToggleSplit)
+            v.key(.Char { ch: 'w' }, none, .ToggleWrap)
+            v.key(.Char { ch: 'i' }, none, .ToggleSpace)
+            v.key(.Char { ch: 't' }, none, .ToggleTheme)
+            v.key(.Char { ch: 'r' }, none, .Reload)
+            v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .PaletteOpen)
+            v.key(.Char { ch: '?' }, none, .HelpOpen)
+            v.key(.Char { ch: '?' }, ui.Mods { shift: true }, .HelpOpen)
+            menu_line(k, mut v, "side_by_side", "Side by side", "S", .Some(s.split), btn, .ToggleSplit)
+            menu_line(k, mut v, "wrap", "Wrap long lines", "W", .Some(s.wrap), btn, .ToggleWrap)
+            menu_line(k, mut v, "space", "Hide white space changes", "I", .Some(s.no_space), btn, .ToggleSpace)
+            menu_line(k, mut v, "light", "Light theme", "T", .Some(s.light()), btn, .ToggleTheme)
+            v.stack("rule", ui.Box { w: .Fill, h: .Fixed { pt: 9.0 } }) { mut v => rect(mut v, 10.0, 4.0, w - 32.0, 1.0, ink(k.edge), 0.0) }
+            menu_line(k, mut v, "jump", "Go to file…", "⌘K", .None, btn, .PaletteOpen)
+            if s.reloadable { menu_line(k, mut v, "reload", "Reload", "R", .None, btn, .Reload) }
+            menu_line(k, mut v, "help", "Keyboard shortcuts", "?", .None, btn, .HelpOpen)
+        }
+    }
+    v.on_input { move e =>
+        // Reached only outside the panel, which blocks its own input.
+        match e.kind { .Down { .. } => .Send(.MenuClose), .Wheel { .. } => .Take, _ => .Pass }
+    }
+}
+
+priv fn menu_line(k: Skin, mut v: ui.View<diffglass.state.Msg>, key: str, label: str, short: str, on: Option<bool>, btn: ui.StyleId, move msg: diffglass.state.Msg) {
+    let h = diffglass.state.MENU_ROW_H
+    let w = diffglass.state.MENU_W - 12.0
+    v.stack("line_$key", ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
+        v.button_box(key, label, .Fill, .Fill, btn, move msg)
+        v.stack("marks", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+            let right = w - 10.0
+            if on is .Some(yes) {
+                right -= 30.0
+                rect(mut v, right, (h - 18.0) / 2.0, 30.0, 18.0, if yes { ink(k.blue) } else { ink(k.thumb) }, 9.0)
+                rect(mut v, right + (if yes { 14.0 } else { 2.0 }), (h - 14.0) / 2.0, 14.0, 14.0, ink(0xFFFFFF), 7.0)
+                right -= 12.0
+            }
+            text(mut v, short, right - 40.0, 0.0, 40.0, h, k.faint, ui.Font.aligned(11.5, ui.FACE_REGULAR, .Right))
+        }
+    }
+}
+
+priv const KEYS: [(str, str); 24] = [
+    ("J  K", "Next, previous file"), ("N  P", "Next, previous change"), ("Space  ⇧Space", "Page down, up")
+    ("G  ⇧G", "Top, bottom"), ("⌘K", "Go to file"), ("/  ⌘F", "Find in the diff")
+    ("F", "Filter files"), ("V", "Mark as viewed"), ("C  ⇧C", "Close file, all files")
+    ("E", "Show the whole file"), ("D", "Preview Markdown and tables"), ("R", "Reload")
+    ("S", "Side by side"), ("W", "Wrap long lines"), ("I", "Hide white space changes")
+    ("T", "Light or dark"), ("M", "Note on the selection"), ("Enter", "Save the note")
+    ("Y", "Copy notes as a prompt"), ("⌘A", "Select all"), ("⌘C", "Copy")
+    ("⇧Click", "Open all lines of a gap"), ("Esc", "Close, deselect"), ("?", "This list")
+]
+
+/// Every key, in two columns.
+priv fn help(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
+    let k = skin(s.light())
+    let (x, y, w, h) = s.covered()
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.5)) })
+    v.stack("help", ui.Box { w: .Fill, h: .Fill, style: scrim, pad: ui.Insets { left: x, top: std.num.max(y, 0.0) } }) { mut v =>
+        let panel = v.style(ui.Style {
+            overlay: true, blocks_input: true, bg: .Some(ink(k.raised)), radius: 12.0
+            border_w: 1.0, border: .Some(ink(k.edge)), clip_children: true, shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.5
+        })
+        v.stack("help_panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: panel }) { mut v =>
+            v.describe_dialog()
+            v.key(.Escape, ui.Mods {}, .HelpClose)
+            v.key(.Char { ch: '?' }, ui.Mods {}, .HelpClose)
+            v.key(.Char { ch: '?' }, ui.Mods { shift: true }, .HelpClose)
+            text(mut v, "Keyboard shortcuts", 24.0, 14.0, w - 48.0, 28.0, k.text, sans(14.0, ui.FACE_SEMIBOLD))
+            let half = KEYS.len() / 2
+            let column = (w - 72.0) / 2.0
+            for i in 0..KEYS.len() {
+                let (key, what) = KEYS[i]
+                let left = if i < half { 24.0 } else { 48.0 + column }
+                let top = 54.0 + (i % half).to_f32() * 26.0
+                text(mut v, what, left, top, column - 100.0, 26.0, k.muted, sans(12.5, ui.FACE_REGULAR))
+                text(mut v, key, left + column - 110.0, top, 110.0, 26.0, k.text, ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Right))
+            }
+        }
+    }
+    v.on_input { move e => match e.kind { .Down { .. } => .Send(.HelpClose), .Wheel { .. } => .Take, _ => .Pass } }
 }
 
 priv fn fit_start(t: str, cells: u64) -> view str {
@@ -505,10 +564,11 @@ priv fn diff(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             }
             scrollbar(s, mut v)
         }
-        icons(s, mut v, s.header_icons())
         let (first, last) = s.window()
         let (from, to) = s.pictures_in(first, last)
         for at in from..to { if s.picture_open(at) { preview(s, mut v, at) } }
+        heads(s, mut v)
+        icons(s, mut v, s.header_icons())
     }
 }
 
@@ -612,6 +672,96 @@ priv fn checkers(mut v: ui.View<diffglass.state.Msg>, w: f32, h: f32) {
     }
 }
 
+/// The headers of files and the bars of unmodified lines, across the whole diff. Presses go through to
+/// the code below, which knows what is on every line.
+priv fn heads(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
+    let k = skin(s.light())
+    let w = s.picture_w()
+    let h = s.head_lines().to_f32() * ROW
+    v.stack("heads", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { blocks_input: false, clip_children: true }) }) { mut v =>
+        let (first, last) = s.window()
+        for i in first..last {
+            let row = s.line_row(i)
+            let second = s.lines.lines[i].left_at > 0
+            if s.doc.rows[row].kind != .HunkHeader || (second && i > first) { continue }
+            let y = (i.to_f64() * diffglass.state.ROW_H - s.scroll_y()).to_f32() - (if second { ROW } else { 0.0 })
+            let edge = if s.head_lines() > 1 { 5.0 } else { 0.0 }
+            rect(mut v, 8.0, y + edge, w - 16.0, h - 2.0 * edge, ink(k.bar), 6.0)
+            text(mut v, fitted(hunk_label(s, row), w - 48.0, 6.6), 22.0, y, w - 44.0, h, k.hunk, sans(12.0, ui.FACE_REGULAR))
+        }
+        for (f, y) in s.heads() { file_head(s, k, mut v, f, y, w, h) }
+    }
+}
+
+/// How wide `t` is in the 13 point text of a file header. The browser host cannot measure, so its page
+/// says how wide every letter is.
+priv fn width_of(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, t: str, font: ui.Font) -> f32 {
+    if s.letters.len() == 0 { return v.measure_text(t, font) }
+    let w: f32 = 0.0
+    let b: [u8] = t
+    // The bytes of other characters after their first take no room.
+    for c in b { w += if c >= 32 && c < 127 { s.letters[c.to_u64() - 32] } else if c >= 192 { 13.0f32 } else { 0.0f32 } }
+    w
+}
+
+priv fn file_head(s: diffglass.state.State, k: Skin, mut v: ui.View<diffglass.state.Msg>, at: u64, y: f32, w: f32, h: f32) {
+    let f = s.doc.files[at]
+    let closed = s.closed[at]
+    let viewed = s.viewed[at]
+    rect(mut v, 0.0, y, w, h, ink(k.bg), 0.0)
+    if y > 0.0 { rect(mut v, 0.0, y - 1.0, w, 1.0, ink(k.line), 0.0) }
+    rect(mut v, 0.0, y + h - 1.0, w, 1.0, ink(k.line), 0.0)
+
+    // From the right: the box, the preview, the counts, what else there is to say.
+    let end = w - diffglass.state.VIEWED_W
+    let mid = y + h / 2.0
+    rect(mut v, end + 4.0, mid - 7.0, 14.0, 14.0, if viewed { ink(k.green) } else { ink(k.thumb) }, 4.0)
+    if viewed { text(mut v, "✓", end + 3.0, y, 16.0, h, k.bg, ui.Font.aligned(10.5, ui.FACE_SEMIBOLD, .Center)) } else { rect(mut v, end + 5.0, mid - 6.0, 12.0, 12.0, ink(k.bg), 3.0) }
+    text(mut v, "Viewed", end + 25.0, y, 56.0, h, if viewed { k.text } else { k.muted }, sans(12.0, ui.FACE_REGULAR))
+    let right = end - 12.0
+    if !(diffglass.rich.kind_of(f.path) is .None) {
+        text(mut v, if diffglass.rich.is_on(s.doc, at) { "Source" } else { "Preview" }, end - diffglass.state.RICH_W, y, diffglass.state.RICH_W - 14.0, h, k.muted, ui.Font.aligned(12.0, ui.FACE_REGULAR, .Right))
+        right = end - diffglass.state.RICH_W - 4.0
+    }
+    for (n, sign, color) in [(f.added_count, "+", k.green), (f.removed_count, "-", k.red)] {
+        if n == 0 { continue }
+        let t = "$sign${count(n.to_u64())}"
+        let wide = t.len().to_f32() * 7.4 + 2.0
+        text(mut v, t, right - wide, y, wide, h, color, mono_right(12.0))
+        right -= wide + 6.0
+    }
+    let note = header_note(f, s.picture_of(at))
+    let hidden = if closed && f.row_count > 1 { "${count((f.row_count - 1).to_u64())} lines hidden" } else { "" }
+    let both = if note != "" && hidden != "" { "$note, $hidden" } else { "$note$hidden" }
+    if both != "" && right > 420.0 {
+        let wide = both.len().to_f32() * 6.4 + 4.0
+        text(mut v, both, right - wide - 4.0, y, wide, h, k.faint, ui.Font.aligned(11.5, ui.FACE_REGULAR, .Right))
+        right -= wide + 10.0
+    }
+
+    // The folder steps back behind the name.
+    let x = diffglass.state.NAME_X
+    let room = right - x - 12.0
+    let name = base_name(f.path)
+    let dir = f.path[0..f.path.len() - name.len()]
+    let font = sans(13.0, ui.FACE_MEDIUM)
+    let thin = sans(13.0, ui.FACE_REGULAR)
+    let dir_w = if dir.len() > 0 { width_of(s, mut v, dir, thin) } else { 0.0 }
+    let color = if viewed { k.muted } else { k.text }
+    let need = width_of(s, mut v, name, font)
+    if dir_w + need <= room {
+        text(mut v, dir, x, y, dir_w + 2.0, h, k.muted, thin)
+        text(mut v, name, x + dir_w, y, need + 2.0, h, color, font)
+    } else if need <= room {
+        // Too long: the end of the path says more than its start.
+        let cells = ((room - need) / 7.6).to_u64()
+        let short = if cells > 2 { "…${fit_start(dir, cells - 1)}" } else { "" }
+        let short_w = if short != "" { width_of(s, mut v, short, thin) } else { 0.0 }
+        text(mut v, short, x, y, short_w + 2.0, h, k.muted, thin)
+        text(mut v, name, x + short_w, y, need + 2.0, h, color, font)
+    } else { text(mut v, fitted(name, room, 7.6), x, y, room, h, color, font) }
+}
+
 /// One column of code with its line numbers.
 priv fn pane(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, key: str, side: diffglass.state.Side, w: f32, g: Grid) {
     let k = skin(s.light())
@@ -629,7 +779,7 @@ priv fn pane(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, key:
                     continue
                 }
                 gutter_row(s, mut v, i, at.to_u64(), side, y, gutter_w, g)
-                if at.to_u64() >= s.change.from && at.to_u64() < s.change.to { rect(mut v, 0.0, y, 3.0, ROW, ink(k.blue), 0.0) }
+                if at.to_u64() >= s.change.from && at.to_u64() < s.change.to { rect(mut v, gutter_w - 3.0, y, 2.0, ROW, ink(k.blue), 0.0) }
             }
             if side == .New { rect(mut v, 0.0, 0.0, 1.0, s.view_h(), ink(k.line), 0.0) }
         }
@@ -642,11 +792,11 @@ priv fn pane(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, key:
                     continue
                 }
                 code_row(s, mut v, i, at.to_u64(), side, y, code_w, g)
-                if s.doc.rows[at.to_u64()].kind != .HunkHeader && s.selected(side, i) is .Some(part) {
+                if s.doc.rows[at.to_u64()].kind != .HunkHeader && s.doc.rows[at.to_u64()].kind != .FileHeader && s.selected(side, i) is .Some(part) {
                     let (from, to, more) = part
                     let line = s.side_text(side, i)
                     let run = diffglass.cells.Cells {}
-                    let x0 = if s.doc.rows[at.to_u64()].kind == .FileHeader { diffglass.state.NAME_X } else { 6.0 - s.scroll_x }
+                    let x0 = 6.0 - s.scroll_x
                     // Half a cell past the end shows that the line break is selected too.
                     let left = std.num.max(x0 + run.seek(line, from).to_f32() * g.cell, 0.0)
                     let right = std.num.min(x0 + (run.seek(line, to).to_f32() + (if more { 0.5 } else { 0.0 })) * g.cell, code_w)
@@ -680,20 +830,18 @@ priv fn gutter_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>
     let r = s.doc.rows[row]
     let kind = kind_of(s, row)
     rect(mut v, 0.0, y, w, ROW, row_fill(k, kind, true), 0.0)
+    // Solid for added, striped for removed: not only a color tells them apart.
+    if kind == .Added { rect(mut v, 0.0, y, 4.0, ROW, ink(k.green), 0.0) }
+    if kind == .Removed { for j in 0..5u64 { rect(mut v, 0.0, y + 1.0 + j.to_f32() * 4.0, 4.0, 2.0, ink(k.red), 0.0) } }
     // A row that goes on has its number on its first line.
     let (from, _) = s.part(side, line)
     if from > 0 { return }
     if kind == .Note { text(mut v, "note", 0.0, y, w - 8.0, ROW, k.amber, mono_right(11.0)) }
     let old_no = s.old_no(row)
-    if old_no > 0 && side != .New { text(mut v, "$old_no", 0.0, y, g.no_w, ROW, k.faint, mono_right(11.0)) }
+    if old_no > 0 && side != .New { text(mut v, "$old_no", 4.0, y, g.no_w, ROW, if kind == .Removed { k.red } else { k.faint }, mono_right(12.0)) }
     if r.new_no > 0 && side != .Old {
-        let x = if side == .Both { g.no_w } else { 0.0 }
-        text(mut v, "${r.new_no}", x, y, g.no_w, ROW, if kind == .Added { k.green } else { k.faint }, mono_right(11.0))
-    }
-    match kind {
-        .Added => text(mut v, "+", w - 13.0, y, 10.0, ROW, k.green, g.font)
-        .Removed => text(mut v, "-", w - 13.0, y, 10.0, ROW, k.red, g.font)
-        _ => ()
+        let x = 4.0 + (if side == .Both { g.no_w } else { 0.0 })
+        text(mut v, "${r.new_no}", x, y, g.no_w, ROW, if kind == .Added { k.green } else { k.faint }, mono_right(12.0))
     }
 }
 
@@ -703,35 +851,11 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
     let fill = row_fill(k, kind_of(s, i), false)
     if fill.a > 0.0 { rect(mut v, 0.0, y, w, ROW, fill, 0.0) }
     match r.kind {
-        // Side by side, a header is written once: its name on the left, its note on the right.
-        .FileHeader => {
-            let at = r.file_idx.to_u64()
-            let f = s.doc.files[at]
-            let closed = s.closed[at]
-            let viewed = s.viewed[at]
-            let rich_w = if diffglass.rich.kind_of(f.path) is .None { 0.0 } else { diffglass.state.RICH_W }
-            if side != .New {
-                let room = w - diffglass.state.NAME_X - (if side == .Both { diffglass.state.VIEWED_W + rich_w + 230.0 } else { 6.0 })
-                text(mut v, if closed { "▸" } else { "▾" }, 4.0, y, 18.0, ROW, k.muted, ui.Font.aligned(15.0, ui.FACE_REGULAR, .Center))
-                text(mut v, fitted(f.path, room, 7.2), diffglass.state.NAME_X, y, room, ROW, if viewed { k.muted } else { k.text }, sans(12.5, ui.FACE_SEMIBOLD))
-            }
-            if side != .Old {
-                let end = w - diffglass.state.VIEWED_W
-                let note = header_note(f, i + 1 < s.doc.rows.len() && s.doc.rows[i + 1].kind == .Preview)
-                let hidden = if closed && f.row_count > 1 { "${count((f.row_count - 1).to_u64())} lines hidden" } else { "" }
-                text(mut v, if note != "" && hidden != "" { "$note, $hidden" } else { "$note$hidden" }, end - rich_w - 236.0, y, 224.0, ROW, k.muted, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right))
-                if rich_w > 0.0 { text(mut v, if diffglass.rich.is_on(s.doc, at) { "Source" } else { "Preview" }, end - rich_w, y, rich_w - 12.0, ROW, k.blue, ui.Font.aligned(11.5, ui.FACE_REGULAR, .Right)) }
-                rect(mut v, end + 8.0, y + 4.0, 12.0, 12.0, if viewed { ink(k.green) } else { ink(k.thumb) }, 3.0)
-                if viewed { text(mut v, "✓", end + 6.0, y, 16.0, ROW, k.bg, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center)) } else { rect(mut v, end + 9.0, y + 5.0, 10.0, 10.0, ink(k.raised), 2.0) }
-                text(mut v, "Viewed", end + 26.0, y, 56.0, ROW, if viewed { k.text } else { k.muted }, sans(11.5, ui.FACE_REGULAR))
-            }
-        }
-        .Preview => ()
+        .FileHeader | .HunkHeader | .Preview => ()
         .Note => {
             let (begin, _) = s.part(side, at_line)
             code_line(k, mut v, s.side_text(side, at_line), begin, [], false, y, 6.0 - s.scroll_x, g.cell, w, g.font)
         }
-        .HunkHeader => { if side != .New { text(mut v, fitted(hunk_label(s, i), w - 12.0, g.cell), 6.0, y, w, ROW, k.hunk, mono(12.0)) } }
         _ => {
             let line = s.side_text(side, at_line)
             let (begin, _) = s.part(side, at_line)
@@ -739,7 +863,8 @@ priv fn code_row(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>, 
             let marks = s.cache.marks(i)
             let rich = diffglass.rich.is_on(s.doc, r.file_idx.to_u64())
             if marks.len() > 0 && s.marked(i) {
-                let tint = if r.kind == .Added { ui.Color.from_rgb(k.plus, 0.42) } else { ui.Color.from_rgb(k.minus, 0.42) }
+                let color = if r.kind == .Added { k.plus } else { k.minus }
+                let tint = ink(over(over(k.bg, color, k.wash), color, k.word))
                 let run = diffglass.cells.Cells {}
                 let whole: view str = s.doc.row_text(i)
                 for m in marks {
@@ -767,9 +892,9 @@ pub fn hunk_label(s: diffglass.state.State, row: u64) -> str {
     // What git says the hunk is in.
     let at: u64 = 2
     while at + 1 < raw.len() && !std.bytes.starts_with(raw[at..raw.len()], "@@") { at += 1 }
-    let inside = if at + 2 < raw.len() { "  ${raw[at + 2..raw.len()]}" } else { "" }
+    let inside = if at + 2 < raw.len() { "   ${raw[at + 2..raw.len()].trim()}" } else { "" }
     let state = match load { .Wanted | .Loading => ", loading…", .Failed => ", not available", _ => "" }
-    "${if s.openable && load != .Failed { "▸ " } else { "" }}${count(n.to_u64())} unmodified line${if n == 1 { "" } else { "s" }}$state$inside"
+    "${if s.openable && load != .Failed { "↕  " } else { "" }}${count(n.to_u64())} unmodified line${if n == 1 { "" } else { "s" }}$state$inside"
 }
 
 priv fn scrollbar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
@@ -799,12 +924,10 @@ priv fn wheel(e: ui.InputEvent) -> ui.Reply<diffglass.state.Msg> {
 
 priv fn row_fill(k: Skin, kind: diffglass.parser.RowKind, gutter: bool) -> ui.Color {
     match kind {
-        .Added => ui.Color.from_rgb(k.plus, if gutter { k.wash_no } else { k.wash })
-        .Removed => ui.Color.from_rgb(k.minus, if gutter { k.wash_no } else { k.wash })
-        .FileHeader => ink(k.raised)
-        .HunkHeader => ui.Color.from_rgb(k.blue, if gutter { 0.10 } else { 0.07 })
-        .Note => ui.Color.from_rgb(k.hit, if gutter { 0.22 } else { 0.12 })
-        .Context | .Preview => ui.Color.clear()
+        .Added => ink(over(k.bg, k.plus, if gutter { k.wash_no } else { k.wash }))
+        .Removed => ink(over(k.bg, k.minus, if gutter { k.wash_no } else { k.wash }))
+        .Note => ink(over(k.bg, k.hit, if gutter { 0.18 } else { 0.10 }))
+        .Context | .Preview | .FileHeader | .HunkHeader => ui.Color.clear()
     }
 }
 
@@ -939,8 +1062,8 @@ priv fn notes_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>)
     let add = !s.selecting && s.selection is .Some(_)
     let n = s.notes.len()
     if !add && n == 0 { return }
-    let copy_w: f32 = 232.0
-    let add_w: f32 = 104.0
+    let copy_w: f32 = 208.0
+    let add_w: f32 = 88.0
     let w = 12.0 + (if add { add_w } else { 0.0 }) + (if n > 0 { copy_w } else { 0.0 }) + (if add && n > 0 { 6.0 } else { 0.0 })
     let x = diffglass.state.SIDE_W + (s.vw - diffglass.state.SIDE_W - w) / 2.0
     let place = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -955,10 +1078,10 @@ priv fn notes_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>)
                 bg: .Some(ink(k.bg)), hover_bg: .Some(ink(k.line)), color: .Some(ink(k.text)), radius: 6.0
                 font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
             })
-            if add { v.button_box("note_add", "Add note  M", .Fixed { pt: add_w }, .Fill, btn, .NoteOpen) }
+            if add { v.button_box("note_add", "Add note", .Fixed { pt: add_w }, .Fill, btn, .NoteOpen) }
             if n > 0 {
                 let what = if n == 1 { "1 note" } else { "${count(n)} notes" }
-                v.button_box("note_copy", if s.notes_copied { "Copied $what" } else { "Copy $what as a prompt  Y" }, .Fill, .Fill, btn, .NotesCopy)
+                v.button_box("note_copy", if s.notes_copied { "Copied $what" } else { "Copy $what as a prompt" }, .Fill, .Fill, btn, .NotesCopy)
             }
         }
     }
@@ -980,8 +1103,7 @@ priv fn note_editor(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg
         v.col("note_panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 88.0 }, gap: 8.0, style: panel }) { mut v =>
             v.stack("note_place", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 } }) { mut v =>
                 let place = d.note.place(s.doc)
-                text(mut v, fit_start(place, ((w - 170.0) / 7.0).to_u64()), 4.0, 0.0, w - 160.0, 24.0, k.muted, mono(11.5))
-                text(mut v, "Enter saves, Esc cancels", w - 176.0, 0.0, 156.0, 24.0, k.faint, ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right))
+                text(mut v, fit_start(place, ((w - 30.0) / 7.0).to_u64()), 4.0, 0.0, w - 20.0, 24.0, k.muted, mono(11.5))
             }
             v.row("note_line", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
                 let field = v.style(ui.Style { bg: .Some(ink(k.bg)), color: .Some(ink(k.text)), radius: 6.0, font: sans(13.0, ui.FACE_REGULAR) })
@@ -1002,9 +1124,9 @@ priv fn note_editor(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg
 priv fn palette(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     let k = skin(s.light())
     let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.5)) })
-    let w = std.num.min(PALETTE_W, std.num.max(s.vw - 32.0, 200.0))
+    let w = std.num.min(diffglass.state.PALETTE_W, std.num.max(s.vw - 32.0, 200.0))
     let x = (s.vw - w) / 2.0
-    v.stack("palette", ui.Box { w: .Fill, h: .Fill, style: scrim, pad: ui.Insets { left: x, top: PALETTE_TOP } }) { mut v =>
+    v.stack("palette", ui.Box { w: .Fill, h: .Fill, style: scrim, pad: ui.Insets { left: x, top: diffglass.state.PALETTE_TOP } }) { mut v =>
         let panel = v.style(ui.Style {
             overlay: true, blocks_input: true, bg: .Some(ink(k.raised)), radius: 10.0
             border_w: 1.0, border: .Some(ink(k.edge)), clip_children: true, pad: ui.Insets.all(8.0)
@@ -1021,7 +1143,7 @@ priv fn palette(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             v.stack("hits", ui.Box { w: .Fill, h: .Fixed { pt: list_h } }) { mut v =>
                 let inner = w - 18.0
                 if hits == 0 { text(mut v, "No matching files", 12.0, 0.0, inner - 24.0, row_h, k.muted, sans(13.0, ui.FACE_REGULAR)) }
-                if hits > 0 { rect(mut v, 0.0, s.palette.sel.to_f32() * row_h, inner, row_h, ui.Color.from_rgb(k.blue, 0.18), 6.0) }
+                if hits > 0 { rect(mut v, 0.0, s.palette.sel.to_f32() * row_h, inner, row_h, ink(over(k.raised, k.text, 0.10)), 6.0) }
                 for i in 0..hits { hit_line(mut v, s, s.palette.hits[i], i.to_f32() * row_h, inner) }
             }
             v.on_input { move e =>

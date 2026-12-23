@@ -17,7 +17,7 @@ priv fn work(jobs: std.sync.Channel<diffglass.loader.Job>, done: std.sync.Channe
 priv fn load_icons(mut s: diffglass.state.State, mut r: ui.app.Runner<ui.app.Main, diffglass.state.Msg>) needs { ui.WindowHost } {
     if s.icons.len() == 0 { for _i in 0..diffglass.icon_art.COUNT { s.icons.push(0) } }
     let side: u64 = 2 * diffglass.state.ICON.to_u64()
-    for spots in [s.tree_icons(), s.header_icons()] {
+    for spots in [s.tree_icons(), s.header_icons(), s.bar_icons()] {
         for p in spots {
             let at = p.icon.to_u64()
             if s.icons[at] != 0 { continue }
@@ -175,6 +175,16 @@ priv fn name_of(o: diffglass.origin.Origin) -> str {
     }
 }
 
+/// The diff's name in the top bar.
+priv fn title_of(o: diffglass.origin.Origin) -> str {
+    match o {
+        .Stdin => "Piped diff"
+        .File { path } => diffglass.view.base_name(path).to_owned()
+        .Link { pr } => pr.name()
+        .Git { plan } => if plan.what.starts_with("the changes ") { "Changes ${plan.what[12..plan.what.len()]}" } else if plan.what.starts_with("the staged ") { "Staged changes" } else { plan.what.clone() }
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
     let args = std.os.args()
     if args.len() > 0 && (args[0] == "-h" || args[0] == "--help") {
@@ -214,6 +224,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     }
     s.reloadable = o.again()
     s.openable = true
+    s.title = title_of(o)
     if o is .Git { .. } { s.empty = "No changes." }
     if o is .Link { pr } { std.sys.Stdio.eprintln("diffglass: fetching ${pr.name()}") }
     try {

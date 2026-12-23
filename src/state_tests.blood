@@ -1,7 +1,14 @@
 namespace diffglass.state
 
+/// Headings of one line, so that a test can tell lines from rows by counting.
+priv fn plain(os: Os) -> State {
+    let s = State.new(os)
+    s.airy = false
+    s
+}
+
 priv fn loaded(rows: u64, files: u64) -> State {
-    let s = State.new(.Web)
+    let s = plain(.Web)
     s.split = false
     s.wrap = false
     s.load(diffglass.stress.synth_diff(rows, files))
@@ -178,7 +185,7 @@ test "the scrollbar maps its track onto the document" {
 }
 
 test "messages on an empty app do nothing" {
-    let s = State.new(.Mac)
+    let s = plain(.Mac)
     send(mut s, .NextFile)
     send(mut s, .PrevFile)
     send(mut s, .Bottom)
@@ -228,7 +235,7 @@ test "split view keeps the top row, and scrolls and jumps by its own lines" {
 }
 
 test "a diff opens side by side" {
-    let s = State.new(.Mac)
+    let s = plain(.Mac)
     s.wrap = false
     s.load(diffglass.stress.synth_diff(500, 5))
     assert s.split && s.lines.file_starts.len() == 5 && s.content_h() == s.lines.lines.len().to_f64() * ROW_H
@@ -238,7 +245,7 @@ test "a diff opens side by side" {
 }
 
 test "split view survives a new document and an empty one" {
-    let s = State.new(.Mac)
+    let s = plain(.Mac)
     send(mut s, .ToggleSplit)
     assert s.split
     s.load(diffglass.stress.synth_diff(500, 5))
@@ -253,7 +260,7 @@ test "split view survives a new document and an empty one" {
 priv const SMALL: str = "--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n@@ -9,0 +10,1 @@\n+four five\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-x\n+y\n"
 
 priv fn small() -> State {
-    let s = State.new(.Web)
+    let s = plain(.Web)
     s.split = false
     s.wrap = false
     s.cell_w = 8.0
@@ -402,7 +409,7 @@ test "dragging past the edge scrolls until the button is up" {
 priv fn album(n: u64) -> State {
     let out = std.bytes.Bytes.new()
     for i in 0..n { out.push_str("diff --git a/$i.png b/$i.png\nindex 1111..2222 100644\nBinary files a/$i.png and b/$i.png differ\n") }
-    let s = State.new(.Mac)
+    let s = plain(.Mac)
     s.fetchable = true
     s.reduced = true
     s.vw = 1280.0
@@ -521,7 +528,7 @@ test "a notch during a jump goes on from what is on screen" {
 }
 
 priv fn forest() -> State {
-    let s = State.new(.Web)
+    let s = plain(.Web)
     s.load("--- a/a/one\n+++ b/a/one\n@@ -1 +1 @@\n-x\n+y\n--- a/a/two\n+++ b/a/two\n@@ -1 +1 @@\n-x\n+y\n--- a/z\n+++ b/z\n@@ -1 +1 @@\n-x\n+y\n")
     s
 }
@@ -617,7 +624,7 @@ test "a press on a header closes the file, and on its right end marks it viewed"
 }
 
 test "generated files start closed, and search opens them" {
-    let s = State.new(.Web)
+    let s = plain(.Web)
     s.load("--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1 +1 @@\n-old\n+needle\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-x\n+y\n")
     assert s.closed[0] && !s.closed[1]
     send(mut s, .FindQuery { text: "needle" })
@@ -627,7 +634,7 @@ test "generated files start closed, and search opens them" {
 priv const LONG: str = "--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n-aaaa bbbb cccc dddd eeee ffff gggg hhhh\n+short\n same\n-\tx\n+  x\n"
 
 priv fn narrow() -> State {
-    let s = State.new(.Web)
+    let s = plain(.Web)
     s.cell_w = 8.0
     // Two columns of 20 cells.
     s.vw = SIDE_W + 12.0 + 2.0 * (4.0 * 6.7 + 12.0 + 22.0 + 12.0 + 20.0 * 8.0 + 1.0)
@@ -672,7 +679,7 @@ test "hidden white space reads as unchanged and n goes past it" {
 }
 
 test "the theme follows the system until it is switched" {
-    let s = State.new(.Web)
+    let s = plain(.Web)
     assert !s.light()
     s.system_light = true
     assert s.light()
@@ -683,7 +690,7 @@ test "the theme follows the system until it is switched" {
 }
 
 test "the filter narrows the tree by words and by kind" {
-    let s = State.new(.Web)
+    let s = plain(.Web)
     s.load("diff --git a/src/One.rs b/src/One.rs\n--- a/src/One.rs\n+++ b/src/One.rs\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/docs/two.md b/docs/two.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/two.md\n@@ -0,0 +1 @@\n+x\ndiff --git a/src/three.rs b/src/three.rs\ndeleted file mode 100644\n--- a/src/three.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n")
     assert s.doc.files.len() == 3
     let tall = s.side_h()
@@ -715,7 +722,7 @@ test "choices and viewed files come back, but not for other changes" {
     send(mut s, .ToggleTheme)
     send(mut s, .ToggleViewed)
     assert s.outbox.len() == 3
-    let t = State.new(.Web)
+    let t = plain(.Web)
     t.recall(s.outbox[1..2])
     assert t.split && !t.wrap && t.light()
     t.known = [diffglass.saved.key_of(s.outbox[2].name) ?? 0]
@@ -748,7 +755,7 @@ test "a note stands under its lines, comes back, and goes away" {
     send(mut s, .NotesCopy)
     assert s.clip.contains("look here") && s.notes_copied
 
-    let t = State.new(.Web)
+    let t = plain(.Web)
     t.split = false
     t.wrap = false
     t.known = [diffglass.saved.key_of(s.outbox[0].name) ?? 0]
@@ -765,7 +772,7 @@ test "a note stands under its lines, comes back, and goes away" {
 }
 
 test "a note on a selection keeps its side and its file" {
-    let s = State.new(.Web)
+    let s = plain(.Web)
     s.wrap = false
     s.load("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n same\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n")
     send(mut s, .SelectAll)
@@ -776,7 +783,7 @@ test "a note on a selection keeps its side and its file" {
 
 test "a reload keeps the place, the closed files and the notes" {
     let head = "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n same\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n"
-    let s = State.new(.Web)
+    let s = plain(.Web)
     s.vh = 100.0
     s.wrap = false
     s.load(head.clone())
@@ -813,7 +820,7 @@ priv fn gappy_file(c: str) -> str {
 }
 
 test "a press on the header opens the unmodified lines" {
-    let s = State.new(.Web)
+    let s = plain(.Web)
     s.split = false
     s.load(GAPPY.clone())
     let shut = s.line_count()
@@ -849,7 +856,7 @@ test "a press on the header opens the unmodified lines" {
 }
 
 test "the whole file opens and closes, but not over a note" {
-    let s = State.new(.Web)
+    let s = plain(.Web)
     s.split = false
     s.openable = true
     s.load(GAPPY.clone())
@@ -887,7 +894,7 @@ test "the whole file opens and closes, but not over a note" {
 
 test "a preview keeps notes, search and the place, and comes back after a reload" {
     let text = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-1\n+2\n--- a/b.md\n+++ b/b.md\n@@ -2 +2 @@\n-*old*\n+**new** `x`\n"
-    let s = State.new(.Web)
+    let s = plain(.Web)
     s.split = false
     s.openable = true
     s.load(text.clone())
@@ -924,7 +931,7 @@ test "a preview keeps notes, search and the place, and comes back after a reload
 
 test "a wide table scrolls sideways while other lines wrap" {
     let cell = std.text.repeat("wide ", 12)
-    let s = State.new(.Web)
+    let s = plain(.Web)
     s.load("--- /dev/null\n+++ b/a.csv\n@@ -0,0 +1 @@\n+$cell,$cell,$cell,$cell\n")
     assert s.line_count() > 3 && s.scroll_x == 0.0
     send(mut s, .Wheel { dx: 50.0, dy: 0.0 })
@@ -935,4 +942,75 @@ test "a wide table scrolls sideways while other lines wrap" {
     assert s.scroll_x == 50.0
     send(mut s, .ToggleRich)
     assert s.scroll_x == 0.0
+}
+
+/// Two files with airy headings: `a` changes lines 5 and 6 to 7 in hunks that touch, `b` is new.
+priv fn airy() -> State {
+    let s = State.new(.Web)
+    s.split = false
+    s.wrap = false
+    s.load("--- a/a\n+++ b/a\n@@ -5 +5 @@\n-five\n+FIVE\n@@ -6 +6,2 @@\n-six\n+SIX\n+seven\n--- /dev/null\n+++ b/b\n@@ -0,0 +1,2 @@\n+one\n+two\n")
+    s
+}
+
+test "headings take two lines, and a hunk header that hides nothing takes none" {
+    let s = airy()
+    // Heading, gap, five changed lines; heading, two lines.
+    assert s.line_count() == 2 + 2 + 5 + 2 + 2
+    assert s.lines.file_starts[1] == 9
+    assert diffglass.view.hunk_label(s, s.line_row(2)).starts_with("4 unmodified lines")
+    assert s.doc.rows[s.line_row(4)].kind == .Removed && s.doc.rows[s.line_row(6)].kind == .Removed
+    // The header that is not there leads to the line after it.
+    assert row_line(s, 4) == 6 && row_line(s, 9) == 11
+    assert s.side_text(.Both, 0) == "a" && s.side_text(.Both, 1) == ""
+    send(mut s, .SelectAll)
+    assert s.selected_text() == "a\nfive\nFIVE\nsix\nSIX\nseven\nb\none\ntwo\n"
+}
+
+test "the heading of the file on top stays until the next one pushes it out" {
+    let s = airy()
+    s.vh = TOP_H + 60.0
+    assert s.stuck() == .Some((0, 0.0)) && s.heads().len() == 1
+    send(mut s, .Wheel { dx: 0.0, dy: 100.0 })
+    assert s.stuck() == .Some((0, 0.0))
+    send(mut s, .Wheel { dx: 0.0, dy: 50.0 })
+    // The second file starts at 180.
+    assert s.stuck() == .Some((0, -10.0)) && s.stuck_h() == 30.0
+    let heads = s.heads()
+    assert heads.len() == 2 && heads[0] == (1, 30.0)
+    // A press on it is a press on that file, whatever is scrolled under it.
+    send(mut s, .SelectDown { side: .Both, col: 5.0, y: 10.0, end: 500.0, clicks: 1, extend: false })
+    assert s.closed[0] && !s.closed[1] && s.selection is .None
+    send(mut s, .SelectDown { side: .Both, col: 5.0, y: 10.0, end: 20.0, clicks: 1, extend: false })
+    assert s.viewed[0]
+}
+
+test "stepping to a change keeps clear of the heading that stays" {
+    let s = State.new(.Web)
+    s.split = false
+    s.vh = 300.0
+    let text = "--- a/a\n+++ b/a\n@@ -1,200 +1,200 @@\n"
+    for i in 0..100u64 { text = "$text c$i\n-x$i\n+y$i\n" }
+    s.load(move text)
+    send(mut s, .Bottom)
+    for _i in 0..40u64 {
+        send(mut s, .PrevChange)
+        let y = row_line(s, s.change.from).to_f64() * ROW_H - s.scroll_y()
+        assert y >= s.stuck_h().to_f64() && y < s.view_h().to_f64()
+    }
+}
+
+test "the menu closes for what it opens" {
+    let s = airy()
+    send(mut s, .ToggleMenu)
+    send(mut s, .ToggleWrap)
+    assert s.menu && s.wrap
+    let (x, y, w, h) = s.covered()
+    assert x + w <= s.vw && y >= TOP_H - 2.0 && h > 100.0
+    send(mut s, .HelpOpen)
+    assert !s.menu && s.help
+    send(mut s, .HelpClose)
+    send(mut s, .ToggleMenu)
+    send(mut s, .PaletteOpen)
+    assert !s.menu && s.palette.open
 }

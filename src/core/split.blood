@@ -29,6 +29,8 @@ pub struct Layout {
     pub split: bool = true
     /// Cells in a column; rows wider than that wrap. 0 never wraps.
     pub cols: u64 = 0
+    /// Headers of files and gaps take two lines, and hunk headers that hide nothing take none.
+    pub airy: bool = false
 }
 
 /// "\ No newline at end of file": it belongs to the row above it, on that row's side.
@@ -82,9 +84,14 @@ pub fn lay_out(doc: diffglass.parser.DiffDoc, how: Layout, closed: [bool], mates
             }
             continue
         }
+        if how.airy && r.kind == .HunkHeader {
+            if !diffglass.gap.joins(doc, i) { head(mut out, i.to_u32(), how) }
+            i += 1
+            continue
+        }
         if r.kind == .FileHeader { out.file_starts.push(out.lines.len().to_u32()) }
         let shut = r.kind == .FileHeader && is_closed(closed, r.file_idx)
-        if shut { out.lines.push(Line { left: i.to_u32(), right: i.to_u32() }) } else { push(mut out, doc, i.to_u32(), i.to_u32(), how) }
+        if r.kind == .FileHeader { head(mut out, i.to_u32(), how) } else { push(mut out, doc, i.to_u32(), i.to_u32(), how) }
         i += 1
         if r.kind == .FileHeader {
             let f = r.file_idx.to_u64()
@@ -101,8 +108,13 @@ priv fn is_closed(closed: [bool], f: u32) -> bool { f.to_u64() < closed.len() &&
 /// from its bottom.
 priv fn open(mut out: Lines, doc: diffglass.parser.DiffDoc, g: diffglass.gap.Gap, how: Layout) {
     for at in g.row..g.row + g.top { push(mut out, doc, at, at, how) }
-    if g.left() > 0 { out.lines.push(Line { left: g.head, right: g.head }) }
+    if g.left() > 0 { head(mut out, g.head, how) }
     for at in g.row + g.n - g.bottom..g.row + g.n { push(mut out, doc, at, at, how) }
+}
+
+priv fn head(mut out: Lines, row: u32, how: Layout) {
+    out.lines.push(Line { left: row, right: row })
+    if how.airy { out.lines.push(Line { left: row, right: row, left_at: 1, right_at: 1 }) }
 }
 
 priv fn paired(mates: [u32], row: u64) -> bool { row < mates.len() && mates[row] < diffglass.space.NEAR }
