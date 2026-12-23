@@ -1,4 +1,4 @@
-// Writes the playground's service worker after a build. It keeps the whole playground, so that it works without a connection.
+// Writes the playground's service worker after a build. It keeps the playground, so that it works without a connection. The large Linux patch stays out.
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -25,7 +25,7 @@ export const offline = () => ({
   hooks: {
     'astro:build:done': ({ dir }) => {
       const root = fileURLToPath(dir), play = join(root, 'playground')
-      const keep = [...files(play), ...files(join(root, '_astro')), join(root, 'icon.svg')].filter(f => !f.endsWith('sw.js')).sort()
+      const keep = [...files(play), ...files(join(root, '_astro')), join(root, 'icon.svg')].filter(f => !f.endsWith('sw.js') && !f.endsWith('.gzip')).sort()
       const hash = createHash('sha256')
       for (const f of keep) hash.update(relative(root, f)).update(readFileSync(f))
       const urls = keep.map(f => relative(play, f)).map(f => f === 'index.html' ? './' : f)

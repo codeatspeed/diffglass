@@ -1,0 +1,26 @@
+---
+// A page of text: the guide and the benchmarks.
+import Layout from './layout.astro'
+const { title, description } = Astro.props
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
+---
+<Layout title={title} description={description}>
+  <header>
+    <a class="logo" href={base}><img src={`${base}icon.svg`} alt="" width="28" height="28">Diffglass</a>
+    <nav><a href={`${base}playground/`}>Playground</a><a href={`${base}guide/`}>Guide</a><a href={`${base}benchmarks/`}>Benchmarks</a></nav>
+  </header>
+  <main><slot /></main>
+</Layout>
+<style is:global>
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 20px; padding: 24px var(--side); }
+  .logo { display: flex; align-items: center; gap: 10px; font: 600 21px var(--display); text-decoration: none; }
+  nav { display: flex; gap: clamp(16px, 2.4vw, 32px); font-size: 17px; } nav a { text-decoration: none; padding: 8px 0; }
+  main { max-width: 940px; margin: 0 auto; padding: clamp(40px, 7vw, 96px) var(--side) 120px; }
+  main h1 { margin-bottom: .6em; font-size: clamp(2.7rem, 7vw, 5.6rem); letter-spacing: -.04em; }
+  main h2 { margin: 2.2em 0 .7em; font-size: clamp(1.7rem, 3vw, 2.4rem); scroll-margin-top: 24px; }
+  main p, main li { max-width: 42em; } main p { margin: 0 0 1em; } main ul { margin: 0 0 1em; padding-left: 1.2em; } main li { margin-bottom: .4em; }
+  main code { padding: .12em .38em; border-radius: 5px; background: var(--raised); font-size: .88em; } main pre { overflow-x: auto; padding: 18px 20px; border-radius: 10px; background: var(--raised) !important; } main pre code { padding: 0; background: none; }
+  .scroll { overflow-x: auto; margin: 0 0 1.8em; } main table { width: 100%; border-collapse: collapse; font-size: 16.5px; font-variant-numeric: tabular-nums; }
+  main th, main td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; } main th { color: var(--soft); font-weight: 500; } main thead:not(:has(th:not(:empty))) { display: none; }
+  main td:first-child { white-space: nowrap; }
+</style>

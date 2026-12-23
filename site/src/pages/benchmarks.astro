@@ -1,0 +1,26 @@
+---
+// The tables come straight from bench/results, and the text from bench/README.md.
+import Doc from '../doc.astro'
+import * as about from '../../../bench/README.md'
+import * as files from '../../../bench/results/files.md'
+import * as local from '../../../bench/results/local.md'
+import * as web from '../../../bench/results/web.md'
+import * as size from '../../../bench/results/size.md'
+import { html } from '../scripts/text'
+const text = (await html(about, 'bench')).replace(/<h1[\s\S]*?<\/h1>/, '')
+---
+<Doc title="Diffglass benchmarks" description="Every result of the Diffglass benchmarks, how they were measured, and how to run them yourself.">
+  <h1>Benchmarks</h1>
+  <p>Median times on an Apple M2 with a 60 Hz display. Every input is real and public. Diffglass does not win all of them.</p>
+  <h2 id="files">Patches and files</h2>
+  <p>From the command to the first screen of changes. Tools marked "prints all" have no viewer: their time is for the whole diff.</p>
+  <Fragment set:html={await html(files, 'bench/results')} />
+  <h2 id="local">In the browser, on your own computer</h2>
+  <Fragment set:html={await html(local, 'bench/results')} />
+  <h2 id="pull-requests">Public pull requests</h2>
+  <p>Diffglass was not hosted yet for this test. Its page came from the same computer, with a simulated network delay.</p>
+  <Fragment set:html={await html(web, 'bench/results')} />
+  <h2 id="size">Size after npm install</h2>
+  <Fragment set:html={await html(size, 'bench/results')} />
+  <Fragment set:html={text} />
+</Doc>

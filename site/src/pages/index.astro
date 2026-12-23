@@ -1,6 +1,7 @@
 ---
 import Layout from '../layout.astro'
 import Glass from '../components/Glass.astro'
+import Stress from '../components/Stress.astro'
 import Tour from '../components/Tour.astro'
 import Pixels from '../components/Pixels.astro'
 import Race from '../components/Race.astro'
@@ -8,10 +9,10 @@ import Install from '../components/Install.astro'
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
 const repo = 'https://github.com/codeatspeed/diffglass'
 ---
-<Layout title="Diffglass: see the edits that matter" description="A fast viewer for code changes. It finds the real edits and opens diffs with millions of lines, in a native Mac window or in your browser.">
+<Layout title="Diffglass: see the edits that matter" description="A fast viewer for code changes. It finds the real edits and opens diffs with more than a million lines, in a native Mac window or in your browser.">
   <header>
     <a class="logo" href={base}><img src={`${base}icon.svg`} alt="" width="28" height="28">Diffglass</a>
-    <nav><a href="#speed">Speed</a><a href={`${repo}/blob/main/docs/guide.md`}>Guide</a><a href={repo}>GitHub</a></nav>
+    <nav><a href="#speed">Speed</a><a href={`${base}guide/`}>Guide</a><a href={repo}>GitHub</a></nav>
   </header>
   <main>
     <Glass>
@@ -21,23 +22,25 @@ const repo = 'https://github.com/codeatspeed/diffglass'
       </div>
     </Glass>
 
+    <Stress />
+
     <Tour />
 
     <section id="speed" class="speed">
       <div class="top"><h2>1,466,983 lines.<br>Each pixel is one.</h2><p>This is every line of the patch from Linux 6.0 to 6.1. Diffglass opens it in about half a second.</p></div>
       <Pixels />
       <Race />
-      <p class="more">Small diffs open in about the same time in Diffglass and hunk. The difference shows when they get big. <a href={`${repo}/tree/main/bench`}>Run the benchmarks yourself</a>.</p>
+      <p class="more">Small diffs open in about the same time in Diffglass and hunk. The difference shows when they get big. <a href={`${base}benchmarks/`}>See every result and how to repeat it</a>.</p>
     </section>
 
-    <section class="get">
+    <section class="get" id="install">
       <h2>Look at<br>your own diff.</h2>
       <div class="ways">
         <div>
           <h3>In your terminal</h3>
           <Install />
           <p>Then run <code>diffglass</code> in a git repository. You need Node.js 20 or newer, and git.</p>
-          <p>On a Mac with Apple silicon and macOS 15, it opens a native window. Other computers use the browser.</p>
+          <p>On a Mac with Apple silicon and macOS 15 or newer, it opens a native window. Other computers use the browser.</p>
         </div>
         <div>
           <h3>In your browser</h3>
@@ -48,7 +51,7 @@ const repo = 'https://github.com/codeatspeed/diffglass'
       <p class="warning"><strong>Do not rely on it for critical work.</strong> Diffglass is written in <a href="https://github.com/anomalyco/blood">Blood</a>, a new language. Its authors call it early pre-alpha and say not to use it in production.</p>
     </section>
   </main>
-  <footer><span>Diffglass, MIT license</span><a href={repo}>Source</a><a href={`${repo}/issues`}>Report a bug</a></footer>
+  <footer><span>Diffglass, MIT license</span><a href={`${base}guide/`}>Guide</a><a href={`${base}benchmarks/`}>Benchmarks</a><a href={repo}>Source</a><a href={`${repo}/issues`}>Report a bug</a></footer>
 </Layout>
 <style>
   header { position: absolute; z-index: 2; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 24px var(--side); pointer-events: none; }

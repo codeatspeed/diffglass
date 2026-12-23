@@ -93,7 +93,7 @@ Median times on an Apple M2. The inputs are real and public. [Run the benchmarks
 |---|---|---|---|---|
 | **Diffglass** | **278 ms** | **332 ms** | **457 ms** | **314 MB** |
 | hunk | 326 ms | 2,980 ms | 6,742 ms | 4,013 MB |
-| delta, which prints all of it | 62 ms | 12,669 ms | 32,548 ms | 58 MB |
+| delta, which prints all of it | 62 ms | 12,669 ms | 32,547 ms | 58 MB |
 
 **Comparing two versions of a file.** The last four print text and open no viewer, so they are faster on small files:
 

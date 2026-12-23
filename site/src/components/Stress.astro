@@ -1,0 +1,169 @@
+---
+// The real tool, scrolled at any speed, with a count of the frames it draws on the visitor's own computer.
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
+---
+<section class="stress" id="stress">
+  <div class="top">
+    <h2>Try to make<br>it stutter.</h2>
+    <p>This is the real tool, scrolling through 50,000 generated lines. The frames are counted live, on your own device, once everything has loaded.</p>
+  </div>
+  <div class="screen">
+    <iframe title="Diffglass, scrolling through a large diff" data-app={`${base}playground/app/index.html`} tabindex="-1"></iframe>
+    <button class="cover" type="button" aria-label="Scroll it yourself"><span>Scroll it yourself</span></button>
+  </div>
+  <div class="desk">
+    <div class="drive">
+      <label for="speed-of-it">Speed</label>
+      <input id="speed-of-it" type="range" min="0" max="1000" value="0" aria-describedby="how-fast">
+      <output id="how-fast" for="speed-of-it">0 lines a second</output>
+    </div>
+    <dl>
+      <div><dt>Frames</dt><dd data-of="frames">0</dd></div>
+      <div class="late"><dt>Late frames</dt><dd data-of="late">0</dd></div>
+      <div><dt>Longest wait</dt><dd data-of="longest">0 ms</dd></div>
+      <div class="file"><dt>File</dt><dd data-of="file">–</dd></div>
+    </dl>
+    <div class="load">
+      <button class="linux" type="button"><strong>Now try it with Linux</strong><span>1,466,983 lines, a 10 MB download</span></button>
+      <button class="pause" type="button">Pause</button>
+    </div>
+  </div>
+</section>
+<style>
+  .stress { padding: clamp(90px, 13vw, 200px) 0 0; }
+  .top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 24px 48px; margin-bottom: clamp(32px, 4vw, 64px); padding: 0 var(--side); }
+  .top p { max-width: 24em; font-size: 20px; color: var(--soft); }
+  h2 { font-size: clamp(2.7rem, 7.4vw, 7.6rem); letter-spacing: -.04em; line-height: .92; }
+  .screen { position: relative; height: 76svh; overflow: hidden; border-block: 1px solid #383c38; background: #161616; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; transform-origin: 0 0; }
+  .cover { position: absolute; inset: 0; display: grid; place-items: end center; padding: 22px; border: 0; background: none; cursor: pointer; }
+  .cover span { padding: 11px 20px; border-radius: 10px; background: var(--text); color: var(--bg); font: 600 16px var(--body); box-shadow: 0 8px 30px #000a; opacity: 0; transition: opacity .15s; }
+  .cover:hover span, .cover:focus-visible span { opacity: 1; }
+  .using .cover { display: none; } .using { border-color: var(--add); }
+  .desk { display: grid; grid-template-columns: minmax(280px, 1.1fr) auto auto; align-items: center; gap: 24px 4vw; padding: 26px var(--side); background: var(--raised); border-bottom: 1px solid var(--line); }
+  .drive { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; align-items: baseline; }
+  label { font: 600 20px var(--display); } output { color: var(--soft); font-variant-numeric: tabular-nums; }
+  input { grid-column: 1 / -1; width: 100%; height: 44px; margin: 0; appearance: none; background: none; cursor: grab; }
+  input:active { cursor: grabbing; }
+  input::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--add) var(--at, 0%), #383c38 0); }
+  input::-moz-range-track { height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--add) var(--at, 0%), #383c38 0); }
+  input::-webkit-slider-thumb { appearance: none; width: 34px; height: 34px; margin-top: -11px; border: 0; border-radius: 9px; background: var(--text); box-shadow: 0 3px 12px #000a; }
+  input::-moz-range-thumb { width: 34px; height: 34px; border: 0; border-radius: 9px; background: var(--text); box-shadow: 0 3px 12px #000a; }
+  dl { display: flex; gap: clamp(18px, 2.2vw, 36px); margin: 0; } dt { color: var(--soft); font-size: 15px; white-space: nowrap; }
+  dd { margin: 0; min-width: 3.4em; font: 600 clamp(1.5rem, 2.1vw, 2.1rem)/1.2 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .file dd { min-width: 6.4em; } .late dd { color: var(--add); } .late.some dd { color: var(--del); }
+  .load { display: flex; gap: 10px; }
+  .load button { min-height: 56px; padding: 8px 20px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--text); font: 600 16px var(--body); cursor: pointer; }
+  .load .linux { display: grid; justify-items: start; border-color: transparent; background: var(--text); color: var(--bg); text-align: left; line-height: 1.25; }
+  .linux span { font-weight: 400; font-size: 14px; } .linux:hover { background: var(--add); } .pause:hover { border-color: var(--add); color: var(--add); }
+  .linux:disabled { background: var(--add-row); color: var(--text); cursor: default; }
+  @media (max-width: 1240px) { .desk { grid-template-columns: 1fr auto; } .drive { grid-column: 1 / -1; } }
+  @media (max-width: 760px) {
+    .screen { height: 62svh; } .desk { grid-template-columns: minmax(0, 1fr); padding-block: 18px 26px; }
+    dl { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; } .linux { flex: 1; }
+  }
+</style>
+<script>
+  type Place = [file: number, files: number, line: number, lines: number, edge: number]
+  type Tool = Window & { diffglassPlace?: () => Place | null, WheelEvent: typeof WheelEvent }
+  const root = document.querySelector<HTMLElement>('.stress')!, box = root.querySelector<HTMLElement>('.screen')!
+  const frame = box.querySelector('iframe')!, dial = root.querySelector('input')!, says = root.querySelector('output')!
+  const linux = root.querySelector<HTMLButtonElement>('.linux')!, pause = root.querySelector<HTMLButtonElement>('.pause')!
+  const out = (name: string) => root.querySelector<HTMLElement>(`[data-of=${name}]`)!
+  const ROW = 20, SLOWEST = 20
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const number = (n: number) => Math.round(n).toLocaleString('en-US')
+
+  // Narrow screens get the tool at the size of a small window, made smaller.
+  const fit = () => {
+    const w = box.clientWidth, scale = Math.min(1, w / 760)
+    frame.style.width = `${w / scale}px`
+    frame.style.height = `${box.clientHeight / scale}px`
+    frame.style.transform = scale < 1 ? `scale(${scale})` : ''
+  }
+  new ResizeObserver(fit).observe(box)
+
+  // The dial grows by factors, so that both slow and absurd speeds are easy to pick.
+  // At the end of it, the whole diff goes by in six seconds.
+  let fastest = 5000, speed = 0, running = !still, touched = false, down = 1
+  const set = (at: number) => {
+    speed = SLOWEST * (fastest / SLOWEST) ** (at / 1000)
+    dial.value = String(at)
+    dial.style.setProperty('--at', `${at / 10}%`)
+    const round = 10 ** Math.max(0, Math.floor(Math.log10(speed)) - 1)
+    says.textContent = `${number(Math.round(speed / round) * round)} lines a second`
+  }
+  const run = (on: boolean) => { running = on; pause.textContent = on ? 'Pause' : 'Play'; last = 0 }
+  dial.oninput = () => { touched = true; set(+dial.value); if (!running) run(true); box.classList.remove('using') }
+  pause.onclick = () => { run(!running); box.classList.remove('using') }
+
+  // A frame is late when it took more than one and a half times as long as this display's frames do.
+  let seen = false, loop = 0, last = 0, first = 0, frames = 0, late = 0, longest = 0, period = 0, told = 0, lines = 0
+  let gaps: number[] = [], began = 0
+  const reset = () => { last = first = frames = late = longest = 0; gaps = []; period = 0 }
+  const count = (gap: number) => {
+    if (gaps.length < 40) {
+      gaps.push(gap)
+      if (gaps.length < 40) return
+      period = gaps.slice().sort((a, b) => a - b)[20]
+      for (const g of gaps) tally(g)
+    } else tally(gap)
+  }
+  const tally = (gap: number) => { frames++; if (gap > period * 1.5) late++; longest = Math.max(longest, gap) }
+  const tell = (place: Place) => {
+    out('frames').textContent = frames || !running ? number(frames) : 'Loading'
+    out('late').textContent = number(late)
+    out('longest').textContent = `${Math.round(longest)} ms`
+    out('file').textContent = `${number(place[0])} of ${number(place[1])}`
+    root.querySelector('.late')!.classList.toggle('some', late > 0)
+  }
+  const step = (now: number) => {
+    loop = requestAnimationFrame(step)
+    const tool = frame.contentWindow as Tool | null, place = tool?.diffglassPlace?.()
+    if (!tool || !place) { last = 0; return }
+    const using = box.classList.contains('using')
+    if (!running && !using) { last = 0; tell(place); return }
+    // The count starts half a second after the last line has arrived.
+    if (place[3] !== lines) { lines = place[3]; reset(); first = now }
+    const loading = now - first < 500
+    if (last) {
+      const gap = now - last
+      if (!loading) count(gap)
+      if (!using) {
+        const most = Math.max(5000, place[3] / 6)
+        if (Math.abs(most - fastest) > 100) { fastest = most; set(+dial.value) }
+        began ||= now
+        if (!touched) set(Math.min(700, 100 + (now - began) / 10))
+        if (place[4] === 2) down = -1
+        else if (place[4] === 1) down = 1
+        const at = tool.document.getElementById('surface')
+        at?.dispatchEvent(new tool.WheelEvent('wheel', { deltaY: down * speed * ROW * Math.min(gap, 50) / 1000, clientX: frame.clientWidth * .7, clientY: frame.clientHeight / 2, bubbles: true, cancelable: true }))
+      }
+    }
+    last = now
+    if (now - told > 120) { told = now; tell(place) }
+  }
+  const watch = () => {
+    cancelAnimationFrame(loop)
+    last = 0
+    if (seen && !document.hidden) loop = requestAnimationFrame(step)
+  }
+  const open = (what: string) => { reset(); down = 1; frame.contentWindow!.location.replace(`${frame.dataset.app}?forget&${what}`) }
+  // It loads shortly before it can be seen, and rests when it cannot.
+  const near = new IntersectionObserver(([e]) => { if (e.isIntersecting) { near.disconnect(); open('stress') } }, { rootMargin: '60% 0px' })
+  near.observe(box)
+  new IntersectionObserver(([e]) => { seen = e.isIntersecting; watch() }, { threshold: .15 }).observe(box)
+  document.addEventListener('visibilitychange', watch)
+
+  linux.onclick = () => {
+    linux.disabled = true
+    linux.querySelector('strong')!.textContent = 'This is Linux 6.0 to 6.1'
+    linux.querySelector('span')!.textContent = '1,466,983 lines, headings included'
+    open('sample=linux')
+    run(true)
+  }
+  box.querySelector<HTMLButtonElement>('.cover')!.onclick = () => { box.classList.add('using'); frame.contentWindow!.focus() }
+  box.addEventListener('pointerleave', () => box.classList.remove('using'))
+  set(0)
+  if (still) run(false)
+</script>

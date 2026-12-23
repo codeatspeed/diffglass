@@ -1,7 +1,7 @@
 ---
 import Layout from '../layout.astro'
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
-const samples = [['reformatted', 'Reformatted'], ['moved', 'Moved code'], ['pictures', 'Image and table'], ['release', '258 files']]
+const samples = [['reformatted', 'Reformatted'], ['moved', 'Moved code'], ['pictures', 'Image and table'], ['release', '258 files'], ['linux', 'Linux 6.1 (10 MB)']]
 ---
 <Layout title="Diffglass playground" description="Try Diffglass in your browser. Drop a patch on it. Nothing is uploaded, and it works without a connection.">
   <div class="page">
@@ -12,7 +12,7 @@ const samples = [['reformatted', 'Reformatted'], ['moved', 'Moved code'], ['pict
         <button type="button" data-sample="">Your own diff</button>
       </nav>
       <span class="offline" role="status"></span>
-      <a class="get" href="https://github.com/codeatspeed/diffglass#install">Install</a>
+      <a class="get" href={`${base}#install`}>Install</a>
     </header>
     <p class="narrow">Diffglass needs a wider screen. Open this page on a computer to try it properly.</p>
     <iframe title="Diffglass" src="about:blank" allow="clipboard-write" data-app={`${base}playground/app/index.html`}></iframe>

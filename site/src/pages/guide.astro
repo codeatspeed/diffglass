@@ -1,0 +1,8 @@
+---
+import Doc from '../doc.astro'
+import * as guide from '../../../docs/guide.md'
+import { html } from '../scripts/text'
+---
+<Doc title="Diffglass guide" description="All keys of Diffglass, and how code comparison, notes, reviews and private repositories work.">
+  <Fragment set:html={await html(guide, 'docs')} />
+</Doc>

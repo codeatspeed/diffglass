@@ -12,8 +12,8 @@ index 883ef72..df5d44d 100644
 +    {
 +      cache: true,
 +      retries: 5,
-+      query,
-+    },
++      query
++    }
 +  )
    log.info('loaded', users.length)
 -  return users.filter(u => u.active).map(u => ({ id: u.id, name: u.name }))
