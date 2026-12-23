@@ -46,6 +46,7 @@ it. A file that was both renamed and edited can show as one deleted and one adde
 | `S` | one column, or side by side as at the start |
 | `W` | wrap long lines, or let them run on |
 | `I` | ignore changes that are only white space |
+| `X` | compare code, as at the start, or line by line |
 | `M` | write a note on the selected lines, or on the change `N` went to |
 | `Y` | copy all notes as one prompt for a coding agent |
 | `.` `,` | next and previous comment of a pull request |
@@ -64,6 +65,11 @@ moves the diff directly.
 
 The heading of the file you are in stays at the top. Click a file's heading to close or open it, or its "Viewed" box when you are done with it. Lock files,
 minified code and other generated files start closed; a search opens them when it finds something inside.
+
+Changes are looked for in the code, whatever its line breaks: a call that was spread over five lines is still the same call, and
+only what is new in it is marked. Lines that were only wrapped or indented differently are paler. Side by side, a changed line stands
+next to the line it was. Where indentation has a meaning, as in Python or YAML, a change of it counts. This works on
+tokens and not on a full syntax tree, since a diff shows only fragments; edits of more than 256 lines are compared line by line.
 
 Code that moved, within a file or to another one, has a color of its own and says where it came from or went to; click that to go
 there. It has to be three lines or more, and may be indented differently. The settings turn this off.
