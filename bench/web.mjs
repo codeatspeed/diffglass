@@ -3,7 +3,8 @@
 // From opening the address to the first changes on screen, in a fresh Chrome with an empty cache, signed in nowhere.
 // Without PAGE, npm/web is served from this computer with 40 ms of delay and 50 Mbit/s for each file, since a local
 // file would arrive sooner than any website. PAGE is the address of a hosted copy instead. The diff itself comes
-// from GitHub each time. GitHub allows 60 such requests an hour without a token: 10 rounds and no more.
+// from GitHub each time. GitHub allows 60 requests an hour without a token, and each
+// pull request takes three or more, with its comments: 5 rounds an hour and no more.
 // See chrome.mjs for how it measures.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -44,6 +45,12 @@ for (let round = 0; round < ROUNDS; round++) for (const [pull, size] of Object.e
   const name = `[${pull.replace('/pull/', '#')}](https://github.com/${pull}): ${size}`
   rows[name] ??= Object.fromEntries(sites.map(s => [s, []]))
   rows[name][site].push(got)
+  // An error is red too, and would count as the first changes.
+  if (site === 'Diffglass' && !await t.run('globalThis.diffglassPlace?.()?.[3] > 1')) {
+    console.error(`Diffglass did not open ${pull}. GitHub's hourly limit is probably used up: https://api.github.com/rate_limit`)
+    await browser.close()
+    process.exit(1)
+  }
   await t.close()
 }
 const out = tables(rows, LIMIT, true)
