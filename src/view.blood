@@ -95,7 +95,13 @@ priv fn rect(mut v: ui.View<bdiff.state.Msg>, x: f32, y: f32, w: f32, h: f32, fi
 
 priv fn text(mut v: ui.View<bdiff.state.Msg>, t: str, x: f32, y: f32, w: f32, h: f32, color: u32, font: ui.Font) {
     if w <= 0.0 || t.len() == 0 { return }
-    let _ = v.paint_text(t, ui.PaintText { at: ui.Rect.new(x, y, w, h), color: ink(color), font })
+    let _ = v.paint_text(t, one_line(x, y, w, h, color, font))
+}
+
+/// One line centered in its box. Without `trim_cap`, macOS lays a box taller than 2.2 times the
+/// font out as a paragraph and starts it at the top edge; the browser centers either way.
+fn one_line(x: f32, y: f32, w: f32, h: f32, color: u32, font: ui.Font) -> ui.PaintText {
+    ui.PaintText { at: ui.Rect.new(x, y, w, h), color: ink(color), font, trim_cap: true }
 }
 
 priv fn sans(pt: f32, face: u8) -> ui.Font { ui.Font.sized(pt, face) }
@@ -104,13 +110,19 @@ priv fn mono_right(pt: f32) -> ui.Font { ui.Font.aligned(pt, ui.FACE_MONO, .Righ
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────────────────────
 
+/// The left edge of the sidebar's title. The macOS window has no title bar of its own, so its
+/// close, minimize and zoom buttons sit on the sidebar's first 70 points.
+fn side_title_x(os: bdiff.state.Os) -> f32 {
+    match os { .Mac => 84.0, .Web => 16.0 }
+}
+
 priv fn sidebar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
     let w = bdiff.state.SIDE_W
     let st = v.style(ui.Style { bg: .Some(ink(PANEL)), clip_children: true, pad: ui.Insets.zero() })
     v.col("side", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: st }) { mut v =>
         v.stack("side_head", ui.Box { w: .Fill, h: .Fixed { pt: bdiff.state.TOP_H } }) { mut v =>
-            text(mut v, "Files", 16.0, 0.0, 80.0, bdiff.state.TOP_H, TEXT, sans(13.0, ui.FACE_SEMIBOLD))
-            text(mut v, count(s.doc.files.len()), 60.0, 0.0, w - 76.0, bdiff.state.TOP_H, FAINT, mono_right(11.0))
+            text(mut v, "Files", side_title_x(s.os), 0.0, 80.0, bdiff.state.TOP_H, TEXT, sans(13.0, ui.FACE_SEMIBOLD))
+            text(mut v, count(s.doc.files.len()), w - 96.0, 0.0, 80.0, bdiff.state.TOP_H, FAINT, mono_right(11.0))
             rect(mut v, 0.0, bdiff.state.TOP_H - 1.0, w, 1.0, ink(LINE), 0.0)
         }
         v.stack("files", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
@@ -204,7 +216,7 @@ priv fn top_bar(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
         let btn = v.style(ui.Style {
             bg: .Some(ink(RAISED)), hover_bg: .Some(ink(LINE)), color: .Some(ink(TEXT))
             border_w: 1.0, border: .Some(ink(LINE)), radius: 6.0
-            font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero()
+            font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.zero(), text_trim: .Cap
         })
         v.col("find_box", ui.Box { w: .Fixed { pt: 132.0 }, h: .Fill, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
             v.button_box("find", if s.os == .Mac { "Jump  ⌘K" } else { "Jump  ⌘K / ^K" }, .Fill, .Fill, btn, .PaletteOpen)
@@ -465,7 +477,7 @@ priv fn welcome(s: bdiff.state.State, mut v: ui.View<bdiff.state.Msg>) {
                     v.text_box("body", "It stays in this tab. Nothing is uploaded.", .Fill, .Fixed { pt: 20.0 }, body)
                     let btn = v.style(ui.Style {
                         bg: .Some(ink(BLUE)), hover_bg: .Some(ink(0x8ABAFF)), color: .Some(ink(0x0B1220)), radius: 8.0
-                        font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.zero()
+                        font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), pad: ui.Insets.zero(), text_trim: .Cap
                     })
                     v.button_box("stress", "Load 50k-Line Stress Test", .Fill, .Fixed { pt: 40.0 }, btn, .LoadStress)
                 }

@@ -17,3 +17,12 @@ test "names come from the end of a path" {
     assert base_name("a/b/c.rs") == "c.rs"
     assert base_name("c.rs") == "c.rs"
 }
+
+test "text is centered in boxes of any height" {
+    assert one_line(0.0, 0.0, 80.0, bdiff.state.TOP_H, 0xFFFFFF, ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).trim_cap
+}
+
+test "the sidebar title clears the macOS window buttons" {
+    assert side_title_x(.Mac) >= 78.0
+    assert side_title_x(.Web) == 16.0
+}
