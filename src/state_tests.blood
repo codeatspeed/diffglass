@@ -670,3 +670,41 @@ test "hidden white space reads as unchanged and n goes past it" {
     send(mut s, .ToggleSpace)
     assert !s.calm(5)
 }
+
+test "the theme follows the system until it is switched" {
+    let s = State.new(.Web)
+    assert !s.light()
+    s.system_light = true
+    assert s.light()
+    send(mut s, .ToggleTheme)
+    assert !s.light() && s.theme == .Some(false)
+    send(mut s, .ToggleTheme)
+    assert s.light() && s.theme is .None
+}
+
+test "the filter narrows the tree by words and by kind" {
+    let s = State.new(.Web)
+    s.load("diff --git a/src/One.rs b/src/One.rs\n--- a/src/One.rs\n+++ b/src/One.rs\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/docs/two.md b/docs/two.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/two.md\n@@ -0,0 +1 @@\n+x\ndiff --git a/src/three.rs b/src/three.rs\ndeleted file mode 100644\n--- a/src/three.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n")
+    assert s.doc.files.len() == 3
+    let tall = s.side_h()
+    send(mut s, .FilterOpen)
+    assert s.filter.typing && s.side_h() == tall - FILTER_H
+    send(mut s, .FilterQuery { text: "one RS" })
+    assert s.listed(0) && !s.listed(1) && !s.listed(2)
+    send(mut s, .FilterQuery { text: "rs" })
+    // j goes past what the tree does not show.
+    send(mut s, .NextFile)
+    assert s.active == 2
+    send(mut s, .NextFile)
+    assert s.active == 2
+    send(mut s, .FilterKind { kind: ADDED })
+    assert s.tree.shown.len() == 0
+    send(mut s, .FilterQuery { text: "" })
+    assert s.listed(1) && !s.listed(0)
+    send(mut s, .FilterKind { kind: DELETED })
+    assert s.listed(1) && s.listed(2) && !s.listed(0)
+    send(mut s, .FilterDone)
+    assert s.filter.open && !s.filter.typing
+    send(mut s, .FilterClose)
+    assert s.listed(0) && !s.filter.open && s.side_h() == tall
+}

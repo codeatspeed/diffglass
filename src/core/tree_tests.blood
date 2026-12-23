@@ -3,7 +3,9 @@ namespace diffglass.tree
 priv fn of(paths: [str]) -> Tree {
     let files: Vec<diffglass.parser.FileEntry> = []
     for p in paths { files.push(diffglass.parser.FileEntry { path: p.clone(), added_count: 2, removed_count: 1 }) }
-    build(files)
+    let all: Vec<u32> = []
+    for i in 0..paths.len() { all.push(i.to_u32()) }
+    build(files, all)
 }
 
 /// The lines on screen, two spaces a level, folders with a slash.
@@ -53,4 +55,13 @@ test "odd paths and endless folders do no harm" {
     let t = of(paths)
     assert t.place.len() == 104
     assert !of([]).has_folders()
+}
+
+test "a tree of some files keeps their numbers and leaves the rest without a line" {
+    let files: Vec<diffglass.parser.FileEntry> = []
+    let p: [str] = ["a/b/1", "a/c/2", "a/c/3", "d"]
+    for x in p { files.push(diffglass.parser.FileEntry { path: x.clone() }) }
+    let t = build(files, [1u32, 2])
+    assert drawn(t, p) == "a/c/\n  2\n  3\n"
+    assert t.place[0] == NONE && t.place[1] == 1 && t.place[2] == 2 && t.place[3] == NONE
 }

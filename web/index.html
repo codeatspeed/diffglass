@@ -2,19 +2,21 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <title>Diffglass</title>
 <link rel="icon" href="data:,">
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f13; }
+  :root { color-scheme: dark; --bg: #0d0f13; --panel: #13161c; --note: #1b1f27; --text: #d7dce5; --bad: #3a1d20; --bad-text: #ffb4b0; }
+  :root.light { color-scheme: light; --bg: #fff; --panel: #f6f7f9; --note: #eceff3; --text: #1f2430; --bad: #fde7e7; --bad-text: #a3232b; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
   #surface { position: fixed; inset: 0; outline: none; }
   #icons { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   #pictures { position: absolute; overflow: hidden; pointer-events: none; }
   #pictures div { position: absolute; overflow: hidden; }
   #pictures img { position: absolute; left: 0; top: 0; }
   #pictures .solid img { background: repeating-conic-gradient(#d9dde3 0 25%, #f0f2f5 0 50%) 0 0 / 24px 24px; }
-  #error { position: fixed; inset: auto 16px 16px; padding: 10px 14px; border-radius: 8px; background: #3a1d20; color: #ffb4b0; font: 13px system-ui; }
-  #error[data-kind=note] { background: #1b1f27; color: #d7dce5; }
+  #error { position: fixed; inset: auto 16px 16px; padding: 10px 14px; border-radius: 8px; background: var(--bad); color: var(--bad-text); font: 13px system-ui; }
+  #error[data-kind=note] { background: var(--note); color: var(--text); }
 </style>
 <div id="surface" data-capture-scroll="true" tabindex="-1">
   <canvas id="back"></canvas>

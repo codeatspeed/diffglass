@@ -10,6 +10,12 @@ pub const SIDE_PAD: f32 = 8.0
 /// The panel of totals under the file tree: its title, and with its lines.
 pub const STATS_TITLE_H: f32 = 36.0
 pub const STATS_H: f32 = 172.0
+/// The bar over the file tree that narrows it.
+pub const FILTER_H: f32 = 38.0
+/// What `Filter.kinds` can ask for. Renamed files count as modified.
+pub const ADDED: u8 = 1
+pub const MODIFIED: u8 = 2
+pub const DELETED: u8 = 4
 /// The "Viewed" box takes this much of a file header's right end.
 pub const VIEWED_W: f32 = 88.0
 /// Where a file header's name starts, after its arrow and icon.
@@ -64,6 +70,16 @@ pub enum Msg {
     /// Closes every folder, or opens them all when none is open.
     FoldAll
     ToggleStats
+    /// Dark or light.
+    ToggleTheme
+    /// Shows the bar that narrows the file tree and types into it.
+    FilterOpen
+    /// Leaves the tree as narrow as it is and gives the keys back to the diff.
+    FilterDone
+    FilterClose
+    FilterQuery { text: str }
+    /// Adds a kind of file to the ones shown, or takes it out; none means all.
+    FilterKind { kind: u8 }
     /// Scrollbar press or drag at `y` points from the top of the track.
     ThumbDown { y: f32 }
     ThumbMove { y: f32 }
@@ -133,6 +149,14 @@ pub struct Palette {
     pub sel: u64 = 0
 }
 
+pub struct Filter {
+    pub open: bool = false
+    /// Letters go to its field.
+    pub typing: bool = false
+    pub query: str = ""
+    pub kinds: u8 = 0
+}
+
 pub struct State {
     pub os: Os
     pub doc: diffglass.parser.DiffDoc = diffglass.parser.DiffDoc {}
@@ -151,6 +175,10 @@ pub struct State {
     priv file_icons: Vec<u32> = []
     pub tree: diffglass.tree.Tree = diffglass.tree.Tree {}
     pub stats_open: bool = true
+    pub filter: Filter = Filter {}
+    /// What the system uses, and what the reader chose instead.
+    pub system_light: bool = false
+    pub theme: Option<bool> = .None
     pub side_scroll: f32 = 0.0
     /// The sidebar's active-file indicator, in list points.
     pub marker: motion.Value = motion.rest(0.0)
@@ -291,8 +319,12 @@ pub fn State.thumb(s: State) -> (f32, f32) {
 
 /// The height of the totals. A low window keeps the room for files.
 pub fn State.stats_h(s: State) -> f32 { if s.stats_open && s.view_h() >= 2.5 * STATS_H { STATS_H } else { STATS_TITLE_H } }
+pub fn State.filter_h(s: State) -> f32 { if s.filter.open { FILTER_H } else { 0.0 } }
 /// The height of the file tree.
-pub fn State.side_h(s: State) -> f32 { std.num.max(s.view_h() - s.stats_h(), 0.0) }
+pub fn State.side_h(s: State) -> f32 { std.num.max(s.view_h() - s.stats_h() - s.filter_h(), 0.0) }
+/// Whether file `f` has a line in the tree, or a closed folder that stands for it.
+pub fn State.listed(s: State, f: u64) -> bool { f < s.tree.place.len() && s.tree.place[f] != diffglass.tree.NONE }
+pub fn State.light(s: State) -> bool { s.theme ?? s.system_light }
 
 /// The tree lines on screen, `first..last`.
 pub fn State.side_window(s: State) -> (u64, u64) {
@@ -340,7 +372,8 @@ pub fn State.load(mut s: State, move text: str) {
     s.side_scroll = 0.0
     s.glide = motion.rest(0.0)
     s.active = 0
-    s.tree = diffglass.tree.build(s.doc.files)
+    s.filter = Filter {}
+    s.tree = diffglass.tree.build(s.doc.files, picked(s))
     s.marker = motion.rest(marker_y(s))
     s.last_ns = 0
     s.dragging = false
@@ -420,6 +453,32 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.stats_open = !s.stats_open
             s.side_scroll = std.num.min(s.side_scroll, side_max(s))
         }
+        .ToggleTheme => {
+            let light = !s.light()
+            // Back at what the system uses, it follows the system again.
+            s.theme = if light == s.system_light { .None } else { .Some(light) }
+        }
+        .FilterOpen => {
+            if s.has_doc() {
+                s.filter.open = true
+                s.filter.typing = true
+                s.side_scroll = std.num.min(s.side_scroll, side_max(s))
+                cmds.focus(filter_field())
+            }
+        }
+        .FilterDone => { s.filter.typing = false; cmds.focus(ui.Id.none()) }
+        .FilterClose => {
+            let narrow = s.filter.query != "" || s.filter.kinds != 0
+            s.filter = Filter {}
+            if narrow { regrow(mut s) }
+            cmds.focus(ui.Id.none())
+        }
+        .FilterQuery { text } => { s.filter.query = move text; regrow(mut s) }
+        .FilterKind { kind } => {
+            s.filter.kinds ^= kind
+            regrow(mut s)
+            if !s.filter.typing { cmds.focus(ui.Id.none()) }
+        }
         .ThumbDown { y } => {
             let (top, h) = s.thumb()
             if h > 0.0 {
@@ -431,8 +490,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ThumbMove { y } => { if s.dragging { thumb_to(mut s, y) } }
         .ThumbUp => s.dragging = false
-        .NextFile => { if s.active + 1 < s.doc.files.len() { jump(mut s, s.active + 1) } }
-        .PrevFile => { if s.active > 0 { jump(mut s, s.active - 1) } }
+        .NextFile => step_file(mut s, true)
+        .PrevFile => step_file(mut s, false)
         .Lines { n } => scroll_to(mut s, s.scroll_y() + n.to_f64() * ROW_H)
         .Pages { n } => {
             let page = std.num.max(s.view_h().to_f64() - 2.0 * ROW_H, ROW_H)
@@ -579,6 +638,11 @@ pub fn palette_field() -> ui.Id {
 /// The id of the search bar's text field.
 pub fn find_field() -> ui.Id {
     ui.key("root").child("find").child("find_panel").child("find_query")
+}
+
+/// The id of the filter's text field.
+pub fn filter_field() -> ui.Id {
+    ui.key("root").child("app").child("side").child("filter_bar").child("filter_query")
 }
 
 priv fn top_row(s: State) -> u64 {
@@ -1009,14 +1073,46 @@ priv fn activate(mut s: State, f: u64) {
 
 /// The active file's line in the tree, or its closed folder's, in list points.
 priv fn marker_y(s: State) -> f32 {
-    if s.active < s.tree.place.len() { s.tree.place[s.active].to_f32() * SIDE_ROW_H } else { 0.0 }
+    if s.listed(s.active) { s.tree.place[s.active].to_f32() * SIDE_ROW_H } else { 0.0 }
 }
 
 /// Keeps the active file in the list's view; the list itself does not animate.
 priv fn show_marker(mut s: State) {
+    if !s.listed(s.active) { return }
     let y = marker_y(s)
     let low = y + SIDE_ROW_H + 2.0 * SIDE_PAD - s.side_h()
     s.side_scroll = std.num.clamp(std.num.min(std.num.max(s.side_scroll, low), y), 0.0, side_max(s))
+}
+
+/// The files the filter lets through.
+priv fn picked(s: State) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for f in 0..s.doc.files.len() {
+        let file = s.doc.files[f]
+        let kind = match file.status { .Added => ADDED, .Deleted => DELETED, _ => MODIFIED }
+        if s.filter.kinds != 0 && s.filter.kinds & kind == 0 { continue }
+        if diffglass.tree.has_words(file.path, s.filter.query) { out.push(f.to_u32()) }
+    }
+    out
+}
+
+/// Builds the tree again after its filter changed.
+priv fn regrow(mut s: State) {
+    s.tree = diffglass.tree.build(s.doc.files, picked(s))
+    s.side_scroll = 0.0
+    refold(mut s)
+    show_marker(mut s)
+}
+
+/// Goes to the next or previous file the filter lets through.
+priv fn step_file(mut s: State, forward: bool) {
+    let f = s.active
+    loop {
+        if if forward { f + 1 >= s.doc.files.len() } else { f == 0 } { return }
+        f = if forward { f + 1 } else { f - 1 }
+        if s.listed(f) { break }
+    }
+    jump(mut s, f)
 }
 
 /// After folders opened or closed: the indicator moves with its line, which did not travel.

@@ -21,6 +21,8 @@ a pull request: any that your [`gh`](https://cli.github.com) can read, or any pu
 | `C` `Shift+C` | close or open the file, or all files |
 | `Cmd+F` or `/` | search the diff; `Enter` and `Shift+Enter` step through it |
 | `Cmd+K` | jump to a file by name |
+| `F` | filter the file tree by words of the path, or by added, modified and deleted |
+| `T` | light or dark, following the system until you switch |
 | `S` | one column, or side by side as at the start |
 | `W` | wrap long lines, or let them run on |
 | `I` | ignore changes that are only white space |

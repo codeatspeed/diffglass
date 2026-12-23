@@ -53,8 +53,9 @@ fn App.parse(mut a: App) -> u32 {
 
 /// Bit 0: the stress button was pressed. Bit 1: the palette is open. Bit 2: the search bar is.
 /// Bit 3: the diff has image previews. Bit 4: something moves, so the next display frame paints.
+/// Bit 5: the theme is light. Bit 6: letters go to the file filter.
 fn App.status(a: App) -> u32 {
-    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 }) | (if a.s.moving() { 16u32 } else { 0u32 })
+    (if a.s.stress_wanted { 1u32 } else { 0u32 }) | (if a.s.palette.open { 2u32 } else { 0u32 }) | (if a.s.finding { 4u32 } else { 0u32 }) | (if a.s.doc.pictures.len() > 0 { 8u32 } else { 0u32 }) | (if a.s.moving() { 16u32 } else { 0u32 }) | (if a.s.light() { 32u32 } else { 0u32 }) | (if a.s.filter.typing { 64u32 } else { 0u32 })
 }
 
 /// Applies a message that did not come from the view.
@@ -195,6 +196,12 @@ pub fn warm() -> u32 {
 @export("diffglass_set_parse_us")
 pub fn set_parse_us(h: u64, us: u32) {
     let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.parse_us = us.to_u64(); a.surf.win.invalidate(); true }
+}
+
+/// Whether the system prefers light pages.
+@export("diffglass_system_light")
+pub fn system_light(h: u64, light: u32) {
+    let _ = std.hot.try_with_box_mut<App, bool>(h) { mut a => a.s.system_light = light != 0; a.surf.win.invalidate(); true }
 }
 
 /// The advance of one code cell, measured by the page in the font it will draw with.
@@ -344,7 +351,7 @@ pub fn icons(h: u64, mut out: [f32]) -> u32 {
         if !s.has_doc() || out.len() < 10 { return 0u32 }
         let side = diffglass.state.SIDE_W
         let top = diffglass.state.TOP_H
-        let head: [f32; 8] = [0.0, top, side, s.side_h(), side, top, s.picture_w(), s.view_h()]
+        let head: [f32; 8] = [0.0, top + s.filter_h(), side, s.side_h(), side, top, s.picture_w(), s.view_h()]
         for i in 0..8u64 { out[i] = head[i] }
         let n: u64 = 8
         for area in 0..2u64 {
@@ -355,7 +362,7 @@ pub fn icons(h: u64, mut out: [f32]) -> u32 {
             for p in spots {
                 out[n] = p.icon.to_f32()
                 out[n + 1] = head[area * 4] + p.x
-                out[n + 2] = top + p.y
+                out[n + 2] = head[area * 4 + 1] + p.y
                 n += 3
             }
         }

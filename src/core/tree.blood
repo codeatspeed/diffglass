@@ -4,6 +4,8 @@ namespace diffglass.tree
 
 /// Deeper folders are written as part of the file name, which also bounds the recursion.
 priv const MAX_DEPTH: u32 = 32
+/// No line: the file was filtered out.
+pub const NONE: u32 = 4294967295u32
 
 @derive(Copy, Eq, Show)
 pub struct Node {
@@ -29,46 +31,47 @@ pub struct Tree {
     pub place: Vec<u32> = []
 }
 
-pub fn build(files: [diffglass.parser.FileEntry]) -> Tree {
+/// The tree of `picks`, which are indices into `files` in order.
+pub fn build(files: [diffglass.parser.FileEntry], picks: [u32]) -> Tree {
     let nodes: Vec<Node> = []
-    grow(files, 0, files.len(), 0, 0, mut nodes)
+    grow(files, picks, 0, picks.len(), 0, 0, mut nodes)
     let t = Tree { nodes: move nodes }
-    for _f in files { t.place.push(0) }
+    for _f in files { t.place.push(NONE) }
     t.lay_out()
     t
 }
 
-/// Adds files `a..b`, whose paths agree up to byte `at`.
-priv fn grow(files: [diffglass.parser.FileEntry], a: u64, b: u64, at: u64, depth: u32, mut nodes: Vec<Node>) {
+/// Adds the files `picks[a..b]`, whose paths agree up to byte `at`.
+priv fn grow(files: [diffglass.parser.FileEntry], picks: [u32], a: u64, b: u64, at: u64, depth: u32, mut nodes: Vec<Node>) {
     let i = a
     while i < b {
-        let f = files[i]
+        let f = files[picks[i].to_u64()]
         let path: [u8] = f.path
         let slash = std.bytes.find_byte(path, at, path.len(), '/')
         if slash >= path.len() || depth >= MAX_DEPTH {
             let end = nodes.len().to_u32() + 1
-            nodes.push(Node { file: i.to_u32(), dir: false, depth, from: at.to_u32(), to: path.len().to_u32(), end, added: f.added_count, removed: f.removed_count })
+            nodes.push(Node { file: picks[i], dir: false, depth, from: at.to_u32(), to: path.len().to_u32(), end, added: f.added_count, removed: f.removed_count })
             i += 1
             continue
         }
         let j = i + 1
-        while j < b && agree(files[j].path, path, at, slash + 1) { j += 1 }
+        while j < b && agree(files[picks[j].to_u64()].path, path, at, slash + 1) { j += 1 }
         let to = slash
         loop {
             let next = std.bytes.find_byte(path, to + 1, path.len(), '/')
             if next >= path.len() { break }
             let all = true
-            for k in i + 1..j { if !agree(files[k].path, path, to, next + 1) { all = false; break } }
+            for k in i + 1..j { if !agree(files[picks[k].to_u64()].path, path, to, next + 1) { all = false; break } }
             if !all { break }
             to = next
         }
         let me = nodes.len()
-        nodes.push(Node { file: i.to_u32(), dir: true, depth, from: at.to_u32(), to: to.to_u32(), end: 0 })
-        grow(files, i, j, to + 1, depth + 1, mut nodes)
+        nodes.push(Node { file: picks[i], dir: true, depth, from: at.to_u32(), to: to.to_u32(), end: 0 })
+        grow(files, picks, i, j, to + 1, depth + 1, mut nodes)
         nodes[me].end = nodes.len().to_u32()
         for k in i..j {
-            nodes[me].added += files[k].added_count
-            nodes[me].removed += files[k].removed_count
+            nodes[me].added += files[picks[k].to_u64()].added_count
+            nodes[me].removed += files[picks[k].to_u64()].removed_count
         }
         i = j
     }
@@ -120,3 +123,24 @@ pub fn Tree.any_open(t: Tree) -> bool {
     for n in t.nodes { if n.dir && n.open { return true } }
     false
 }
+
+/// Whether `path` holds every word of `query`, in any order and whatever the case of ASCII letters.
+pub fn has_words(path: [u8], query: [u8]) -> bool {
+    let at: u64 = 0
+    while at < query.len() {
+        let end = std.bytes.find_byte(query, at, query.len(), ' ')
+        let word = query[at..end]
+        let found = word.len() == 0
+        let i: u64 = 0
+        while !found && i + word.len() <= path.len() {
+            found = true
+            for k in 0..word.len() { if low(path[i + k]) != low(word[k]) { found = false; break } }
+            i += 1
+        }
+        if !found { return false }
+        at = end + 1
+    }
+    true
+}
+
+priv fn low(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }

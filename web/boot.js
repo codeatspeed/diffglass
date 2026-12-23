@@ -7,7 +7,7 @@ import { showPictures } from './pictures.js'
 import { fetchPullRequest, pullRequest, pullRequestFiles } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
-const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16
+const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64
 // The key codes AppKit sends, which `pkg/ui` uses on every host.
 const CODES = {
   Enter: 13, Escape: 27, ' ': 32,
@@ -16,7 +16,7 @@ const CODES = {
 const HAS_DOC_KEYS = new Set(['f', 'a'])
 const PALETTE_KEYS = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown'])
 const FIND_KEYS = new Set([...PALETTE_KEYS, 'PageUp', 'PageDown'])
-const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 'n', 'p', '/', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+const REVIEW_KEYS = new Set(['j', 'k', 'g', 'G', 's', 'w', 'i', 'v', 'c', 'C', 't', 'f', 'n', 'p', '/', ' ', 'Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 const surface = document.getElementById('surface')
 const errorBox = document.getElementById('error')
@@ -38,6 +38,7 @@ WebAssembly.instantiate = async (bytes, imports) => {
     open_surface(w, h, reduced) {
       handle = wasm.open_surface(w, h, reduced)
       wasm.diffglass_set_cell(handle, cellWidth())
+      wasm.diffglass_system_light(handle, lightPages.matches ? 1 : 0)
       idle(warm)
       return handle
     },
@@ -45,6 +46,7 @@ WebAssembly.instantiate = async (bytes, imports) => {
       const ok = wasm.step_surface(...args)
       started()
       const status = wasm.diffglass_status(handle)
+      document.documentElement.classList.toggle('light', !!(status & LIGHT))
       icons.step(wasm, handle)
       pictures.step(wasm, handle, !!(status & HAS_PICTURES))
       if (!loading && status & WANTS_STRESS) {
@@ -56,6 +58,13 @@ WebAssembly.instantiate = async (bytes, imports) => {
   }
   return { module, instance: { exports } }
 }
+
+const lightPages = matchMedia('(prefers-color-scheme: light)')
+lightPages.addEventListener('change', () => {
+  if (!wasm) return
+  wasm.diffglass_system_light(handle, lightPages.matches ? 1 : 0)
+  repaint()
+})
 
 const idle = window.requestIdleCallback ?? (run => setTimeout(run, 200))
 function warm() {
@@ -178,7 +187,7 @@ surface.addEventListener('wheel', e => {
 addEventListener('keydown', e => {
   if (!wasm || e.isComposing || e.altKey) return
   const status = wasm.diffglass_status(handle), open = !!(status & PALETTE_OPEN)
-  const keys = open ? PALETTE_KEYS : status & FIND_OPEN ? FIND_KEYS : REVIEW_KEYS
+  const keys = open ? PALETTE_KEYS : status & (FIND_OPEN | FILTERING) ? FIND_KEYS : REVIEW_KEYS
   let code = CODES[e.key] ?? 0, mods = e.shiftKey ? SHIFT : 0
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
     if (e.repeat) return e.preventDefault()

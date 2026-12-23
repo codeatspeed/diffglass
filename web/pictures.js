@@ -64,7 +64,7 @@ export function showPictures(root, repaint) {
       if (!one) continue
       Object.assign(one.box.style, {
         transform: `translate(${x}px, ${y}px)`, width: `${seenW}px`, height: `${seenH}px`,
-        opacity: alpha, background: cover ? '#13161c' : 'none',
+        opacity: alpha, background: cover ? 'var(--panel)' : 'none',
       })
       Object.assign(one.img.style, { width: `${w}px`, height: `${height}px` })
       one.box.className = alpha === 1 ? 'solid' : ''
