@@ -22,7 +22,13 @@ In a git repository that shows the changes since the last commit, new files incl
 | `diffglass https://github.com/OWNER/REPO/pull/N` | a pull request, or a `/commit/` or `/compare/` link |
 | <code>git diff &#124; diffglass</code> | anything that prints a unified diff |
 
-Links open whatever your [`gh`](https://cli.github.com) can read, or anything public without it. With
+The first files show while the rest is still arriving, from a link, a pipe or `git`. You can read, search and mark files
+in the meantime; the top bar says how much is here, and why if something stops half way.
+
+Links open anything public, and whatever else your [`gh`](https://cli.github.com) can read. GitHub makes no diff of a very
+large comparison, such as `torvalds/linux/compare/v6.0...v7.0`. For those the window asks GitHub for the two versions with
+`git`, without the history, and makes the diff itself, part by part. It needs disk space for the changed files until you close
+it. A file that was both renamed and edited can show as one deleted and one added when the two names are far apart in the list. With
 `--watch` the window follows the changes as you or an agent make them.
 
 | Key | |
@@ -108,7 +114,8 @@ python3 -m http.server 8000 --bind 127.0.0.1 -d dist
 ```
 
 Open `http://localhost:8000` and drop a `.patch` file on the page, or paste a link to a public pull
-request, commit or comparison (`?pr=<link>` works too).
+request, commit or comparison (`?pr=<link>` works too). The first files show while the rest arrives. Comparisons that
+GitHub makes no diff of only open in the native window.
 
 For a private repository the page asks for a GitHub token; a fine-grained one that can read contents and pull requests is
 enough, or write pull requests if you want to comment. It is sent to `api.github.com` only, and it is gone when you close the tab unless you tick "Remember".
