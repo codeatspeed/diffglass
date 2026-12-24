@@ -164,7 +164,7 @@ blood build diffglass.main --release -o diffglass
 ./diffglass
 ```
 
-**4. Build the browser version** (Mac or Linux). It needs `wasm-ld` 19 or newer (`brew install lld` on Mac, or install `lld` on Linux):
+**4. Build the browser version** (Mac or Linux). It needs `wasm-ld` 19 or newer (`brew install lld` on Mac, or install `lld` on Linux). On LLVM 19, if linking asks for `__truncsfhf2`, download `libclang_rt` from a [wasi-sdk release](https://github.com/WebAssembly/wasi-sdk/releases) and set `DIFFGLASS_WASM_RT` to `libclang_rt.builtins.a`:
 
 ```sh
 web/build.sh

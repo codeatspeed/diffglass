@@ -1,6 +1,6 @@
 {
   "name": "diffglass",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A fast diff reviewer: git changes, patches and GitHub pull requests, in a native macOS window or the browser",
   "license": "MIT",
   "type": "module",

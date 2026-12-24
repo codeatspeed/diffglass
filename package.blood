@@ -2,7 +2,7 @@
 /// (`diffglass.main`) and a zero-import WebAssembly surface (`diffglass.web`).
 Package {
     name: "diffglass"
-    version: "0.1.0"
+    version: "0.1.1"
     src: "src"
     entry: "diffglass.main"
     deps: [
