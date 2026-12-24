@@ -1,5 +1,27 @@
 # Diffglass guide
 
+## Commands
+
+Run `diffglass` in a terminal to open local changes, patches, files or GitHub links:
+
+```sh
+diffglass                                      # changes since the last commit
+diffglass --staged                             # staged changes
+diffglass main...HEAD                          # a commit or range
+diffglass old.txt new.txt                      # two files or two commits
+diffglass change.patch                         # a patch file
+diffglass https://github.com/OWNER/REPO/pull/N # a GitHub pull request
+git diff | diffglass                           # any unified diff from a pipe
+```
+
+| Option | |
+|---|---|
+| `--watch` | reload automatically when files change (native Mac window) |
+| `--web` | open in your browser even on a Mac |
+| `--no-open` | print the local address without opening a browser tab |
+| `--version` | print the installed version |
+| `--help` | show all command forms |
+
 ## All keys
 
 | Key | |
@@ -62,7 +84,16 @@ was only indented where it was did not move.
 ## Notes
 
 Press `M` to write a note. Click a note to change or delete it. Press `Y` to copy all notes as one prompt. The prompt contains the
-file, the lines and the code of every note.
+file, the lines and the code of every note:
+
+```text
+Review notes:
+
+src/loader.blood:45-48
+> if from is .Nowhere {
+>     let here = work_tree()
+Avoid spawning git on the main thread when opening a patch.
+```
 
 ## Pull requests
 
@@ -101,3 +132,7 @@ says so. It shows only the first frame of an animation.
 Diffglass saves your settings, notes and viewed files on your computer. The native window uses `~/Library/Application Support/Diffglass`,
 or the folder in `DIFFGLASS_DATA`. The browser uses its own storage for the page. A file is no longer "viewed" when its changes are
 different.
+
+## How it is built
+
+Diffglass is written in [Blood](https://github.com/anomalyco/blood). One codebase compiles to both the native macOS Metal window and the 691 KB (gzipped) WebAssembly build that runs in your browser. Large patches stream in chunks so the first screen draws in about a fifth of a second while the rest loads in the background.

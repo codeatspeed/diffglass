@@ -103,7 +103,8 @@ export function tables(rows, limit, downloaded) {
       const ms = v.map(x => x.first).filter(x => x !== null), say = n => n.toLocaleString('en', { maximumFractionDigits: 0 }) + ' ms'
       const seen = ms.length === v.length ? `${say(median(ms))} | ${say(Math.min(...ms))} | ${say(Math.max(...ms))}` : `not seen within ${limit / 1000} s in ${v.length - ms.length} of ${v.length} | |`
       const all = k => median(v.map(x => x[k]))
-      out += `| ${tool} | ${seen} |${downloaded ? ` ${all('mb')} MB |` : ''} ${all('late')} | ${all('longest')} ms |\n`
+      const label = tool.replace(/(--[\w-]+)/g, '`$1`')
+      out += `| ${label} | ${seen} |${downloaded ? ` ${all('mb')} MB |` : ''} ${all('late')} | ${all('longest')} ms |\n`
     }
   }
   return out.trim() + '\n'

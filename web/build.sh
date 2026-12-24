@@ -18,7 +18,7 @@ pkg_dir ui > /dev/null 2>&1 || blood pkg fetch
 ui=$(pkg_dir ui)
 host=$(pkg_dir ui.web)
 mkdir -p dist/js
-BLOOD_WASM_LD="$PWD/web/wasm-ld.sh" blood build diffglass.web \
+blood build diffglass.web \
   --target wasm32-unknown-unknown --emit cdylib --release -o dist/surface.wasm
 for f in abi editor host render trap window; do install -m 644 "$host/js/$f.js" dist/js/; done
 install -m 644 "$ui/linux/shaders.wgsl.inc" dist/js/ui.wgsl

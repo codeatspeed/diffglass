@@ -33,7 +33,7 @@ jobs:
           sudo apt-get install -qy clang-19 lld-19 llvm-19
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
           curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh --version 0.0.19
+          sh install.sh --version 0.0.20
           rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           mkdir "$RUNNER_TEMP/rt"

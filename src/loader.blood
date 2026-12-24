@@ -124,10 +124,11 @@ pub fn decode(path: str, data: [u8]) -> Pixels fails { Unreadable } {
 
 /// Runs one job to its end. `base` keeps the pull request's base commit between jobs.
 pub fn run(j: Job, from: Source, base: std.sync.Mutex<str>) -> Done needs { std.sys.Process, std.sys.Fs } {
+    let src = if from is .Nowhere && j.patch == "" { work_tree() } else { from }
     try {
         let data = if j.patch != "" {
-            try { diffglass.gitbin.contents(j.patch, 0, j.old)? } catch { diffglass.gitbin.Bad {} => stored(j, from, base)? }
-        } else { stored(j, from, base)? }
+            try { diffglass.gitbin.contents(j.patch, 0, j.old)? } catch { diffglass.gitbin.Bad {} => stored(j, src, base)? }
+        } else { stored(j, src, base)? }
         let p = decode(j.path, data)?
         let (pw, ph) = (p.raster.w, p.raster.h)
         Done { at: j.at, old: j.old, ok: true, w: p.w, h: p.h, bytes: data.len(), rough: p.rough, pw, ph, pixels: move p.raster.pixels }

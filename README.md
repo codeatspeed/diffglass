@@ -91,9 +91,9 @@ Median times on an Apple M2. The inputs are real and public. [Run the benchmarks
 
 | | 1,127 lines | 619,179 lines | 1,466,983 lines | Memory for the last |
 |---|---|---|---|---|
-| **Diffglass** | **236 ms** | **211 ms** | **239 ms** | **243 MB** |
-| hunk | 311 ms | 2,961 ms | 6,731 ms | 5,344 MB |
-| delta, which prints all of it | 60 ms | 12,457 ms | 31,313 ms | 59 MB |
+| **Diffglass** | **217 ms** | **199 ms** | **197 ms** | **251 MB** |
+| hunk | 310 ms | 2,954 ms | 6,915 ms | 3,602 MB |
+| delta, which prints all of it | 65 ms | 12,447 ms | 31,358 ms | 60 MB |
 
 Diffglass shows the first screen while it reads the rest. All of the largest patch is loaded after about a second, and then it
 uses 267 MB.
@@ -102,12 +102,12 @@ uses 267 MB.
 
 | | 11,698 lines | 52,220 lines |
 |---|---|---|
-| **Diffglass** | **243 ms** | **251 ms** |
-| hunk, with a patch from git | 296 ms | 561 ms |
-| hunk, comparing them itself | 443 ms | 31,085 ms |
-| Visual Studio Code | 1,956 ms | 4,268 ms |
-| delta | 99 ms | 2,547 ms |
-| difftastic | 2,064 ms | 310 ms¹ |
+| **Diffglass** | **188 ms** | **229 ms** |
+| hunk, with a patch from git | 298 ms | 552 ms |
+| hunk, comparing them itself | 444 ms | 31,362 ms |
+| Visual Studio Code | 1,994 ms | 4,266 ms |
+| delta | 101 ms | 2,548 ms |
+| difftastic | 2,109 ms | 312 ms¹ |
 | bdiff | 4 ms | 8 ms |
 | git diff | 17 ms | 61 ms |
 
@@ -117,16 +117,16 @@ uses 267 MB.
 
 | | 1,127 lines | 619,179 lines | 1,466,983 lines | Longest frame while scrolling the last |
 |---|---|---|---|---|
-| **Diffglass --web** | **155 ms** | **176 ms** | **186 ms** | **17 ms** |
-| difit | 244 ms | 1,930 ms | 3,917 ms | 317 ms |
+| **Diffglass `--web`** | **161 ms** | **163 ms** | **166 ms** | **17 ms** |
+| difit | 245 ms | 1,977 ms | 3,974 ms | 317 ms |
 
 **A public pull request**, from opening the link to the first changes. Median and range of five loads:
 
 | | [vite #15000](https://github.com/vitejs/vite/pull/15000)<br>+61 −3 | [vite #3588](https://github.com/vitejs/vite/pull/3588)<br>+2,993 −2,114 | [deno #12369](https://github.com/denoland/deno/pull/12369)<br>+2,972 −5,118 |
 |---|---|---|---|
-| **Diffglass** | **575 ms (553–1,075)** | **574 ms (545–1,173)** | **575 ms (539–1,439)** |
-| GitHub | 868 ms (670–1,483) | 1,207 ms (619–2,405) | 1,345 ms (1,091–2,468) |
-| DiffsHub | 1,290 ms (1,138–2,579) | 2,292 ms (1,800–2,587) | 1,873 ms (1,454–2,438) |
+| **Diffglass** | **309 ms (290–960)** | **305 ms (300–1,180)** | **308 ms (299–922)** |
+| GitHub | 980 ms (372–1,678) | 869 ms (350–2,245) | 976 ms (419–2,845) |
+| DiffsHub | 1,394 ms (1,243–2,624) | 2,147 ms (1,608–2,511) | 2,036 ms (1,513–2,250) |
 
 This is the installed Diffglass, whose page comes from your own computer. The first visit to our website is slower: [1.6 to 2.4 s](bench/results/hosted.md).
 All three scroll about equally smoothly.
@@ -145,15 +145,15 @@ You only need this to change Diffglass.
 
 **1. Install a C compiler.** On a Mac, run `xcode-select --install`. On Linux, install `clang`. It must be based on LLVM 19 or newer.
 
-**2. Install Blood 0.0.19:**
+**2. Install Blood 0.0.20:**
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh --version 0.0.19
+sh install.sh --version 0.0.20
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
-Use exactly this version. There are newer ones, but Diffglass is built and tested with 0.0.19.
+Use exactly this version. There are newer ones, but Diffglass is built and tested with 0.0.20.
 
 **3. Build the native window** (Mac with Apple silicon):
 
@@ -164,11 +164,7 @@ blood build diffglass.main --release -o diffglass
 ./diffglass
 ```
 
-**4. Build the browser version** (Mac or Linux). It needs two more things:
-
-- `wasm-ld` 19 or newer. Run `brew install lld`, or install `lld` on Linux.
-- A file named `libclang_rt.builtins.a` for `wasm32-unknown-wasi`. If your `clang` has none, download the `libclang_rt` archive of a
-  [wasi-sdk release](https://github.com/WebAssembly/wasi-sdk/releases) and set `DIFFGLASS_WASM_RT` to the path of the file.
+**4. Build the browser version** (Mac or Linux). It needs `wasm-ld` 19 or newer (`brew install lld` on Mac, or install `lld` on Linux):
 
 ```sh
 web/build.sh

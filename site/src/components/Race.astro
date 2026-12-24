@@ -4,11 +4,12 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 const files = JSON.parse(readFileSync(resolve('../bench/results/files.json'), 'utf8'))
 const all = files['Linux 6.1: a patch of 1,466,983 lines']
-const median = (v: { ms: number }[]) => { const s = v.map(x => x.ms).sort((a, b) => a - b), m = s.length >> 1; return Math.round(s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) }
+const median = (v: { ms: number, mb: number }[], key: 'ms' | 'mb') => { const s = v.map(x => x[key]).sort((a, b) => a - b), m = s.length >> 1; return Math.round(s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) }
+const mb = (v: { ms: number, mb: number }[]) => median(v, 'mb').toLocaleString('en-US') + ' MB'
 const lanes = [
-  { name: 'Diffglass', note: 'first screen', ms: median(all['Diffglass']), kind: 'add' },
-  { name: 'hunk', note: 'first screen', ms: median(all['hunk']), kind: 'del' },
-  { name: 'delta', note: 'prints everything', ms: median(all['delta (prints all)']), kind: 'del' },
+  { name: 'Diffglass', note: `first screen · ${mb(all['Diffglass'])}`, ms: median(all['Diffglass'], 'ms'), kind: 'add' },
+  { name: 'hunk', note: `first screen · ${mb(all['hunk'])}`, ms: median(all['hunk'], 'ms'), kind: 'del' },
+  { name: 'delta', note: `prints everything · ${mb(all['delta (prints all)'])}`, ms: median(all['delta (prints all)'], 'ms'), kind: 'del' },
 ]
 const say = (ms: number) => (ms / 1000).toFixed(2) + ' s'
 import Live from './Live.astro'

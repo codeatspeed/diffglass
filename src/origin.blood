@@ -59,7 +59,11 @@ pub fn stream(o: Origin, dir: str, parts: std.sync.Channel<diffglass.arrive.Part
 
 priv fn from_file(path: str, parts: std.sync.Channel<diffglass.arrive.Part>) -> str needs { std.sys.Fs } {
     let fd = try { std.sys.Fs.open(path, .Read)? } catch { std.sys.IoError { kind, .. } => return "cannot read it: $kind" }
-    let why = in_lines(parts, { mut held => try { std.Result<u64, str>.Ok(std.sys.Fs.read_some_max(fd, mut held, 262_144)?) } catch { std.sys.IoError { kind, .. } => std.Result<u64, str>.Err("cannot read it: $kind") } })
+    let first = true
+    let why = in_lines(parts, { mut held =>
+        let cap: u64 = if first { first = false; 32_768 } else { 262_144 }
+        try { std.Result<u64, str>.Ok(std.sys.Fs.read_some_max(fd, mut held, cap)?) } catch { std.sys.IoError { kind, .. } => std.Result<u64, str>.Err("cannot read it: $kind") }
+    })
     std.sys.Fs.close_quiet(move fd)
     why
 }

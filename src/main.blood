@@ -48,12 +48,14 @@ priv fn bring(o: diffglass.origin.Origin, tmp: str, dir: str, parts: std.sync.Ch
 /// How long reading in may take in one frame, so that there is time left to draw it.
 priv const BUDGET_NS: u64 = 10_000_000
 
-/// Reads in what has arrived. Returns whether anything had.
-priv fn take_in(mut s: diffglass.state.State, dir: str, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+/// Reads in what has arrived. Returns whether anything had. When `limit_lines > 0`, stops as soon
+/// as that many lines are ready so the first frame is not delayed.
+priv fn take_in(mut s: diffglass.state.State, dir: str, parts: std.sync.Channel<diffglass.arrive.Part>, kids: std.sync.Mutex<diffglass.arrive.Kids>, limit_lines: u64) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     if !s.loading { return false }
     let any = false
     let t0 = std.sys.Clock.now()
     while s.loading && std.sys.Clock.now() - t0 < BUDGET_NS {
+        if limit_lines > 0 && s.line_count() >= limit_lines { break }
         let .Ok(part) = parts.try_recv() else { break }
         any = true
         match move part {
@@ -107,7 +109,7 @@ priv fn run_errands(errands: std.sync.Channel<diffglass.loader.Errand>, back: st
 /// A diff that takes no longer is there when the window opens.
 priv const PATIENCE_NS: u64 = 150_000_000
 /// Of a longer one, this many lines are enough to open the window with.
-priv const PLENTY: u64 = 2000
+priv const PLENTY: u64 = 200
 
 /// Returns the exit status: 1 when macOS would not open a window, or there was no diff to show.
 priv fn mac_window(mut s: diffglass.state.State, dir: str, tmp: str, from: diffglass.loader.Source, o: diffglass.origin.Origin, watch: bool, timing: bool) -> u8 needs { ui.WindowHost, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
@@ -138,7 +140,7 @@ priv fn mac_window(mut s: diffglass.state.State, dir: str, tmp: str, from: diffg
         // GitHub never answers that soon, and the window can say what it waits for.
         let until = std.sys.Clock.now() + (if o is .Link { .. } { 0u64 } else { PATIENCE_NS })
         while s.loading && s.line_count() < PLENTY && std.sys.Clock.now() < until {
-            if !take_in(mut s, dir, parts, kids) { std.sys.Clock.sleep(std.time.millis(1)) }
+            if !take_in(mut s, dir, parts, kids, PLENTY) { std.sys.Clock.sleep(std.time.millis(1)) }
         }
         let hopeless = nothing_came(s, o)
         if hopeless { cannot_open(o, s.note) }
@@ -192,6 +194,7 @@ priv fn window_loop(mut s: diffglass.state.State, dir: str, jobs: std.sync.Chann
     let reading = false
     let r = ui.app.Runner.open<ui.app.Main, diffglass.state.Msg>()
     defer { r.close() }
+    let _ = take_in(mut s, dir, parts, kids, 200)
     let cell: f32 = 0.0
     let drawn = false
     let timed = !timing
@@ -201,7 +204,7 @@ priv fn window_loop(mut s: diffglass.state.State, dir: str, jobs: std.sync.Chann
             sh.on_change { i => .Resize { w: i.w, h: i.h } }
             // Paced by the display: presenting blocks until a Metal drawable is free.
             if watch { sh.every("watch", std.time.millis(1000), .Reload) }
-            if s.moving() { sh.frame() } else if s.loading { sh.every("parts", std.time.millis(16), .PictureWait) } else if reading || s.posting || s.remarks_load == .Loading || s.pictures_pending() || s.asks_pending() { sh.every("pictures", std.time.millis(30), .PictureWait) }
+            if s.moving() { sh.frame() } else if s.loading { sh.every("parts", std.time.millis(if s.has_doc() { 16 } else { 2 }), .PictureWait) } else if reading || s.posting || s.remarks_load == .Loading || s.pictures_pending() || s.asks_pending() { sh.every("pictures", std.time.millis(30), .PictureWait) }
         },
         { _, s, mut v => if s.cell_w == 0.0 { cell = diffglass.view.cell_width(mut v) }; diffglass.view.draw(s, mut v); drawn = s.has_doc() },
         { mut s, move m, mut c => diffglass.state.on(mut s, move m, mut c) },
@@ -212,7 +215,7 @@ priv fn window_loop(mut s: diffglass.state.State, dir: str, jobs: std.sync.Chann
             timed = true
             std.sys.Stdio.eprintln("diffglass: first screen")
         }
-        if take_in(mut s, dir, parts, kids) {
+        if take_in(mut s, dir, parts, kids, if drawn { 0 } else { 200 }) {
             r.invalidate(ui.app.MAIN)
             // The terminal should know as well.
             if nothing_came(s, o) { cannot_open(o, s.note) }
@@ -381,8 +384,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
             }
         }
     } else {
-        if from is .Nowhere { from = diffglass.loader.work_tree() }
-        s.fetchable = !(from is .Nowhere)
+        // Only check git synchronously when invoked with no arguments (to know if inside a repo);
+        // otherwise `loader.read` and `loader.run` resolve the work tree lazily off the main thread.
+        if what.len() == 0 && o is .Git { .. } { from = diffglass.loader.work_tree() }
+        s.fetchable = if what.len() == 0 && o is .Git { .. } { !(from is .Nowhere) } else { true }
         // Started by itself outside a repository, it opens empty and says what it can do.
         if what.len() > 0 || !(o is .Git { .. }) || !(from is .Nowhere) { s.begin() }
         if o is .File { large, .. } { s.expect(large) }

@@ -25,7 +25,7 @@ Wayland, xkb or xcb headers are installed.
 and test natively. State and view tests run with `--engine vm`. The host glue is tested through the
 built `.wasm` (`web/test.mjs`).
 
-## 2. A wasm32 `cdylib` that uses `f16` does not link
+## 2. A wasm32 `cdylib` that uses `f16` does not link *(fixed in Blood 0.0.20)*
 
 ```blood
 // package.blood

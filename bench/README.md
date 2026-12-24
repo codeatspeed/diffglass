@@ -31,6 +31,12 @@ The first two take `ONLY=hunk` for one tool and `CASE=6.1.1` for one input. All 
 that use Chrome save pictures of what they measured with `SHOTS=folder`: the frame that counted as "first changes", and the page after
 it was scrolled. Look at them before you trust a number.
 
+## Environment
+
+- **Machine:** Apple M2, 16 GB RAM, 60 Hz display, macOS 27.0.1
+- **Diffglass:** 0.1.0, compiled with Blood 0.0.20 (`#9858feae`)
+- **Runtime & browser:** Node.js v24.24.0, Google Chrome 159.0.8154.113
+
 ## What is compared
 
 The inputs are real, public and never change. `setup.sh` checks each against a SHA-256.
@@ -51,7 +57,7 @@ The inputs are real, public and never change. `setup.sh` checks each against a S
 | [difftastic](https://github.com/Wilfred/difftastic) | 0.72.0 | compares syntax trees and prints the result |
 | [bdiff](https://github.com/anomalyco/blood/tree/dev/apps/bdiff) | commit `9656bf0` | a plain diff tool, in the same language as Diffglass |
 | Visual Studio Code | 1.151.1 | an editor with a diff view |
-| GitHub, [DiffsHub](https://diffshub.com) | as they were on 23 December 2026 | websites |
+| GitHub, [DiffsHub](https://diffshub.com) | as they were on 24 December 2026 | websites |
 
 delta, difftastic and Visual Studio Code are the versions you have installed.
 

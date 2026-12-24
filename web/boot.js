@@ -34,10 +34,47 @@ let wasm = null, handle = 0n, pointer = { x: -1, y: -1 }, loading = false
 let started
 const running = new Promise(done => { started = done })
 
+const params = new URLSearchParams(location.search)
+// Start compiling WebAssembly, fetching the shader, and (for local diffs) reading the first chunk
+// immediately so everything overlaps with WebGPU init and frame 1 already shows the diff.
+const nativeFetch = globalThis.fetch.bind(globalThis)
+const wasmCompiled = typeof WebAssembly.compileStreaming === 'function'
+  ? WebAssembly.compileStreaming(nativeFetch('surface.wasm')).catch(() => null)
+  : null
+const wgslResponse = nativeFetch('js/ui.wgsl').catch(() => null)
+let usedWasmShim = false, usedWgslShim = false
+globalThis.fetch = (input, init) => {
+  const url = typeof input === 'string' ? input : input?.url ?? ''
+  if (!usedWasmShim && wasmCompiled && /(^|\/)surface\.wasm$/.test(url)) {
+    usedWasmShim = true
+    return Promise.resolve(new Response(new ArrayBuffer(0)))
+  }
+  if (!usedWgslShim && wgslResponse && /(^|\/)js\/ui\.wgsl$/.test(url)) {
+    usedWgslShim = true
+    return wgslResponse.then(r => r ?? nativeFetch(input, init))
+  }
+  return nativeFetch(input, init)
+}
+
+const localName = params.get('diff')
+let earlyLocal = null
+const earlyLocalPromise = localName ? (async () => {
+  const r = await nativeFetch('changes.diff', { cache: 'no-store' }).catch(() => null)
+  if (!r?.ok || !r.body) return null
+  const reader = r.body.getReader()
+  const gen = wholeLines(reader, 1 << 18, 1 << 14)
+  const first = await gen.next()
+  earlyLocal = { reader, gen, first: first.done ? null : first.value, done: first.done, fed: false }
+  return earlyLocal
+})() : null
+
 // The host keeps its instance to itself, so take the exports as they pass and watch each step.
 const instantiate = WebAssembly.instantiate
 WebAssembly.instantiate = async (bytes, imports) => {
-  const { module, instance } = await instantiate(bytes, imports)
+  const pre = wasmCompiled && bytes instanceof ArrayBuffer && bytes.byteLength === 0 ? await wasmCompiled : null
+  const { module, instance } = pre
+    ? { module: pre, instance: await instantiate(pre, imports) }
+    : await instantiate(bytes, imports)
   wasm = instance.exports
   const exports = {
     ...wasm,
@@ -47,7 +84,18 @@ WebAssembly.instantiate = async (bytes, imports) => {
       measureLetters()
       wasm.diffglass_system_light(handle, lightPages.matches ? 1 : 0)
       send('diffglass_recall', store.read('settings'))
-      idle(warm)
+      if (earlyLocal && !earlyLocal.fed) {
+        earlyLocal.fed = true
+        title(localName)
+        belongs(null, null)
+        wasm.diffglass_begin(handle)
+        if (earlyLocal.first) give('diffglass_more', earlyLocal.first)
+        if (earlyLocal.done) send('diffglass_finish', '')
+        const asked = take(wasm.diffglass_asked(handle))
+        if (asked) send('diffglass_recall', store.read(asked))
+      } else if (!localName && !params.get('pr') && !params.get('sample') && !params.has('stress')) {
+        idle(warm)
+      }
       return handle
     },
     step_surface(...args) {
@@ -210,8 +258,9 @@ const nextFrame = () => new Promise(done => {
 // spends only part of its time on reading. Another diff that begins puts an end to this one.
 const BUDGET_MS = 6
 let arrival = 0
-async function arrive(stream, broken) {
-  const mine = ++arrival, reader = stream.getReader()
+async function arrive(stream, broken, pre = null) {
+  const mine = ++arrival, reader = pre ? pre.reader : stream.getReader()
+  const gen = pre ? pre.gen : wholeLines(reader, 1 << 18, 1 << 14)
   let frame = null, spent = 0, all = 0, why = ''
   const clocked = run => {
     const t0 = performance.now(), result = run(), took = performance.now() - t0
@@ -220,22 +269,34 @@ async function arrive(stream, broken) {
     wasm.diffglass_set_parse_us(handle, Math.max(1, Math.round(all * 1000)))
     return result
   }
-  wasm.diffglass_begin(handle)
+  if (!pre?.fed) wasm.diffglass_begin(handle)
   surface.focus({ preventScroll: true })
-  repaint()
+  let shown = !!pre?.fed
   try {
-    for await (const part of wholeLines(reader)) {
-      if (mine !== arrival) return
-      if (!clocked(() => give('diffglass_more', part))) {
-        why = 'the rest does not fit in this tab’s memory'
-        break
+    if (pre && !pre.fed && pre.first) {
+      if (!clocked(() => give('diffglass_more', pre.first))) why = 'the rest does not fit in this tab’s memory'
+      else { shown = true; spent = 0; show() }
+    }
+    if (!why && !pre?.done) {
+      for await (const part of gen) {
+        if (mine !== arrival) return
+        if (!clocked(() => give('diffglass_more', part))) {
+          why = 'the rest does not fit in this tab’s memory'
+          break
+        }
+        if (!shown) {
+          shown = true
+          spent = 0
+          show()
+          continue
+        }
+        frame ??= nextFrame().then(() => {
+          frame = null
+          spent = 0
+          if (mine === arrival) show()
+        })
+        if (spent > BUDGET_MS) await frame
       }
-      frame ??= nextFrame().then(() => {
-        frame = null
-        spent = 0
-        if (mine === arrival) show()
-      })
-      if (spent > BUDGET_MS) await frame
     }
   } catch {
     why = broken
@@ -243,8 +304,10 @@ async function arrive(stream, broken) {
     reader.cancel().catch(() => {})
   }
   if (mine !== arrival) return
-  clocked(() => send('diffglass_finish', why))
-  show()
+  if (!(pre?.fed && pre?.done)) {
+    clocked(() => send('diffglass_finish', why))
+    show()
+  }
 }
 
 function title(name) {
@@ -457,13 +520,28 @@ addEventListener('drop', e => {
 })
 
 // The `diffglass` command serves the page with a diff next to it, and says in `?diff=` what to call it.
-const params = new URLSearchParams(location.search), local = params.get('diff')
-if (local) {
-  load(local, async () => {
-    const r = await fetch('changes.diff', { cache: 'no-store' }).catch(() => null)
-    if (!r?.ok) throw Error(`Cannot open ${local}: diffglass no longer runs in the terminal.`)
+if (localName) {
+  const reloadLocal = () => load(localName, async () => {
+    const r = await nativeFetch('changes.diff', { cache: 'no-store' }).catch(() => null)
+    if (!r?.ok) throw Error(`Cannot open ${localName}: diffglass no longer runs in the terminal.`)
     return r.body
-  }, 'the terminal says why')
+  }, 'the terminal says why', null, true, null)
+  ;(async () => {
+    const mine = ++request
+    errorBox.hidden = true
+    try {
+      const pre = await earlyLocalPromise
+      if (!pre) throw Error(`Cannot open ${localName}: diffglass no longer runs in the terminal.`)
+      await running
+      if (mine !== request) return pre.reader.cancel().catch(() => {})
+      errorBox.hidden = true
+      repeat(reloadLocal)
+      if (!pre.fed) { title(localName); belongs(null, null) }
+      await arrive(null, 'the terminal says why', pre)
+    } catch (err) {
+      if (mine === request) fail(err)
+    }
+  })()
 }
 
 // The website keeps a few diffs next to the page: `?sample=moved` is `samples/moved.diff`. The large one is packed.

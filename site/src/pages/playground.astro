@@ -13,10 +13,15 @@ const samples = [['reformatted', 'Reformatted'], ['moved', 'Moved code'], ['pict
         <button type="button" data-sample="">Your own diff</button>
       </nav>
       <span class="offline" role="status"></span>
+      <div class="links">
+        <a href={`${base}guide/`}>Guide</a>
+        <a href={`${base}benchmarks/`}>Benchmarks</a>
+        <a href="https://github.com/codeatspeed/diffglass">GitHub</a>
+      </div>
       <a class="get key main" href={`${base}#install`}>Install</a>
     </header>
     <Live>Your files stay on your device.</Live>
-    <p class="narrow">Diffglass needs a wider screen. Open this page on a computer to try it properly.</p>
+    <p class="narrow">Diffglass needs a wider screen. Open this page on a computer to try it properly, or <a href={`${base}#tour`}>watch the clips</a> · <a href="https://github.com/codeatspeed/diffglass">GitHub</a>.</p>
     <iframe title="Diffglass" src="about:blank" allow="clipboard-write" data-app={`${base}playground/app/index.html`}></iframe>
   </div>
 </Layout>
@@ -28,8 +33,12 @@ const samples = [['reformatted', 'Reformatted'], ['moved', 'Moved code'], ['pict
   nav button { min-height: 32px; padding: 0 12px; border-radius: 7px; font-size: 15px; }
   .key { flex: none; min-height: 38px; padding: 0 15px; border-radius: 9px; font-size: 15px; }
   .offline { flex: none; color: var(--soft); } .offline[data-ready] { color: var(--add); }
+  .links { display: flex; flex: none; gap: 16px; }
+  .links a { color: var(--soft); text-decoration: none; } .links a:hover { color: var(--text); }
   .narrow { display: none; max-width: none; padding: 10px 16px; background: #2b2415; color: #e9dcc0; font-size: 15px; }
+  .narrow a { color: var(--text); }
   iframe { grid-row: 4; display: block; width: 100%; height: 100%; border: 0; background: #161616; }
+  @media (max-width: 960px) { .links { display: none; } }
   @media (max-width: 680px) { .offline { display: none; } .narrow { display: block; } nav button { min-height: 40px; } .key { min-height: 46px; } }
 </style>
 <script>

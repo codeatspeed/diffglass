@@ -16,7 +16,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
   <main>
     <Glass>
       <div class="intro">
-        <p>Diffglass is a fast viewer for code changes. It looks past the formatting and shows you the real edits. <small>The picture above is drawn from a real diff. The app itself runs further down.</small></p>
+        <p>Diffglass is a fast viewer for code changes. It looks past the formatting and shows you the real edits. <small>0.20 s on Linux 6.1 (1.47M lines) · 6 MB, 1 package · Native Mac window or 691 KB WebAssembly</small></p>
         <div class="actions"><a class="key main" href={`${base}playground/`}>Open the playground</a><Install /></div>
       </div>
     </Glass>
@@ -26,7 +26,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
     <Tour />
 
     <section id="speed" class="speed">
-      <div class="top"><h2>1,466,983 lines.<br>Each pixel is one.</h2><p>This is every line of the patch from Linux 6.0 to 6.1. Diffglass shows the first changes in about a quarter of a second, and has all of it after about a second.</p></div>
+      <div class="top"><h2>1,466,983 lines.<br>Each pixel is one.</h2><p>This is every line of the patch from Linux 6.0 to 6.1. Diffglass shows the first changes in about a fifth of a second, and has all of it after about a second.</p></div>
       <Pixels />
       <Race />
       <p class="more">Small diffs open in about the same time in Diffglass and hunk. The difference shows when they get big. <a href={`${base}benchmarks/`}>See every result and how to repeat it</a>.</p>
@@ -38,7 +38,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
         <div>
           <h3>In your terminal</h3>
           <Install />
-          <p>Then run <code>diffglass</code> in a git repository. You need Node.js 20 or newer, and git.</p>
+          <p>6 MB on disk, 1 package. Run <code>diffglass</code> in a git repository, or see <a href={`${base}guide/#commands`}>all commands</a>. You need Node.js 20 or newer, and git.</p>
           <p>On a Mac with Apple silicon and macOS 15 or newer, it opens a native window. Other computers use the browser.</p>
         </div>
         <div>
@@ -47,7 +47,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
           <p>Drop a patch on it. The file is not uploaded. After the first visit, the page works without a connection.</p>
         </div>
       </div>
-      <p class="warning"><strong>Do not rely on it for critical work.</strong> Diffglass is written in <a href="https://github.com/anomalyco/blood">Blood</a>, a new language. Its authors call it early pre-alpha and say not to use it in production.</p>
+      <p class="warning"><strong>Do not rely on it for critical work.</strong> Diffglass is written in <a href="https://github.com/anomalyco/blood">Blood</a>, a new language whose authors call it early pre-alpha. Diffglass is read-only on your repository: it never edits your files and sends nothing to GitHub until you click Send.</p>
     </section>
   </main>
   <Footer />

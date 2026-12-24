@@ -19,9 +19,28 @@ const { title, description } = Astro.props
   .doc .text section > div { min-width: 0; }
   .doc :is(.text, .tables) :is(p, li) { max-width: 42em; } .doc :is(.text, .tables) p { margin: 0 0 1em; } .doc .text ul { margin: 0 0 1em; padding-left: 1.2em; } .doc .text li { margin-bottom: .45em; }
   .doc code { padding: .12em .38em; border-radius: 5px; background: var(--raised); font-size: .88em; }
-  .doc pre { overflow-x: auto; margin: 0 0 1.4em; padding: 18px 20px; border-radius: 14px; background: #060706 !important; box-shadow: inset 0 2px 6px #000, 0 1px 0 #ffffff1c; } .doc pre code { padding: 0; background: none; }
+  .doc pre { position: relative; overflow-x: auto; margin: 0 0 1.4em; padding: 18px 20px; border-radius: 14px; background: #060706 !important; box-shadow: inset 0 2px 6px #000, 0 1px 0 #ffffff1c; } .doc pre code { padding: 0; background: none; }
+  .doc .code-wrap { position: relative; }
+  .doc .code-copy { position: absolute; top: 10px; right: 10px; padding: 5px 11px; border: 1px solid #ffffff24; border-radius: 7px; background: #161816cc; color: var(--text); font: 500 13px var(--body); cursor: pointer; }
+  .doc .code-copy:hover { border-color: var(--add); }
   .doc .scroll { overflow-x: auto; margin: 0 0 1.8em; } .doc table { width: 100%; border-collapse: collapse; font-size: 16.5px; font-variant-numeric: tabular-nums; }
   .doc :is(th, td) { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; } .doc th { color: var(--soft); font-weight: 500; } .doc thead:not(:has(th:not(:empty))) { display: none; }
   .doc td:first-child { white-space: nowrap; }
   @media (max-width: 860px) { .doc .text section { grid-template-columns: minmax(0, 1fr); } .doc .text h2 { position: static; } .doc td:first-child { white-space: normal; } }
 </style>
+<script>
+  for (const pre of document.querySelectorAll<HTMLPreElement>('.doc pre')) {
+    const wrap = document.createElement('div')
+    wrap.className = 'code-wrap'
+    pre.before(wrap)
+    wrap.append(pre)
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'code-copy'
+    btn.textContent = 'Copy'
+    btn.onclick = async () => {
+      try { await navigator.clipboard.writeText(pre.textContent ?? ''); btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy' }, 1500) } catch {}
+    }
+    wrap.append(btn)
+  }
+</script>

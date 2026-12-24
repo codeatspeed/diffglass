@@ -36,9 +36,41 @@ async function read(args) {
 export async function diffOf(args, stdin = process.stdin) {
   if (args.length === 1 && /^(https?:\/\/)?(www\.)?github\.com\//.test(args[0])) return { name: args[0], link: args[0] }
   if (args.length === 0 && !stdin.isTTY) {
-    const parts = []
-    for await (const b of stdin) parts.push(b)
-    if (parts.length) return { name: 'Piped diff', write: async out => { for (const b of parts) out(b) } }
+    const iter = stdin[Symbol.asyncIterator]()
+    let first
+    do { first = await iter.next() } while (!first.done && !first.value?.length)
+    if (!first.done) {
+      const parts = [first.value], waiters = []
+      let done = false, err = null
+      const wake = () => { while (waiters.length) waiters.shift()() }
+      ;(async () => {
+        try {
+          for (;;) {
+            const next = await iter.next()
+            if (next.done) break
+            if (next.value?.length) { parts.push(next.value); wake() }
+          }
+        } catch (e) { err = e }
+        done = true
+        wake()
+      })()
+      return {
+        name: 'Piped diff',
+        write: async out => {
+          let stopped = false, drained = null
+          out.stop?.(() => { stopped = true; drained?.(); wake() })
+          out.drain?.(() => { const d = drained; drained = null; d?.() })
+          for (let i = 0; !stopped;) {
+            while (i < parts.length && !stopped) {
+              if (!out(parts[i++]) && out.drain) await new Promise(r => { drained = r })
+            }
+            if (stopped) break
+            if (done) { if (err) throw err; break }
+            await new Promise(r => waiters.push(r))
+          }
+        },
+      }
+    }
   }
   if (args.length === 1 && isFile(args[0])) {
     return { name: basename(args[0]), write: async out => { for await (const b of createReadStream(args[0])) out(b) } }
@@ -71,15 +103,20 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 /// Serves the page in `web` and the diff, to this computer only. The address has a key that other
 /// pages and other people on this computer do not know.
 export async function serve(source, web, port = 4820) {
-  const key = randomBytes(12).toString('hex')
+  const key = randomBytes(12).toString('hex'), files = new Map()
+  const asset = path => {
+    let p = files.get(path)
+    if (!p) files.set(path, p = readFile(join(web, path)))
+    return p
+  }
   const server = createServer(async (q, r) => {
     const at = new URL(q.url, 'http://x').pathname
     // A page elsewhere could give its own name this address; it cannot forge the name it asks for.
     if (q.headers.host !== `127.0.0.1:${server.address().port}` || !at.startsWith(`/${key}/`)) return r.writeHead(404).end()
     const path = at.slice(key.length + 2) || 'index.html'
-    const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' }
+    const headers = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' }
     if (path === 'changes.diff' && source.write) {
-      r.writeHead(200, { ...headers, 'content-type': 'text/plain; charset=utf-8' })
+      r.writeHead(200, { ...headers, 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' })
       r.setMaxListeners(0)
       const out = b => r.destroyed || r.write(b)
       out.drain = go => r.on('drain', go)
@@ -92,9 +129,9 @@ export async function serve(source, web, port = 4820) {
     }
     if (!/^(js\/)?[\w-]+\.\w+$/.test(path)) return r.writeHead(404).end()
     try {
-      const body = await readFile(join(web, path))
-      r.writeHead(200, { ...headers, 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' }).end(body)
-    } catch { r.writeHead(404).end() }
+      const body = await asset(path)
+      r.writeHead(200, { ...headers, 'cache-control': 'private, max-age=60', 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' }).end(body)
+    } catch { files.delete(path); r.writeHead(404).end() }
   })
   const listen = p => new Promise((done, failed) => server.once('error', failed).listen(p, '127.0.0.1', () => { server.off('error', failed); done() }))
   // The same port each time, so that the browser finds its notes and settings again.
