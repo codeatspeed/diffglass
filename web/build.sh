@@ -3,18 +3,18 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-# The directory a locked Blood dependency was unpacked into.
+# Use Blood's resolved path, including custom package caches.
 pkg_dir() {
-  hash=$(blood pkg info "$1" | sed -n 's/.*cached: .*pkgs\/\([0-9a-f]*\).*/\1/p')
-  for root in .blood/pkgs "${XDG_CACHE_HOME:-$HOME/.cache}/blood/pkgs"; do
-    if [ -n "$hash" ] && [ -d "$root/$hash" ]; then echo "$root/$hash"; return; fi
-  done
+  dir=$(blood pkg info "$1" | sed -n 's/^  cached: //p')
+  if [ -d "$dir" ]; then
+    printf '%s\n' "$dir"
+    return
+  fi
   echo "cannot find package $1; run: blood pkg fetch" >&2
   return 1
 }
 
-# On a fresh clone they are not there yet.
-pkg_dir ui > /dev/null 2>&1 || blood pkg fetch
+blood pkg fetch
 ui=$(pkg_dir ui)
 host=$(pkg_dir ui.web)
 mkdir -p dist/js
