@@ -22,6 +22,7 @@ jobs:
     env:
       WASI_RT: libclang_rt-35.0+m
       WASI_RT_SHA: 3c0d73943ef0404621f9ed15fde5d954f3b984c594bf8e8ba30c15633501fd85
+      BLOOD_REV: f3fc22cb0beab5bef698feaf274a7d472deb61af
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -32,9 +33,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -qy clang-19 lld-19 llvm-19
           echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
-          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh --version 0.0.20
-          rm install.sh
+          curl -fsSL -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_REV/tools/install/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version 0.0.23
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           mkdir "$RUNNER_TEMP/rt"
           curl -fsSL -o "$RUNNER_TEMP/rt.tar.gz" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/$WASI_RT.tar.gz"

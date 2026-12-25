@@ -30,8 +30,8 @@ cp ../tools/package.json ../tools/package-lock.json tools/
 npm ci --prefix tools --no-audit --no-fund --loglevel=error
 
 # bdiff, the diff tool in Blood's own repository.
-BLOOD=9656bf0e859ccb327d1ee5c33dd5bf952d0731af
-if [ ! -x bdiff ]; then
+BLOOD=f3fc22cb0beab5bef698feaf274a7d472deb61af
+if [ ! -x bdiff ] || [ "$(cat bdiff.rev 2>/dev/null)" != "$BLOOD" ]; then
   if [ ! -d blood ]; then
     git init -q blood
     git -C blood remote add origin https://github.com/anomalyco/blood.git
@@ -41,6 +41,7 @@ if [ ! -x bdiff ]; then
   git -C blood checkout -q FETCH_HEAD
   cp ../tools/bdiff-workspace.blood blood/workspace.blood
   (cd blood && blood build bdiff.main --release -o ../bdiff)
+  echo "$BLOOD" > bdiff.rev
 fi
 
 for t in delta difft code; do

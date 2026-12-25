@@ -31,11 +31,13 @@ The first two take `ONLY=hunk` for one tool and `CASE=6.1.1` for one input. All 
 that use Chrome save pictures of what they measured with `SHOTS=folder`: the frame that counted as "first changes", and the page after
 it was scrolled. Look at them before you trust a number.
 
-## Environment
+## Environment for the published results
 
 - **Machine:** Apple M2, 16 GB RAM, 60 Hz display, macOS 27.0.1
 - **Diffglass:** 0.1.0, compiled with Blood 0.0.20 (`#9858feae`)
 - **Runtime & browser:** Node.js v24.24.0, Google Chrome 159.0.8154.113
+
+New runs use Blood 0.0.23 for Diffglass and the matching bdiff revision (`f3fc22c`).
 
 ## What is compared
 

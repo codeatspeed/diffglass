@@ -145,21 +145,22 @@ You only need this to change Diffglass.
 
 **1. Install a C compiler.** On a Mac, run `xcode-select --install`. On Linux, install `clang`. It must be based on LLVM 19 or newer.
 
-**2. Install Blood 0.0.20:**
+**2. Install Blood 0.0.23:**
 
 ```sh
-curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh --version 0.0.20
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.23/tools/install/install.sh
+sh install.sh --version 0.0.23
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
-Use exactly this version. There are newer ones, but Diffglass is built and tested with 0.0.20.
+Use the version pinned in `workspace.blood` so the compiler matches the locked packages.
 
 **3. Build the native window** (Mac with Apple silicon):
 
 ```sh
 git clone https://github.com/codeatspeed/diffglass
 cd diffglass
+blood pkg fetch
 blood build diffglass.main --release -o diffglass
 ./diffglass
 ```
@@ -176,6 +177,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 -d dist    # then open http://local
 ### Tests
 
 ```sh
+blood pkg fetch
 blood check
 blood test src/core --release      # goes through every small diff, which is slow without --release
 blood test src/state_tests.blood   # on Linux, add --engine vm (REPRO.md, 1)

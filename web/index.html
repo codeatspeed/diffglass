@@ -28,6 +28,7 @@
   :root.light { color-scheme: light; --bg: #fff; --panel: #f8f8f8; --note: #f1f1f1; --text: #1b1b1b; --bad: #fde7e7; --bad-text: #a3232b; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
   #surface { position: fixed; inset: 0; outline: none; }
+  #surface input { color: var(--text); caret-color: currentColor; }
   #icons { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   /* The host draws a dialog below these. */
   .dialog #icons { filter: brightness(.5); }
