@@ -14,9 +14,12 @@ pkg_dir() {
   return 1
 }
 
-blood pkg fetch
-ui=$(pkg_dir ui)
-host=$(pkg_dir ui.web)
+# Fetch only missing assets. A populated package cache can be read-only.
+if ! ui=$(pkg_dir ui 2>/dev/null) || ! host=$(pkg_dir ui.web 2>/dev/null); then
+  blood pkg fetch
+  ui=$(pkg_dir ui)
+  host=$(pkg_dir ui.web)
+fi
 mkdir -p dist/js
 BLOOD_WASM_LD="$PWD/web/wasm-ld.sh" blood build diffglass.web \
   --target wasm32-unknown-unknown --emit cdylib --release -o dist/surface.wasm

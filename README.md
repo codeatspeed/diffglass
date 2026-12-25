@@ -160,6 +160,7 @@ Use the version pinned in `workspace.blood` so the compiler matches the locked p
 ```sh
 git clone https://github.com/codeatspeed/diffglass
 cd diffglass
+blood pkg fetch
 blood build diffglass.main --release -o diffglass
 ./diffglass
 ```
@@ -176,6 +177,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 -d dist    # then open http://local
 ### Tests
 
 ```sh
+blood pkg fetch
 blood check
 blood test src/core --release      # goes through every small diff, which is slow without --release
 blood test src/state_tests.blood   # on Linux, add --engine vm (REPRO.md, 1)
