@@ -7,6 +7,8 @@ pub const TOP_H: f32 = 44.0
 /// The line over the file tree that says how many files there are.
 pub const SIDE_HEAD_H: f32 = 36.0
 pub const SIDE_W: f32 = 288.0
+/// Below this width, the sidebar moves into a drawer and the diff starts in one column.
+pub const NARROW_W: f32 = 680.0
 pub const SIDE_ROW_H: f32 = 24.0
 pub const SIDE_PAD: f32 = 8.0
 /// The panel of totals under the file tree: its title, and with its lines.
@@ -86,6 +88,8 @@ pub enum Msg {
     SideClick { y: f32 }
     /// Closes every folder, or opens them all when none is open.
     FoldAll
+    ToggleSide
+    SideClose
     ToggleStats
     /// Dark or light.
     ToggleTheme
@@ -258,6 +262,10 @@ pub struct State {
     priv file_icons: Vec<u32> = []
     pub tree: diffglass.tree.Tree = diffglass.tree.Tree {}
     pub stats_open: bool = true
+    /// The sidebar drawer on narrow screens.
+    pub side_open: bool = false
+    /// Split toggle chosen on narrow screens without changing desktop `split`.
+    priv narrow_split: bool = false
     pub filter: Filter = Filter {}
     /// What the system uses, and what the reader chose instead.
     pub system_light: bool = false
@@ -401,6 +409,10 @@ pub struct State {
 pub fn State.new(os: Os) -> State { State { os } }
 
 pub fn State.has_doc(s: State) -> bool { s.doc.files.len() > 0 }
+pub fn State.narrow(s: State) -> bool { s.vw < NARROW_W }
+pub fn State.two_col(s: State) -> bool { if s.narrow() { s.narrow_split } else { s.split } }
+pub fn State.side_w(s: State) -> f32 { if s.narrow() { 0.0 } else { SIDE_W } }
+pub fn State.drawer_w(s: State) -> f32 { if s.narrow() { std.num.min(SIDE_W, std.num.max(s.vw - 44.0, 200.0)) } else { SIDE_W } }
 /// Lines are what scrolls: rows of the document in one column, pairs of rows side by side.
 pub fn State.line_count(s: State) -> u64 { s.lines.lines.len() }
 /// The row a line starts with.
@@ -676,7 +688,7 @@ priv fn grow(mut s: State, move text: str, last: bool) {
             lay_out_at(mut s, at)
         } else {
             // Either list is as long as the diff, so it is passed as it is: choosing one makes a copy.
-            if s.split && s.syntax { diffglass.split.extend(mut s.lines, s.doc, s.layout(), s.closed, s.pairs, s.reader.adds()) }
+            if s.two_col() && s.syntax { diffglass.split.extend(mut s.lines, s.doc, s.layout(), s.closed, s.pairs, s.reader.adds()) }
             else { diffglass.split.extend(mut s.lines, s.doc, s.layout(), s.closed, s.mates, s.reader.adds()) }
             s.cols = s.layout().cols
             let gone = if s.selection is .Some(x) { let (_, b) = x.span(); b.line >= s.line_count() } else { false }
@@ -848,10 +860,15 @@ pub fn State.refresh(mut s: State) {
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Resize { w, h } => {
+            let was_narrow = s.narrow()
             s.vw = w
             s.vh = h
-            rewrap(mut s)
+            if !s.narrow() { s.side_open = false }
+            else if !was_narrow { s.narrow_split = false }
+            if s.narrow() != was_narrow { lay_out(mut s) }
+            else { rewrap(mut s) }
             s.scroll = std.num.min(s.scroll, s.max_scroll())
+            s.scroll_x = std.num.min(s.scroll_x, scroll_x_max(s))
             s.side_scroll = std.num.min(s.side_scroll, side_max(s))
         }
         .Frame { now_ns } => frame(mut s, now_ns)
@@ -881,7 +898,10 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 if n.dir {
                     s.tree.toggle(line)
                     refold(mut s)
-                } else { jump(mut s, n.file.to_u64()) }
+                } else {
+                    jump(mut s, n.file.to_u64())
+                    if s.narrow() { s.side_open = false }
+                }
             }
         }
         .FoldAll => {
@@ -889,6 +909,19 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.tree.set_all(open)
             refold(mut s)
             show_marker(mut s)
+            cmds.focus(ui.Id.none())
+        }
+        .ToggleSide => {
+            if s.narrow() && s.has_doc() {
+                s.menu = false
+                s.side_open = !s.side_open
+                if s.side_open { show_marker(mut s) }
+            }
+            cmds.focus(ui.Id.none())
+        }
+        .SideClose => {
+            s.side_open = false
+            if s.filter.typing { s.filter.typing = false }
             cmds.focus(ui.Id.none())
         }
         .ToggleStats => {
@@ -902,7 +935,11 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             save_settings(mut s)
             cmds.focus(ui.Id.none())
         }
-        .ToggleMenu => { s.menu = !s.menu; cmds.focus(ui.Id.none()) }
+        .ToggleMenu => {
+            s.menu = !s.menu
+            if s.menu { s.side_open = false }
+            cmds.focus(ui.Id.none())
+        }
         .ToggleRemarks => { s.show_remarks = !s.show_remarks; stand_notes(mut s); cmds.focus(ui.Id.none()) }
         .ToggleMoved => { s.show_moved = !s.show_moved; save_settings(mut s); cmds.focus(ui.Id.none()) }
         .OtherEnd => other_end(mut s)
@@ -911,6 +948,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ReviewOpen => {
             if s.on_github && s.has_doc() {
                 s.menu = false
+                s.side_open = false
                 s.review.open = true
                 s.post_error = ""
                 cmds.focus(review_field())
@@ -927,14 +965,15 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             else { post(mut s, "reviews", diffglass.remarks.review(s.doc, s.notes, s.review.verdict, s.review.text, s.head)) }
         }
         .MenuClose => { s.menu = false; cmds.focus(ui.Id.none()) }
-        .HelpOpen => { s.menu = false; s.help = true; cmds.focus(ui.Id.none()) }
+        .HelpOpen => { s.menu = false; s.side_open = false; s.help = true; cmds.focus(ui.Id.none()) }
         .HelpClose => { s.help = false; cmds.focus(ui.Id.none()) }
         .FilterOpen => {
             if s.has_doc() {
+                if s.narrow() { s.side_open = true }
                 s.filter.open = true
                 s.filter.typing = true
                 s.side_scroll = std.num.min(s.side_scroll, side_max(s))
-                cmds.focus(filter_field())
+                cmds.focus(filter_field(s.narrow()))
             }
         }
         .FilterDone => { s.filter.typing = false; cmds.focus(ui.Id.none()) }
@@ -973,6 +1012,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PaletteOpen => {
             if s.has_doc() {
                 s.menu = false
+                s.side_open = false
                 s.palette = Palette { open: true }
                 search(mut s)
                 cmds.focus(palette_field())
@@ -1013,10 +1053,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ToggleSplit => {
             if s.has_doc() {
-                s.split = !s.split
+                if s.narrow() { s.narrow_split = !s.narrow_split }
+                else {
+                    s.split = !s.split
+                    save_settings(mut s)
+                }
                 lay_out(mut s)
                 s.scroll_x = std.num.min(s.scroll_x, scroll_x_max(s))
-                save_settings(mut s)
             }
             // Space must page the diff again, not press the button that was just clicked.
             cmds.focus(ui.Id.none())
@@ -1052,6 +1095,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FindOpen => {
             if s.has_doc() {
                 s.menu = false
+                s.side_open = false
                 s.finding = true
                 s.find_from = top_row(s)
                 cmds.focus(find_field())
@@ -1079,7 +1123,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SelectAll => {
             let n = s.line_count()
             if n > 0 {
-                let side: Side = match s.selection { .Some(x) => x.side, .None => if s.split { .New } else { .Both } }
+                let side: Side = match s.selection { .Some(x) => x.side, .None => if s.two_col() { .New } else { .Both } }
                 s.selection = .Some(Selection { side, anchor: Spot { line: 0, byte: 0 }, head: Spot { line: n - 1, byte: 0 }, lines: true })
             }
         }
@@ -1190,8 +1234,12 @@ priv fn base_row(s: State, row: u64) -> u64 {
 }
 
 /// The id of the filter's text field.
-pub fn filter_field() -> ui.Id {
-    ui.key("root").child("app").child("body").child("side").child("filter_bar").child("filter_query")
+pub fn filter_field(narrow: bool) -> ui.Id {
+    if narrow {
+        ui.key("root").child("drawer").child("drawer_scrim").child("side").child("filter_bar").child("filter_query")
+    } else {
+        ui.key("root").child("app").child("body").child("side").child("filter_bar").child("filter_query")
+    }
 }
 
 priv fn top_row(s: State) -> u64 {
@@ -1210,7 +1258,7 @@ priv fn row_line(s: State, wanted: u64) -> u64 {
     if s.closed[f] { return line }
     let head = line
     // In one column, a row that only lost its blanks shows as its mate.
-    if !s.split && s.calm(row) && s.doc.rows[row].kind == .Removed { row = s.mates[row].to_u64() }
+    if !s.two_col() && s.calm(row) && s.doc.rows[row].kind == .Removed { row = s.mates[row].to_u64() }
     let end = if f + 1 < s.lines.file_starts.len() { file_line(s, f + 1) } else { s.line_count() }
     while line < end && s.lines.lines[line].left.to_u64() != row && s.lines.lines[line].right.to_u64() != row { line += 1 }
     if line < end { line } else { head }
@@ -1243,6 +1291,7 @@ pub struct IconSpot { pub icon: u32, pub x: f32, pub y: f32 }
 /// The icons on screen in the file tree.
 pub fn State.tree_icons(s: State) -> Vec<IconSpot> {
     let out: Vec<IconSpot> = []
+    if s.narrow() && !s.side_open { return move out }
     let (first, last) = s.side_window()
     for i in first..last {
         let n = s.tree.nodes[s.tree.shown[i].to_u64()]
@@ -1258,15 +1307,16 @@ pub fn State.tree_icons(s: State) -> Vec<IconSpot> {
 pub fn tree_x(depth: u32) -> f32 { 18.0 + std.num.min(depth, 8u32).to_f32() * 14.0 }
 
 /// The width of the line numbers of one side.
-pub fn State.numbers_w(s: State) -> f32 { s.no_digits.to_f32() * 6.7 + 12.0 }
+pub fn State.numbers_w(s: State) -> f32 { s.no_digits.to_f32() * 6.7 + (if s.narrow() { 6.0 } else { 12.0 }) }
 /// How the lines are to be laid out in the window as it is.
 priv fn State.layout(s: State) -> diffglass.split.Layout {
-    let column = s.picture_w() / (if s.split { 2.0 } else { 1.0 }) - s.gutter_w() - 12.0
-    diffglass.split.Layout { split: s.split, airy: s.airy, alike: s.split && s.syntax, cols: if s.wrap { std.num.max((std.num.max(column, 0.0) / cell_or_guess(s)).to_u64(), 16u64) } else { 0u64 } }
+    let two = s.two_col()
+    let column = s.picture_w() / (if two { 2.0 } else { 1.0 }) - s.gutter_w() - 12.0
+    diffglass.split.Layout { split: two, airy: s.airy, alike: two && s.syntax, cols: if s.wrap { std.num.max((std.num.max(column, 0.0) / cell_or_guess(s)).to_u64(), 16u64) } else { 0u64 } }
 }
 
 /// The width left of the code: line numbers and the marker.
-pub fn State.gutter_w(s: State) -> f32 { s.numbers_w() * (if s.split { 1.0 } else { 2.0 }) + 22.0 }
+pub fn State.gutter_w(s: State) -> f32 { s.numbers_w() * (if s.two_col() { 1.0 } else { 2.0 }) + (if s.narrow() { 12.0 } else { 22.0 }) }
 
 /// How many lines a file header takes.
 pub fn State.head_lines(s: State) -> u64 { if s.airy { 2 } else { 1 } }
@@ -1305,13 +1355,21 @@ pub fn State.bar_icons(s: State) -> Vec<IconSpot> {
     let out: Vec<IconSpot> = []
     if !s.has_doc() { return move out }
     let y = (TOP_H - ICON) / 2.0
-    out.push(IconSpot { icon: diffglass.icon_art.MARK, x: title_x(s.os), y })
+    if s.narrow() {
+        let toggle_x = if s.os == .Mac { title_x(s.os) } else { 8.0 }
+        out.push(IconSpot { icon: diffglass.icon_art.SIDEBAR, x: toggle_x + (TOOL_W - ICON) / 2.0, y })
+    } else {
+        out.push(IconSpot { icon: diffglass.icon_art.MARK, x: title_x(s.os), y })
+    }
     let tools = [diffglass.icon_art.SEARCH, diffglass.icon_art.COLUMNS, diffglass.icon_art.FOLD, diffglass.icon_art.MENU]
     for i in 0..tools.len() { out.push(IconSpot { icon: tools[i], x: s.vw - 12.0 - TOOL_W * (tools.len() - i).to_f32() + (TOOL_W - ICON) / 2.0, y }) }
-    let side_y = TOP_H + (SIDE_HEAD_H - ICON) / 2.0
-    out.push(IconSpot { icon: diffglass.icon_art.FILTER, x: SIDE_W - 9.0 - 2.0 * TOOL_W + (TOOL_W - ICON) / 2.0, y: side_y })
-    if s.tree.has_folders() { out.push(IconSpot { icon: diffglass.icon_art.FOLD, x: SIDE_W - 9.0 - TOOL_W + (TOOL_W - ICON) / 2.0, y: side_y }) }
-    out.push(IconSpot { icon: if s.stats_h() > STATS_TITLE_H { diffglass.icon_art.OPEN } else { diffglass.icon_art.SHUT }, x: 18.0, y: s.vh - s.stats_h() + (STATS_TITLE_H - ICON) / 2.0 })
+    if !s.narrow() || s.side_open {
+        let sw = s.drawer_w()
+        let side_y = TOP_H + (SIDE_HEAD_H - ICON) / 2.0
+        out.push(IconSpot { icon: diffglass.icon_art.FILTER, x: sw - 9.0 - 2.0 * TOOL_W + (TOOL_W - ICON) / 2.0, y: side_y })
+        if s.tree.has_folders() { out.push(IconSpot { icon: diffglass.icon_art.FOLD, x: sw - 9.0 - TOOL_W + (TOOL_W - ICON) / 2.0, y: side_y }) }
+        out.push(IconSpot { icon: if s.stats_h() > STATS_TITLE_H { diffglass.icon_art.OPEN } else { diffglass.icon_art.SHUT }, x: 18.0, y: s.vh - s.stats_h() + (STATS_TITLE_H - ICON) / 2.0 })
+    }
     out
 }
 
@@ -1328,18 +1386,24 @@ pub fn State.menu_h(s: State) -> f32 { (7.0 + (if s.reloadable { 1.0f32 } else {
 /// The box of a panel that lies over the diff, for a host that draws icons on top of everything.
 pub fn State.covered(s: State) -> (f32, f32, f32, f32) {
     if s.help {
-        let w = std.num.min(HELP_W, s.vw - 32.0)
-        return ((s.vw - w) / 2.0, (s.vh - HELP_H) / 2.0, w, HELP_H)
+        let w = std.num.min(HELP_W, std.num.max(s.vw - 24.0, 200.0))
+        let h = std.num.min(HELP_H, std.num.max(s.vh - 24.0, 160.0))
+        return ((s.vw - w) / 2.0, (s.vh - h) / 2.0, w, h)
     }
     if s.review.open {
-        let w = std.num.min(REVIEW_W, s.vw - 32.0)
-        return ((s.vw - w) / 2.0, PALETTE_TOP, w, REVIEW_H)
+        let w = std.num.min(REVIEW_W, std.num.max(s.vw - 24.0, 200.0))
+        let y = std.num.min(PALETTE_TOP, std.num.max((s.vh - REVIEW_H) / 2.0, TOP_H + 8.0))
+        return ((s.vw - w) / 2.0, y, w, REVIEW_H)
     }
     if s.palette.open {
-        let w = std.num.min(PALETTE_W, std.num.max(s.vw - 32.0, 200.0))
-        return ((s.vw - w) / 2.0, PALETTE_TOP, w, 58.0 + std.num.max(s.palette.hits.len(), 1u64).to_f32() * PALETTE_ROW_H)
+        let w = std.num.min(PALETTE_W, std.num.max(s.vw - 24.0, 200.0))
+        let y = if s.narrow() { TOP_H + 12.0 } else { PALETTE_TOP }
+        return ((s.vw - w) / 2.0, y, w, 58.0 + std.num.max(s.palette.hits.len(), 1u64).to_f32() * PALETTE_ROW_H)
     }
-    if s.menu { return (s.vw - MENU_W - 12.0, TOP_H - 2.0, MENU_W, s.menu_h()) }
+    if s.menu {
+        let w = std.num.min(MENU_W, std.num.max(s.vw - 24.0, 200.0))
+        return (std.num.max(s.vw - w - 12.0, 8.0), TOP_H - 2.0, w, s.menu_h())
+    }
     (0.0, 0.0, 0.0, 0.0)
 }
 
@@ -1359,7 +1423,7 @@ pub fn State.header_icons(s: State) -> Vec<IconSpot> {
 pub const PICTURE_H: f32 = diffglass.pictures.ROWS.to_f32() * 20.0
 
 /// The width of a preview: the whole diff, in either layout.
-pub fn State.picture_w(s: State) -> f32 { std.num.max(s.vw - SIDE_W - 12.0, 0.0) }
+pub fn State.picture_w(s: State) -> f32 { std.num.max(s.vw - s.side_w() - 12.0, 0.0) }
 
 /// The previews with a row in lines `first..last`, as a range of `doc.pictures`.
 pub fn State.pictures_in(s: State, first: u64, last: u64) -> (u64, u64) {
@@ -1486,7 +1550,7 @@ priv fn show_match(mut s: State, at: u64) {
     let cell = cell_or_guess(s)
     let c = diffglass.cells.Cells {}
     let left = c.seek(s.doc.row_text(m.row.to_u64()), m.start.to_u64()).to_f32() * cell
-    let column = (s.vw - SIDE_W) / (if s.split { 2.0 } else { 1.0 }) - 120.0
+    let column = (s.vw - s.side_w()) / (if s.two_col() { 2.0 } else { 1.0 }) - 120.0
     if left < s.scroll_x || left + s.find.query.len().to_f32() * cell > s.scroll_x + column {
         s.scroll_x = std.num.clamp(left - column / 2.0, 0.0, scroll_x_max(s))
     }
@@ -1551,7 +1615,7 @@ pub fn State.move_label(s: State, side: Side, line: u64) -> Option<(str, f32)> {
     let label = "${if came { "from" } else { "to" }} $place"
     let cell = cell_or_guess(s)
     let wide = std.text.str_width(label).to_f32() * cell * 11.0 / 13.0 + 16.0
-    let room = s.picture_w() / (if s.split { 2.0 } else { 1.0 }) - s.gutter_w() - wide - 30.0
+    let room = s.picture_w() / (if s.two_col() { 2.0 } else { 1.0 }) - s.gutter_w() - wide - 30.0
     let c = diffglass.cells.Cells {}
     for at in first..=row {
         let text: view str = s.doc.row_text(at.to_u64())
@@ -1708,11 +1772,11 @@ priv fn scroll_x_max(s: State) -> f32 {
         // Only tables run on.
         let cells: u64 = 0
         for d in s.doc.dressed { if d.on { cells = std.num.max(cells, d.cells) } }
-        let room = s.picture_w() / (if s.split { 2.0 } else { 1.0 }) - s.gutter_w() - 24.0
+        let room = s.picture_w() / (if s.two_col() { 2.0 } else { 1.0 }) - s.gutter_w() - 24.0
         return if cells == 0 { 0.0 } else { std.num.max(cells.to_f32() * cell - room, 0.0) }
     }
     // Half a column of slack, so the end of the longest line is easy to read.
-    let column = (s.vw - SIDE_W) / (if s.split { 2.0 } else { 1.0 })
+    let column = (s.vw - s.side_w()) / (if s.two_col() { 2.0 } else { 1.0 })
     std.num.max(s.max_line.to_f32() * cell - column / 2.0, 0.0)
 }
 
@@ -1739,7 +1803,7 @@ priv fn pin(s: State) -> (u64, f64) {
 
 priv fn lay_out_at(mut s: State, at: (u64, f64)) {
     let (row, into) = at
-    s.lines = if s.split && s.syntax { diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.pairs) } else { diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.mates) }
+    s.lines = if s.two_col() && s.syntax { diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.pairs) } else { diffglass.split.lay_out(s.doc, s.layout(), s.closed, s.mates) }
     s.cols = s.layout().cols
     // Lines mean something else now.
     s.clear_selection()

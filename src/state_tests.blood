@@ -1512,3 +1512,42 @@ test "a diff that stops half way keeps what is there and says why" {
     s.finish("the connection was lost")
     assert s.has_doc() && s.note == "the connection was lost" && s.remarks_wanted
 }
+
+test "narrow viewport uses a drawer and single column without mutating desktop split" {
+    let s = plain(.Web)
+    s.cell_w = 8.0
+    s.load(diffglass.stress.synth_diff(40, 3))
+    assert s.split && s.two_col() && !s.narrow()
+    send(mut s, .Resize { w: 390.0, h: 844.0 })
+    assert s.narrow() && !s.two_col() && s.split && s.side_w() == 0.0 && s.picture_w() == 378.0
+    assert s.tree_icons().len() == 0
+    send(mut s, .ToggleSide)
+    assert s.side_open && s.tree_icons().len() > 0
+    // Click the first file row (row 0 is folder or file; find first file row).
+    let file_row: u64 = 0
+    for i in 0..s.tree.shown.len() {
+        if !s.tree.nodes[s.tree.shown[i].to_u64()].dir { file_row = i; break }
+    }
+    send(mut s, .SideClick { y: SIDE_PAD + file_row.to_f32() * SIDE_ROW_H + 4.0 })
+    assert !s.side_open
+    send(mut s, .ToggleSplit)
+    assert s.two_col() && s.split
+    send(mut s, .ToggleSplit)
+    assert !s.two_col() && s.split
+    send(mut s, .ToggleSide)
+    assert s.side_open
+    send(mut s, .Resize { w: 1200.0, h: 800.0 })
+    assert !s.narrow() && !s.side_open && s.two_col() && s.split && s.side_w() == SIDE_W
+}
+
+test "resizing across narrow threshold relayouts even when wrap is off" {
+    let s = plain(.Web)
+    s.wrap = false
+    s.load(LONG.clone())
+    let wide_lines = s.line_count()
+    send(mut s, .Resize { w: 390.0, h: 844.0 })
+    assert !s.two_col() && s.line_count() > wide_lines
+    send(mut s, .Resize { w: 1200.0, h: 800.0 })
+    assert s.two_col() && s.line_count() == wide_lines
+}
+
