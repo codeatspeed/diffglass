@@ -2,14 +2,6 @@
 export type Place = [file: number, files: number, line: number, lines: number, edge: number]
 export type App = Window & { diffglassPlace?: () => Place | null, WheelEvent: typeof WheelEvent }
 
-/// Narrow screens get the app at the size of a small window, made smaller.
-export const fit = (box: HTMLElement, frame: HTMLElement, least = 760) => new ResizeObserver(() => {
-  const w = box.clientWidth, scale = Math.min(1, w / least)
-  frame.style.width = `${w / scale}px`
-  frame.style.height = `${box.clientHeight / scale}px`
-  frame.style.transform = scale < 1 ? `scale(${scale})` : ''
-}).observe(box)
-
 export const press = (frame: HTMLIFrameElement, key: string, more: KeyboardEventInit = {}) =>
   frame.contentDocument?.body?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }))
 
@@ -23,8 +15,18 @@ export const soon = (box: HTMLElement, frame: HTMLIFrameElement, what: string) =
   near.observe(box)
 }
 
-/// Until it is clicked, the wheel scrolls the page and not the diff.
+/// Until it is clicked, scrolling passes through to the page and not the diff.
 export const cover = (box: HTMLElement, frame: HTMLIFrameElement) => {
-  box.querySelector<HTMLButtonElement>('.cover')!.onclick = () => { box.classList.add('using'); frame.contentWindow!.focus() }
-  box.addEventListener('pointerleave', () => box.classList.remove('using'))
+  const btn = box.querySelector<HTMLButtonElement>('.cover')!
+  const done = document.createElement('button')
+  done.type = 'button'
+  done.className = 'release key'
+  done.textContent = 'Done'
+  box.append(done)
+  const stop = () => box.classList.remove('using')
+  btn.onclick = () => { box.classList.add('using'); frame.contentWindow!.focus() }
+  done.onclick = stop
+  box.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') stop() })
+  document.addEventListener('pointerdown', e => { if (box.classList.contains('using') && !box.contains(e.target as Node)) stop() })
+  new IntersectionObserver(([e]) => { if (!e.isIntersecting) stop() }).observe(box)
 }

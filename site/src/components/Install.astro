@@ -6,7 +6,7 @@ const { command = 'npm install -g diffglass' } = Astro.props
 </button>
 <style>
   .install { display: inline-flex; align-items: center; gap: 18px; max-width: 100%; min-height: 48px; padding: 5px 5px 5px 18px; border: 0; border-radius: 12px; background: #0a0b0a; box-shadow: inset 0 0 0 1px #ffffff1a, inset 0 1px 3px #000a; transition: box-shadow .15s; color: var(--text); cursor: pointer; font: inherit; }
-  code { font-size: 16px; white-space: nowrap; } code::before { content: '$ '; color: var(--add); }
+  code { min-width: 0; overflow-x: auto; font-size: 16px; white-space: nowrap; } code::before { content: '$ '; color: var(--add); }
   .key { gap: 8px; min-height: 38px; min-width: 98px; padding: 0 13px; border-radius: 8px; font-size: 15.5px; }
   .tick, .done .sheets { display: none; } .done .tick { display: block; }
   .install:hover { box-shadow: inset 0 0 0 1px #ffffff2e, inset 0 1px 3px #000a; } .install:hover .key { --face: var(--lit); } .install:active .key { scale: .97; }
