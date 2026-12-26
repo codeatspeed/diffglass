@@ -648,3 +648,54 @@ test('the page asks for every module at once', () => {
   const boot = readFileSync(new URL('../dist/boot.js', import.meta.url), 'utf8')
   assert.ok(boot.indexOf('loadPullRequest(pr)\n  else') < boot.indexOf("await import('./js/host.js')"))
 })
+
+test('a narrow viewport hides the sidebar into a drawer and starts in one column', () => {
+  const p = open(390, 844)
+  p.load(Array.from({ length: 60 }, (_, i) => TWO.replaceAll('one.rs', `one${i}.rs`)).join(''))
+  const readIcons = () => {
+    const at = w.blood_alloc(4096 * 4, 16)
+    const n = w.diffglass_icons(p.h, at, 4096)
+    const v = [...new Float32Array(w.memory.buffer, at, n)]
+    w.blood_free(at, 4096 * 4)
+    const areas = []
+    for (let i = 12; i < n; i += 1 + 3 * v[i]) areas.push(Array.from({ length: v[i] }, (_, k) => v.slice(i + 1 + 3 * k, i + 4 + 3 * k)))
+    return areas
+  }
+  const initial = p.step()
+  assert.equal(w.diffglass_status(p.h) & 16384, 0)
+  const [tree0, heads0] = readIcons()
+  assert.equal(tree0.length, 0)
+  assert.ok(heads0.length > 0 && heads0.every(([, x]) => x < 60))
+  assert.ok(initial.text.includes('alpha') && initial.text.includes('beta'))
+  assert.ok(p.runs(initial.runs).some(r => r.x > 120))
+  // Tap the top-left sidebar toggle.
+  p.step(EV.move, 24 * 16, 22 * 16)
+  p.step(EV.down, 24 * 16, 22 * 16)
+  p.step(EV.up, 24 * 16, 22 * 16)
+  const opened = p.step()
+  assert.equal(w.diffglass_status(p.h) & 16384, 16384)
+  const [tree1, heads1] = readIcons()
+  assert.ok(tree1.length >= 3)
+  assert.equal(heads1.length, 0)
+  // Scrolling inside the open drawer must not scroll the diff behind it.
+  const placeAt = w.blood_alloc(20, 16)
+  w.diffglass_place(p.h, placeAt, 5)
+  const before = [...new Uint32Array(w.memory.buffer, placeAt, 5)]
+  w.diffglass_wheel(p.h, 100, 400, 0, 2000, 1)
+  p.step()
+  w.diffglass_place(p.h, placeAt, 5)
+  const after = [...new Uint32Array(w.memory.buffer, placeAt, 5)]
+  w.blood_free(placeAt, 20)
+  assert.deepEqual(after, before)
+  assert.ok(opened.text.includes('one0.rs'))
+  // Tap the scrim to close the drawer.
+  p.step(EV.move, 340 * 16, 200 * 16)
+  p.step(EV.down, 340 * 16, 200 * 16)
+  p.step(EV.up, 340 * 16, 200 * 16)
+  p.step()
+  assert.equal(w.diffglass_status(p.h) & 16384, 0)
+  const [tree2, heads2] = readIcons()
+  assert.equal(tree2.length, 0)
+  assert.ok(heads2.length > 0)
+})
+

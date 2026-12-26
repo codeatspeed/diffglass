@@ -15,9 +15,10 @@ out vec4 color;
 vec3 scene(vec2 p, bool through) {
   vec2 at = vec2(p.x / size.x, (p.y + drift) / tile);
   vec3 code = through ? texture(codeIn, at).rgb : texture(codeOut, at).rgb;
-  // The code steps back behind the words and the text at the bottom.
+  // The code steps back behind the header, the words, and the text at the bottom.
+  float top = 1. - smoothstep(0., size.y * .18, p.y);
   float low = smoothstep(size.y * .62, size.y * .97, p.y);
-  code = mix(code, vec3(.071, .075, .071), through ? .12 + low * .5 : dim + low * .34);
+  code = mix(code, vec3(.071, .075, .071), through ? .12 + low * .5 + top * .32 : dim + low * .34 + top * .36);
   vec4 head = through ? texture(headIn, p / size) : texture(headOut, p / size);
   return code * (1. - head.a) + head.rgb;
 }

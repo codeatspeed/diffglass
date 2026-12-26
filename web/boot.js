@@ -10,7 +10,7 @@ import { wholeLines } from './lines.js'
 import { fetchPullRequest, postToPullRequest, pullRequest, pullRequestComments, pullRequestFiles } from './pr.js'
 
 const CMD = 1, SHIFT = 2, CTRL = 8
-const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128, TO_COPY = 256, RELOAD = 512, ASKING = 1024, DIALOG_OPEN = 2048, REMARKS = 4096, TO_POST = 8192
+const WANTS_STRESS = 1, PALETTE_OPEN = 2, FIND_OPEN = 4, HAS_PICTURES = 8, MOVING = 16, LIGHT = 32, FILTERING = 64, TO_SAVE = 128, TO_COPY = 256, RELOAD = 512, ASKING = 1024, DIALOG_OPEN = 2048, REMARKS = 4096, TO_POST = 8192, DRAWER_OPEN = 16384
 // The key codes AppKit sends, which `pkg/ui` uses on every host.
 const CODES = {
   Enter: 13, Escape: 27, ' ': 32,
@@ -104,6 +104,7 @@ WebAssembly.instantiate = async (bytes, imports) => {
       const status = wasm.diffglass_status(handle)
       document.documentElement.classList.toggle('light', !!(status & LIGHT))
       document.documentElement.classList.toggle('dialog', !!(status & (PALETTE_OPEN | DIALOG_OPEN)))
+      document.documentElement.classList.toggle('drawer', !!(status & DRAWER_OPEN))
       if (status & TO_SAVE) store.save(take(wasm.diffglass_saves(handle)))
       if (status & RELOAD) {
         wasm.diffglass_reloadable(handle, 1)
@@ -428,6 +429,7 @@ let wheelX = 0, wheelY = 0, wheelFrame = 0, notches = false
 const notched = e => e.deltaMode === 1 || (Math.abs(e.wheelDeltaY) >= 120 && e.wheelDeltaY % 120 === 0 && Math.abs(e.wheelDeltaY) !== 3 * Math.abs(e.deltaY))
 surface.addEventListener('wheel', e => {
   if (!wasm || e.ctrlKey || e.metaKey) return
+  stopMomentum()
   e.preventDefault()
   e.stopImmediatePropagation()
   const unit = e.deltaMode === 1 ? 24 : e.deltaMode === 2 ? innerHeight : 1
@@ -446,6 +448,88 @@ surface.addEventListener('wheel', e => {
     if (!paints) repaint()
   })
 }, { capture: true, passive: false })
+
+// Touch dragging scrolls the diff or open drawer with momentum; short taps dispatch mouse events for UI hit-testing.
+const stillMotion = matchMedia('(prefers-reduced-motion: reduce)')
+let touch = null, touchFrame = 0, touchDX = 0, touchDY = 0, momentumFrame = 0
+const stopMomentum = () => { if (momentumFrame) { cancelAnimationFrame(momentumFrame); momentumFrame = 0 } }
+const flushTouch = () => {
+  touchFrame = 0
+  if (!wasm || !touch) return
+  const dx = touchDX, dy = touchDY
+  touchDX = touchDY = 0
+  if (!dx && !dy) return
+  const paints = wasm.diffglass_status(handle) & MOVING
+  wasm.diffglass_wheel(handle, touch.startX, touch.startY, dx, dy, 1)
+  if (!paints) repaint()
+}
+const startMomentum = (x, y, vx, vy) => {
+  stopMomentum()
+  let last = performance.now()
+  const step = now => {
+    const dt = Math.min(Math.max(now - last, 1), 50)
+    last = now
+    const decay = Math.exp(-dt / 320)
+    vx *= decay
+    vy *= decay
+    if (!wasm || Math.hypot(vx, vy) < 0.05) { momentumFrame = 0; return }
+    const paints = wasm.diffglass_status(handle) & MOVING
+    wasm.diffglass_wheel(handle, x, y, vx * dt, vy * dt, 1)
+    if (!paints) repaint()
+    momentumFrame = requestAnimationFrame(step)
+  }
+  momentumFrame = requestAnimationFrame(step)
+}
+surface.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch' || !e.isPrimary || !wasm) return
+  if (errorBox.contains(e.target) || e.target.closest?.('input, textarea')) return
+  stopMomentum()
+  e.stopImmediatePropagation()
+  try { surface.setPointerCapture(e.pointerId) } catch {}
+  touchDX = touchDY = 0
+  touch = { id: e.pointerId, startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, lastT: performance.now(), moved: false, vx: 0, vy: 0 }
+}, true)
+surface.addEventListener('pointermove', e => {
+  if (!touch || e.pointerId !== touch.id) return
+  e.stopImmediatePropagation()
+  const now = performance.now()
+  if (!touch.moved && Math.hypot(e.clientX - touch.startX, e.clientY - touch.startY) > 6) touch.moved = true
+  if (touch.moved) {
+    const dx = touch.lastX - e.clientX, dy = touch.lastY - e.clientY
+    const dt = Math.max(4, Math.min(50, now - touch.lastT))
+    touch.vx = touch.vx * 0.4 + (dx / dt) * 0.6
+    touch.vy = touch.vy * 0.4 + (dy / dt) * 0.6
+    touchDX += dx
+    touchDY += dy
+    touchFrame ||= requestAnimationFrame(flushTouch)
+  }
+  touch.lastX = e.clientX
+  touch.lastY = e.clientY
+  touch.lastT = now
+}, true)
+const endTouch = e => {
+  if (!touch || e.pointerId !== touch.id) return
+  e.stopImmediatePropagation()
+  if (touchFrame) { cancelAnimationFrame(touchFrame); flushTouch() }
+  const cur = touch
+  touch = null
+  try { surface.releasePointerCapture(e.pointerId) } catch {}
+  if (e.type === 'pointerup') {
+    if (!cur.moved) {
+      pointer = { x: e.clientX, y: e.clientY }
+      for (const [type, button, buttons] of [['pointermove', -1, 0], ['pointerdown', 0, 1], ['pointerup', 0, 0]]) {
+        surface.dispatchEvent(new PointerEvent(type, {
+          pointerId: 1, pointerType: 'mouse', isPrimary: true, button, buttons,
+          clientX: e.clientX, clientY: e.clientY, bubbles: true, cancelable: true,
+        }))
+      }
+    } else if (performance.now() - cur.lastT < 80 && Math.hypot(cur.vx, cur.vy) > 0.15 && !stillMotion.matches) {
+      startMomentum(cur.startX, cur.startY, cur.vx, cur.vy)
+    }
+  }
+}
+surface.addEventListener('pointerup', endTouch, true)
+surface.addEventListener('pointercancel', endTouch, true)
 
 addEventListener('keydown', e => {
   // Keys in the page's own fields are theirs.

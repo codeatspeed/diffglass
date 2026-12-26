@@ -77,7 +77,7 @@ const { id, title, cases, metrics, start = 0 } = Astro.props
         if (r.note) name.append(el('small', '', r.note))
         const out = new Text(say(r.v, m.unit)), factor = by >= 1 ? by : 1 / by
         value.append(out, el('small', '', mine ? '' : near ? 'about the same' : `${factor < 9.5 ? factor.toFixed(1) : Math.round(factor)}× ${by > 1 ? m.words[0] : m.words[1]}`))
-        lane.append(bar, name, value, ...(r.runs[m.id].length > 1 ? seen(r.runs[m.id]) : []).map(v => { const dot = el('i', 'run'); dot.style.left = `${v / all * 100}%`; return dot }))
+        lane.append(bar, name, value, ...(r.runs[m.id].length > 1 ? seen(r.runs[m.id]) : []).map(v => { const dot = el('i', 'run'); dot.style.left = `clamp(4px, ${v / all * 100}%, calc(100% - 4px))`; return dot }))
         lanes.push({ v: r.v, bar, out })
         return lane
       }))
