@@ -262,6 +262,8 @@ pub struct State {
     priv file_icons: Vec<u32> = []
     pub tree: diffglass.tree.Tree = diffglass.tree.Tree {}
     pub stats_open: bool = true
+    /// Whether the docked sidebar is shown on wide screens.
+    pub side_shown: bool = true
     /// The sidebar drawer on narrow screens.
     pub side_open: bool = false
     /// Split toggle chosen on narrow screens without changing desktop `split`.
@@ -410,8 +412,10 @@ pub fn State.new(os: Os) -> State { State { os } }
 
 pub fn State.has_doc(s: State) -> bool { s.doc.files.len() > 0 }
 pub fn State.narrow(s: State) -> bool { s.vw < NARROW_W }
+pub fn State.side_visible(s: State) -> bool { if s.narrow() { s.side_open } else { s.side_shown } }
+pub fn State.drawer_open(s: State) -> bool { s.narrow() && s.side_open }
 pub fn State.two_col(s: State) -> bool { if s.narrow() { s.narrow_split } else { s.split } }
-pub fn State.side_w(s: State) -> f32 { if s.narrow() { 0.0 } else { SIDE_W } }
+pub fn State.side_w(s: State) -> f32 { if !s.narrow() && s.side_shown { SIDE_W } else { 0.0 } }
 pub fn State.drawer_w(s: State) -> f32 { if s.narrow() { std.num.min(SIDE_W, std.num.max(s.vw - 44.0, 200.0)) } else { SIDE_W } }
 /// Lines are what scrolls: rows of the document in one column, pairs of rows side by side.
 pub fn State.line_count(s: State) -> u64 { s.lines.lines.len() }
@@ -912,10 +916,20 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.Id.none())
         }
         .ToggleSide => {
-            if s.narrow() && s.has_doc() {
-                s.menu = false
-                s.side_open = !s.side_open
-                if s.side_open { show_marker(mut s) }
+            if s.has_doc() {
+                if s.narrow() {
+                    s.menu = false
+                    s.side_open = !s.side_open
+                    if s.side_open { show_marker(mut s) }
+                    else if s.filter.typing { s.filter.typing = false }
+                } else {
+                    s.side_shown = !s.side_shown
+                    if s.side_shown { show_marker(mut s) }
+                    else if s.filter.typing { s.filter.typing = false }
+                    rewrap(mut s)
+                    s.scroll = std.num.min(s.scroll, s.max_scroll())
+                    s.scroll_x = std.num.min(s.scroll_x, scroll_x_max(s))
+                }
             }
             cmds.focus(ui.Id.none())
         }
@@ -970,6 +984,12 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FilterOpen => {
             if s.has_doc() {
                 if s.narrow() { s.side_open = true }
+                else if !s.side_shown {
+                    s.side_shown = true
+                    rewrap(mut s)
+                    s.scroll = std.num.min(s.scroll, s.max_scroll())
+                    s.scroll_x = std.num.min(s.scroll_x, scroll_x_max(s))
+                }
                 s.filter.open = true
                 s.filter.typing = true
                 s.side_scroll = std.num.min(s.side_scroll, side_max(s))
@@ -1291,7 +1311,7 @@ pub struct IconSpot { pub icon: u32, pub x: f32, pub y: f32 }
 /// The icons on screen in the file tree.
 pub fn State.tree_icons(s: State) -> Vec<IconSpot> {
     let out: Vec<IconSpot> = []
-    if s.narrow() && !s.side_open { return move out }
+    if !s.side_visible() { return move out }
     let (first, last) = s.side_window()
     for i in first..last {
         let n = s.tree.nodes[s.tree.shown[i].to_u64()]
@@ -1355,15 +1375,14 @@ pub fn State.bar_icons(s: State) -> Vec<IconSpot> {
     let out: Vec<IconSpot> = []
     if !s.has_doc() { return move out }
     let y = (TOP_H - ICON) / 2.0
-    if s.narrow() {
-        let toggle_x = if s.os == .Mac { title_x(s.os) } else { 8.0 }
-        out.push(IconSpot { icon: diffglass.icon_art.SIDEBAR, x: toggle_x + (TOOL_W - ICON) / 2.0, y })
-    } else {
-        out.push(IconSpot { icon: diffglass.icon_art.MARK, x: title_x(s.os), y })
+    let toggle_x = if s.os == .Mac { title_x(s.os) } else { 8.0 }
+    out.push(IconSpot { icon: diffglass.icon_art.SIDEBAR, x: toggle_x + (TOOL_W - ICON) / 2.0, y })
+    if !s.narrow() {
+        out.push(IconSpot { icon: diffglass.icon_art.MARK, x: toggle_x + TOOL_W + 8.0, y })
     }
     let tools = [diffglass.icon_art.SEARCH, diffglass.icon_art.COLUMNS, diffglass.icon_art.FOLD, diffglass.icon_art.MENU]
     for i in 0..tools.len() { out.push(IconSpot { icon: tools[i], x: s.vw - 12.0 - TOOL_W * (tools.len() - i).to_f32() + (TOOL_W - ICON) / 2.0, y }) }
-    if !s.narrow() || s.side_open {
+    if s.side_visible() {
         let sw = s.drawer_w()
         let side_y = TOP_H + (SIDE_HEAD_H - ICON) / 2.0
         out.push(IconSpot { icon: diffglass.icon_art.FILTER, x: sw - 9.0 - 2.0 * TOOL_W + (TOOL_W - ICON) / 2.0, y: side_y })

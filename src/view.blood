@@ -86,11 +86,11 @@ pub fn draw(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
             v.col("app", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 top_bar(s, mut v)
                 v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    if !s.narrow() { sidebar(s, mut v) }
+                    if !s.narrow() && s.side_shown { sidebar(s, mut v) }
                     v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v => diff(s, mut v) }
                 }
             }
-            if s.narrow() && s.side_open { sidebar_drawer(s, mut v) }
+            if s.drawer_open() { sidebar_drawer(s, mut v) }
             icons(s, mut v, s.bar_icons())
         } else {
             welcome(s, mut v)
@@ -111,7 +111,7 @@ priv fn keys(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
     // A dialog hears only the keys bound inside it.
     if s.palette.open || s.menu || s.help || s.review.open { return }
     let none = ui.Mods {}
-    if s.narrow() && s.side_open && !s.filter.typing {
+    if s.drawer_open() && !s.filter.typing {
         v.key(.Escape, none, .SideClose)
     }
     if s.draft is .Some(_) {
@@ -464,15 +464,13 @@ priv fn top_bar(s: diffglass.state.State, mut v: ui.View<diffglass.state.Msg>) {
         let wide = ui.Sizing.Fixed { pt: diffglass.state.TOOL_W }
         let narrow = s.narrow()
         let toggle_pad = if s.os == .Mac { diffglass.state.title_x(s.os) } else { 8.0 }
-        let left_w: f32 = if narrow { toggle_pad + diffglass.state.TOOL_W } else { 0.0 }
-        if narrow {
-            v.row("side_toggle_wrap", ui.Box { w: .Fixed { pt: left_w }, h: .Fill, pad: ui.Insets { left: toggle_pad, top: 7.0, bottom: 7.0 } }) { mut v =>
-                v.button_box("side_toggle", if s.side_open { "Hide files" } else { "Show files" }, wide, .Fill, if s.side_open { tool(k, mut v, k.panel, true) } else { btn }, .ToggleSide)
-            }
+        let left_w: f32 = toggle_pad + diffglass.state.TOOL_W
+        v.row("side_toggle_wrap", ui.Box { w: .Fixed { pt: left_w }, h: .Fill, pad: ui.Insets { left: toggle_pad, top: 7.0, bottom: 7.0 } }) { mut v =>
+            v.button_box("side_toggle", if s.side_visible() { "Hide files" } else { "Show files" }, wide, .Fill, if s.drawer_open() { tool(k, mut v, k.panel, true) } else { btn }, .ToggleSide)
         }
         v.stack("title", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let avail = s.vw - left_w - tools
-            let x = if narrow { 6.0 } else { diffglass.state.title_x(s.os) + 26.0 }
+            let x = if narrow { 6.0 } else { 32.0 }
             let state = arriving(s)
             let said: f32 = if state == "" { 0.0 } else { std.num.min(340.0, (avail - x) / 2.0) }
             let room = avail - x - 12.0 - said

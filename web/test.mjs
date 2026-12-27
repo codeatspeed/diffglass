@@ -699,3 +699,51 @@ test('a narrow viewport hides the sidebar into a drawer and starts in one column
   assert.ok(heads2.length > 0)
 })
 
+test('a wide viewport can toggle the docked sidebar open and closed', () => {
+  const p = open(1280, 800)
+  p.load(Array.from({ length: 60 }, (_, i) => TWO.replaceAll('one.rs', `one${i}.rs`)).join(''))
+  const readIcons = () => {
+    const at = w.blood_alloc(4096 * 4, 16)
+    const n = w.diffglass_icons(p.h, at, 4096)
+    const v = [...new Float32Array(w.memory.buffer, at, n)]
+    w.blood_free(at, 4096 * 4)
+    const areas = []
+    for (let i = 12; i < n; i += 1 + 3 * v[i]) areas.push(Array.from({ length: v[i] }, (_, k) => v.slice(i + 1 + 3 * k, i + 4 + 3 * k)))
+    return areas
+  }
+  const readLine = () => {
+    const at = w.blood_alloc(20, 16)
+    w.diffglass_place(p.h, at, 5)
+    const v = [...new Uint32Array(w.memory.buffer, at, 5)]
+    w.blood_free(at, 20)
+    return v[2]
+  }
+  p.step()
+  const [tree0, heads0] = readIcons()
+  assert.ok(tree0.length > 0)
+  assert.ok(heads0.length > 0 && heads0.every(([, x]) => x > 288))
+  assert.equal(w.diffglass_status(p.h) & 16384, 0)
+  // Click the top-left sidebar toggle to hide the docked sidebar.
+  p.step(EV.move, 24 * 16, 22 * 16)
+  p.step(EV.down, 24 * 16, 22 * 16)
+  p.step(EV.up, 24 * 16, 22 * 16)
+  p.step()
+  const [tree1, heads1] = readIcons()
+  assert.equal(tree1.length, 0)
+  assert.ok(heads1.length > 0 && heads1.every(([, x]) => x < 60))
+  assert.equal(w.diffglass_status(p.h) & 16384, 0)
+  const beforeLine = readLine()
+  w.diffglass_wheel(p.h, 100, 400, 0, 600, 1)
+  p.step()
+  assert.ok(readLine() > beforeLine)
+  // Click the toggle again to restore the docked sidebar.
+  p.step(EV.move, 24 * 16, 22 * 16)
+  p.step(EV.down, 24 * 16, 22 * 16)
+  p.step(EV.up, 24 * 16, 22 * 16)
+  p.step()
+  const [tree2, heads2] = readIcons()
+  assert.ok(tree2.length > 0)
+  assert.ok(heads2.length > 0 && heads2.every(([, x]) => x > 288))
+})
+
+

@@ -1551,3 +1551,52 @@ test "resizing across narrow threshold relayouts even when wrap is off" {
     assert s.two_col() && s.line_count() == wide_lines
 }
 
+test "wide viewport toggles the docked sidebar and rewraps" {
+    let s = plain(.Web)
+    s.vw = 820.0
+    s.cell_w = 8.0
+    s.wrap = true
+    s.load(LONG.clone())
+    assert !s.narrow() && s.side_shown && s.side_visible() && !s.drawer_open() && s.side_w() == SIDE_W
+    assert s.tree_icons().len() > 0
+    let has_side = false
+    let has_mark = false
+    for p in s.bar_icons() {
+        if p.icon == diffglass.icon_art.SIDEBAR { has_side = true }
+        if p.icon == diffglass.icon_art.MARK { has_mark = true }
+    }
+    assert has_side && has_mark
+    let docked_lines = s.line_count()
+    send(mut s, .ToggleSide)
+    assert !s.side_shown && !s.side_visible() && !s.drawer_open() && s.side_w() == 0.0 && s.picture_w() == 808.0
+    assert s.tree_icons().len() == 0
+    let has_filter = false
+    for p in s.bar_icons() {
+        if p.icon == diffglass.icon_art.FILTER { has_filter = true }
+    }
+    assert !has_filter
+    assert s.line_count() < docked_lines
+    // FilterOpen re-shows the docked sidebar on wide viewports.
+    send(mut s, .FilterOpen)
+    assert s.side_shown && s.side_visible() && s.side_w() == SIDE_W && s.filter.open
+    // Hidden wide state survives resizing narrow and back to wide.
+    send(mut s, .ToggleSide)
+    assert !s.side_shown
+    send(mut s, .Resize { w: 390.0, h: 844.0 })
+    assert s.narrow() && !s.side_open
+    send(mut s, .Resize { w: 1200.0, h: 800.0 })
+    assert !s.narrow() && !s.side_shown && s.side_w() == 0.0
+    // Mac places SIDEBAR after the traffic lights and MARK to its right.
+    let m = plain(.Mac)
+    m.load(LONG.clone())
+    let mbar = m.bar_icons()
+    let side_x: f32 = 0.0
+    let mark_x: f32 = 0.0
+    for p in mbar {
+        if p.icon == diffglass.icon_art.SIDEBAR { side_x = p.x }
+        if p.icon == diffglass.icon_art.MARK { mark_x = p.x }
+    }
+    assert side_x >= 84.0 && mark_x > 116.0
+}
+
+
