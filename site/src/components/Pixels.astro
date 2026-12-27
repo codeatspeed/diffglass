@@ -16,11 +16,13 @@ import Live from './Live.astro'
     box-shadow: 0 0 0 3px #f4f4ee, 0 22px 60px 6px #000c, inset 0 10px 30px -10px #fff6, inset 0 -20px 40px -20px #000; }
   .field.over .lens { scale: 1; }
   @media (hover: hover) { .field { cursor: none; } }
+  @media (max-width: 1080px) { img { min-width: 0; } }
 </style>
 <script>
   const field = document.querySelector<HTMLElement>('.field')!, img = field.querySelector('img')!, lens = field.querySelector<HTMLElement>('.lens')!
   const ZOOM = 9, HALF = 130
   field.addEventListener('pointermove', e => {
+    if (e.pointerType === 'touch') return
     const f = field.getBoundingClientRect(), x = e.clientX - f.left, y = e.clientY - f.top
     field.classList.add('over')
     lens.style.translate = `${x}px ${y}px`

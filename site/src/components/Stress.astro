@@ -37,7 +37,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
   .top p { max-width: 24em; font-size: 20px; color: var(--soft); }
   h2 { font-size: clamp(2.7rem, 7.4vw, 7.6rem); letter-spacing: -.04em; line-height: .92; }
   .screen { position: relative; height: 70svh; overflow: hidden; border-bottom: 1px solid #383c38; background: #161616; }
-  iframe { display: block; width: 100%; height: 100%; border: 0; transform-origin: 0 0; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; }
   .label { border-top: 1px solid #383c38; border-bottom: 1px solid var(--line); }
   .using { border-color: var(--add); }
   .desk { display: grid; grid-template-columns: minmax(200px, 1fr) auto auto; align-items: center; gap: 24px 4vw; padding: 26px var(--side); background: var(--raised); border-bottom: 1px solid var(--line); }
@@ -61,11 +61,11 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
   @media (max-width: 1240px) { .desk { grid-template-columns: 1fr auto; } .drive { grid-column: 1 / -1; } }
   @media (max-width: 760px) {
     .screen { height: 62svh; } .desk { grid-template-columns: minmax(0, 1fr); padding-block: 18px 26px; }
-    dl { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; } .linux { flex: 1; }
+    dl { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; } .load { flex-wrap: wrap; } .linux { flex: 1; white-space: normal; min-width: 0; }
   }
 </style>
 <script>
-  import { cover, fit, type App, type Place } from '../scripts/live'
+  import { cover, type App, type Place } from '../scripts/live'
   const root = document.querySelector<HTMLElement>('.stress')!, box = root.querySelector<HTMLElement>('.screen')!
   const frame = box.querySelector('iframe')!, dial = root.querySelector('input')!, says = root.querySelector('output')!
   const linux = root.querySelector<HTMLButtonElement>('.linux')!, pause = root.querySelector<HTMLButtonElement>('.pause')!
@@ -73,8 +73,6 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
   const ROW = 20, SLOWEST = 20
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches
   const number = (n: number) => Math.round(n).toLocaleString('en-US')
-
-  fit(box, frame)
 
   // The dial grows by factors, so that both slow and absurd speeds are easy to pick.
   // At the end of it, the whole diff goes by in six seconds.
@@ -152,6 +150,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
     linux.disabled = true
     linux.querySelector('strong')!.textContent = 'This is Linux 6.0 to 6.1'
     linux.querySelector('span')!.textContent = '1,466,983 lines with headings'
+    box.classList.remove('using')
     open('sample=linux')
     run(true)
   }
